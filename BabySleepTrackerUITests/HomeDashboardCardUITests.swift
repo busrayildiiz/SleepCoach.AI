@@ -61,7 +61,7 @@ final class HomeDashboardCardUITests: XCTestCase {
         XCTFail("Recording card has no visible, hittable 44-point tap area within eight scroll gestures.")
     }
 
-    private func revealWakePickerHour(_ hour: XCUIElement, app: XCUIApplication) {
+    private func revealWakePickerHour(_ hour: XCUIElement, in picker: XCUIElement, app: XCUIApplication) {
         let scroll = app.scrollViews["home.wake.scroll"]
         let navigation = app.navigationBars["Today's Wake-up"]
         var previousY: CGFloat?
@@ -75,10 +75,15 @@ final class HomeDashboardCardUITests: XCTestCase {
             let viewport = CGRect(x: body.minX, y: top, width: body.width,
                                   height: body.maxY - top).insetBy(dx: 2, dy: 2)
             let frame = hour.exists ? hour.frame : .null
-            guard !frame.isNull && !frame.isEmpty && !viewport.isEmpty else { break }
-            let fits = frame.height <= viewport.height && frame.width <= viewport.width
-            let visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
-            if visible && hour.isHittable { return }
+            let pickerFrame = picker.exists ? picker.frame : .null
+            guard !frame.isNull && !frame.isEmpty &&
+                  !pickerFrame.isNull && !pickerFrame.isEmpty && !viewport.isEmpty else { break }
+            // A native wheel's AX bounds can extend beyond its rendered DatePicker.
+            // Keep the original selection center visible; do not recenter a clipped fragment.
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            let visibleWheel = frame.intersection(pickerFrame).intersection(viewport)
+            if !visibleWheel.isNull && !visibleWheel.isEmpty &&
+               visibleWheel.contains(center) && hour.isHittable { return }
             if let previousY, abs(previousY - frame.midY) < 1 { stalledMoves += 1 }
             else { stalledMoves = 0 }
             previousY = frame.midY
@@ -112,7 +117,7 @@ final class HomeDashboardCardUITests: XCTestCase {
         let usesMeridiem = wheels.count == 3
         let hour = wheels.element(boundBy: 0)
         let minute = wheels.element(boundBy: 1)
-        revealWakePickerHour(hour, app: app)
+        revealWakePickerHour(hour, in: picker, app: app)
         XCTAssertTrue(hour.isHittable && minute.isHittable, picker.debugDescription)
         let initialHourValue = try XCTUnwrap(hour.value as? String, picker.debugDescription)
         let hourDigits = try XCTUnwrap(initialHourValue.split(whereSeparator: \.isWhitespace).first,
