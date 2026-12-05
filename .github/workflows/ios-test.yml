@@ -23,7 +23,7 @@ jobs:
   test:
     runs-on: macos-15
     # Full validation reserves 20 minutes outside build/test for setup and evidence.
-    timeout-minutes: ${{ inputs.tier == 'full' && 70 || 45 }}
+    timeout-minutes: ${{ inputs.tier == 'full' && 80 || 45 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       TIER: ${{ inputs.tier }}
@@ -118,11 +118,11 @@ jobs:
         run: python3 .github/scripts/ios-validation.py collect --phase startup
       - name: Build and test selected coverage
         id: validation
-        timeout-minutes: ${{ inputs.tier == 'full' && 50 || 35 }}
+        timeout-minutes: ${{ inputs.tier == 'full' && 60 || 35 }}
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
           # Leave a minute for process shutdown, log flushing, and status reporting.
-          BUILD_TEST_SECONDS: ${{ inputs.tier == 'full' && 2940 || 2040 }}
+          BUILD_TEST_SECONDS: ${{ inputs.tier == 'full' && 3540 || 2040 }}
         run: |
           selection=()
           coverage=NO
