@@ -100,6 +100,18 @@ final class HomeDashboardCardTests: XCTestCase {
         }
         XCTAssertTrue(state.isVisible(now: calendar.date(byAdding: .day, value: 1, to: now)!, calendar: calendar))
     }
+
+    func testCompletedNightHidesWakePromptOnItsWakeDay() {
+        let wake = calendar.startOfDay(for: now).addingTimeInterval(7 * 3600)
+        let nextDay = calendar.date(byAdding: .day, value: 1, to: wake)!
+        let night = SleepRecord(date: wake.addingTimeInterval(-8 * 3600), duration: 8 * 60, kind: .nightSleep)
+        let state = HomeWakeCardState(records: [])
+
+        XCTAssertTrue(state.isVisible(now: wake.addingTimeInterval(-1), calendar: calendar, sleepRecords: [night]))
+        XCTAssertFalse(state.isVisible(now: wake, calendar: calendar, sleepRecords: [night]))
+        XCTAssertTrue(state.isVisible(now: nextDay, calendar: calendar, sleepRecords: [night]))
+    }
+
     func testPersistenceReloadAndDeletion() {
         let name = "HomeDashboardCardTests.\(UUID())"
         let defaults = UserDefaults(suiteName: name)!

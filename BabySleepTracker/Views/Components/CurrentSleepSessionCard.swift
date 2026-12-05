@@ -110,8 +110,11 @@ struct HomeSleepCardPresentation {
 
 struct HomeWakeCardState {
     private(set) var records: [DailyWakeRecord]
-    func isVisible(now: Date, calendar: Calendar) -> Bool {
-        !records.contains { calendar.isDate($0.day, inSameDayAs: now) }
+    func isVisible(now: Date, calendar: Calendar, sleepRecords: [SleepRecord] = []) -> Bool {
+        guard !records.contains(where: { calendar.isDate($0.day, inSameDayAs: now) }) else { return false }
+        let assessment = SleepStateCalculator.assess(records: sleepRecords, wakes: records,
+            evaluation: .init(now: now, calendar: calendar))
+        return assessment.latestWake == nil
     }
     mutating func accept(_ result: SleepWakeTimeWorkflowResult) {
         if result.wakePersistenceSucceeded { records = result.updatedWakeRecords }
