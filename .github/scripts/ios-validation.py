@@ -53,14 +53,21 @@ def stop_group(process, grace_seconds, cancellation_deadline):
     return True
 
 
-def finish_log(tee):
-    try:
-        return tee.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        # A writer may still hold the pipe outside the process group.
-        tee.kill()
-        tee.wait(timeout=1)
-        return None
+def finish_log(tee, grace_seconds, cancellation_deadline):
+    # A writer outside xcodebuild's process group may still be closing stdout.
+    # Require natural EOF, but never let log draining delay cancellation.
+    deadline = time.monotonic() + grace_seconds
+    while tee.poll() is None:
+        remaining = min(deadline, cancellation_deadline()) - time.monotonic()
+        if remaining <= 0:
+            tee.kill()
+            tee.wait(timeout=1)
+            return None
+        try:
+            return tee.wait(timeout=min(0.1, remaining))
+        except subprocess.TimeoutExpired:
+            pass
+    return tee.returncode
 
 
 def run_validation(args, runner_temp, artifacts):
@@ -104,7 +111,7 @@ def run_validation(args, runner_temp, artifacts):
         try:
             stopped = stop_group(process, args.grace_seconds, lambda: cancel_deadline)
         finally:
-            log_exit = finish_log(tee) if tee is not None else None
+            log_exit = finish_log(tee, args.grace_seconds, lambda: cancel_deadline) if tee is not None else None
 
     xcodebuild_exit = process.returncode
     interruption = None
@@ -122,8 +129,11 @@ def run_validation(args, runner_temp, artifacts):
     else:
         status = xcodebuild_exit
     processes_stopped = stopped and log_exit is not None
-    if not processes_stopped:
-        interruption = interruption or "process shutdown was not confirmed"
+    if not stopped:
+        interruption = interruption or "xcodebuild process group shutdown was not confirmed"
+        status = status or 1
+    elif log_exit is None:
+        interruption = interruption or "log capture did not finish before the shutdown deadline"
         status = status or 1
     elif log_exit != 0:
         interruption = interruption or f"log capture exited with {log_exit}"
@@ -132,6 +142,9 @@ def run_validation(args, runner_temp, artifacts):
     state = {
         "xcodebuild_exit_code": xcodebuild_exit,
         "validation_exit_code": status,
+        "process_group_stopped": stopped,
+        "log_capture_completed": log_exit is not None,
+        "log_capture_exit_code": log_exit,
         "processes_stopped": processes_stopped,
         "interruption": interruption,
     }
@@ -171,8 +184,13 @@ def collect_evidence(runner_temp, artifacts):
             shutil.copyfile(build_log, snapshot)
             snapshot.replace(artifacts / snapshot.name)
 
-        if not status_path.is_file() or not json.loads(status_path.read_text())["processes_stopped"]:
+        if not status_path.is_file():
             report(log, "Validation interrupted: xcodebuild process shutdown was not confirmed.")
+            return 1
+        status = json.loads(status_path.read_text())
+        if not status["processes_stopped"]:
+            reason = status.get("interruption") or "xcodebuild process shutdown was not confirmed"
+            report(log, f"Validation interrupted: {reason}.")
             return 1
         if not bundle.is_dir():
             report(log, "Validation interrupted: no result bundle was produced. See the setup and build logs.")

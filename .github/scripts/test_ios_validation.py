@@ -125,6 +125,53 @@ class IOSValidationTests(unittest.TestCase):
         state = result.stdout.strip()
         return bool(state) and not state.startswith("Z")
 
+    def start_detached_writer_build(self, delay, grace):
+        ready = self.runner_temp / "detached-writer"
+        code = """
+import os, subprocess, sys
+subprocess.Popen([sys.executable, "-c", '''
+from pathlib import Path
+import os, sys, time
+ready = Path(sys.argv[1])
+temporary = ready.with_suffix(".tmp")
+temporary.write_text(f"{sys.argv[3]} {os.getpid()}")
+temporary.replace(ready)
+time.sleep(float(sys.argv[2]))
+print("final detached log line", flush=True)
+''', sys.argv[1], sys.argv[2], str(os.getpid())], start_new_session=True)
+print("xcodebuild completed", flush=True)
+"""
+        build = subprocess.Popen(
+            self.build_command(code, str(ready), str(delay), timeout=10, grace=grace),
+            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+
+        def cleanup_writer():
+            if ready.is_file():
+                _, child = map(int, ready.read_text().split())
+                if self.process_running(child):
+                    try:
+                        os.kill(child, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+        def cleanup():
+            try:
+                cleanup_writer()
+                if build.poll() is None:
+                    build.terminate()
+                    try:
+                        build.communicate(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        build.kill()
+                        build.communicate(timeout=5)
+            finally:
+                # The writer can publish its PID while the supervisor is stopping.
+                cleanup_writer()
+
+        self.addCleanup(cleanup)
+        return build, ready
+
     def fake_command(self, name, code):
         fake = self.runner_temp / name
         fake.write_text(f"#!{sys.executable}\n{code}")
@@ -152,6 +199,72 @@ class IOSValidationTests(unittest.TestCase):
         self.assertEqual(self.status()["xcodebuild_exit_code"], 65)
         self.assertEqual(self.status()["validation_exit_code"], 65)
         self.assertIn("test failure", (self.runner_temp / "xcodebuild.log").read_text())
+
+    def test_success_waits_for_delayed_log_eof(self):
+        build, _ = self.start_detached_writer_build(delay=1.5, grace=4)
+        output, _ = build.communicate(timeout=8)
+        self.assertEqual(build.returncode, 0, output)
+        self.assertIn("final detached log line", (self.runner_temp / "xcodebuild.log").read_text())
+        self.assertEqual(self.status()["xcodebuild_exit_code"], 0)
+        self.assertTrue(self.status()["process_group_stopped"])
+        self.assertTrue(self.status()["log_capture_completed"])
+        self.assertEqual(self.status()["log_capture_exit_code"], 0)
+        self.assertTrue(self.status()["processes_stopped"])
+
+    def test_unclosed_log_pipe_fails_with_separate_diagnostic(self):
+        build, _ = self.start_detached_writer_build(delay=60, grace=0.3)
+        output, _ = build.communicate(timeout=5)
+        self.assertEqual(build.returncode, 1, output)
+        self.assertEqual(self.status()["xcodebuild_exit_code"], 0)
+        self.assertTrue(self.status()["process_group_stopped"])
+        self.assertFalse(self.status()["log_capture_completed"])
+        self.assertIsNone(self.status()["log_capture_exit_code"])
+        self.assertFalse(self.status()["processes_stopped"])
+        self.assertIn("log capture did not finish", output)
+
+        self.fake_command("xcrun", FAKE_XCRUN)
+        self.bundle.mkdir()
+        result = self.collect()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("log capture did not finish", result.stdout)
+        self.assertFalse((self.artifacts / "test-summary.json").exists())
+        self.assertFalse((self.artifacts / "TestResults.xcresult.tar").exists())
+
+    def test_cancellation_during_log_drain_stays_bounded(self):
+        build, ready = self.start_detached_writer_build(delay=60, grace=20)
+        deadline = time.monotonic() + 5
+        while build.poll() is None and time.monotonic() < deadline:
+            if ready.is_file():
+                parent, _ = map(int, ready.read_text().split())
+                if not self.process_running(parent):
+                    break
+            time.sleep(0.05)
+        else:
+            self.fail("xcodebuild did not exit before the log-drain cancellation")
+        build.send_signal(signal.SIGINT)
+        output, _ = build.communicate(timeout=6)
+        self.assertEqual(build.returncode, 130, output)
+        self.assertEqual(self.status()["xcodebuild_exit_code"], 0)
+        self.assertTrue(self.status()["process_group_stopped"])
+        self.assertFalse(self.status()["log_capture_completed"])
+        self.assertFalse(self.status()["processes_stopped"])
+        self.assertIn("received SIGINT", output)
+
+    def test_log_capture_failure_is_not_hidden_by_successful_build(self):
+        self.fake_command("tee", """
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_bytes(sys.stdin.buffer.read())
+sys.exit(74)
+""")
+        result = self.run_build('print("build passed, log capture failed")')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(self.status()["xcodebuild_exit_code"], 0)
+        self.assertTrue(self.status()["process_group_stopped"])
+        self.assertTrue(self.status()["log_capture_completed"])
+        self.assertEqual(self.status()["log_capture_exit_code"], 74)
+        self.assertEqual(self.status()["validation_exit_code"], 1)
+        self.assertIn("log capture exited with 74", result.stdout)
 
     def test_startup_failure_keeps_evidence_without_creating_full_results(self):
         result = self.run_build('import sys; print("app launch failed"); sys.exit(65)', phase="startup")
