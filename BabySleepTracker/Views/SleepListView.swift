@@ -993,7 +993,8 @@ struct SleepListView: View {
     private var todayWakeSection: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let calendar = Calendar.current
-            if HomeWakeCardState(records: wakeRecords).isVisible(now: context.date, calendar: calendar) {
+            if HomeWakeCardState(records: wakeRecords).isVisible(now: context.date, calendar: calendar,
+                sleepRecords: records) {
                 HomeWakeTimeCard { activeSheet = .wakeTime() }
             } else if let wakeTime = DailyWakeRecord.uniqueObservation(in: wakeRecords, on: context.date,
                 at: context.date, calendar: calendar)?.wakeTime {
