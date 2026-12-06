@@ -538,9 +538,8 @@ struct SleepListView: View {
                     )
                     .frame(width: 44, height: 44)
                     .rotationEffect(.degrees(-90))
-                Image(systemName: "sparkles")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Color(red: 0.45, green: 0.35, blue: 0.86))
+                HomeIcon(asset: "HomeDaysWithRecords", slotSize: 44, canvasSize: 38.783505155,
+                    offset: CGSize(width: 0, height: -0.278350515))
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -1503,26 +1502,8 @@ struct SleepListView: View {
 
             HStack(spacing: 10) {
 
-                ZStack {
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.55, green: 0.45, blue: 0.98),
-                                    Color(red: 0.38, green: 0.28, blue: 0.82)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 38, height: 38)
-                        .shadow(color: Color(red: 0.45, green: 0.35, blue: 0.92).opacity(0.4),
-                                radius: 6, x: 0, y: 3)
-
-                    Image(systemName: "brain.head.profile")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+                HomeIcon(asset: "HomeAICoach", slotSize: 38, canvasSize: 46.647702407,
+                    offset: CGSize(width: 0.557986871, height: -0.278993435))
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
