@@ -15,7 +15,7 @@ final class HomeDashboardCardTests: XCTestCase {
     }
 
     func testHomeIconArtworkIsBundled() {
-        for name in ["TodayPlanWakeTime", "HomeDaysWithRecords", "HomeAICoach"] {
+        for name in ["TodayPlanWakeTime", "TodayPlanHeader", "HomeDaysWithRecords", "HomeAICoach"] {
             XCTAssertNotNil(UIImage(named: name), "The app's asset catalog is missing \(name).")
         }
     }

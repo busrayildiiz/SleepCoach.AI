@@ -265,7 +265,7 @@ struct HomeWakeTimeCard: View {
     }
     private var content: some View {
         HStack(spacing: 12) {
-            WakeSunriseArtwork(slotSize: 36)
+            WakeSunriseArtwork(slotSize: 36, canvasScale: 38 / 36)
             Rectangle().fill(HomeCardColor.sun.opacity(0.3)).frame(width: 1, height: 32).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Add Wake Time").font(.system(.subheadline, design: .rounded, weight: .bold)).foregroundStyle(Color(.label))

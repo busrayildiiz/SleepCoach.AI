@@ -34,7 +34,7 @@ private struct OvernightPlanLayout: Layout {
 struct TodayPlanCard: View {
     private enum NodeArtwork {
         case system(String)
-        case wake
+        case wake(subdued: Bool)
     }
 
     let presentation: TodayPlanPresentation
@@ -156,8 +156,7 @@ struct TodayPlanCard: View {
             .accessibilityIdentifier("home.plan.overnightBadge")
     }
     private var compactOvernightTitle: some View {
-        Text("Today's Plan").recordingFont(18, weight: .bold, rounded: true).fixedSize()
-            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("home.plan.title")
+        planTitle(fontSize: 18, slotSize: 24, artworkSize: 20).fixedSize()
     }
     @ViewBuilder private var overnightCount: some View {
         if recordedCount > 0 {
@@ -175,9 +174,26 @@ struct TodayPlanCard: View {
         }
     }
     private var title: some View {
-        Text("Today's Plan").recordingFont(20, weight: .bold, rounded: true)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("home.plan.title")
+        planTitle(fontSize: 20, slotSize: 28, artworkSize: 24)
+    }
+    private func planTitle(fontSize: CGFloat, slotSize: CGFloat, artworkSize: CGFloat) -> some View {
+        // The visible artwork spans 849 pixels of the full 1254-pixel canvas.
+        let scale = artworkSize / 849
+        let canvasSize = 1254 * scale
+        return HStack(spacing: 6) {
+            Image(decorative: "TodayPlanHeader")
+                .renderingMode(.original)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: canvasSize, height: canvasSize)
+                .offset(x: 14.5 * scale, y: -15.5 * scale)
+                .frame(width: slotSize, height: slotSize)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            Text("Today's Plan").recordingFont(fontSize, weight: .bold, rounded: true)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("home.plan.title")
+        }
     }
     @ViewBuilder private var progress: some View {
         if presentation.availableEventCount > 0 {
@@ -261,7 +277,12 @@ struct TodayPlanCard: View {
         .accessibilityElement(children: .contain)
     }
     private func node(_ item: SleepTimelineItem, overnight: Bool = false) -> some View {
-        let artwork: NodeArtwork = item.kind == .wake ? .wake : .system(TodayPlanPresentation.eventSymbol(for: item))
+        let artwork: NodeArtwork
+        switch (item.kind, item.source, item.visualState) {
+        case (.wake, .recorded, .completed): artwork = .wake(subdued: false)
+        case (.wake, _, _): artwork = .wake(subdued: true)
+        default: artwork = .system(TodayPlanPresentation.eventSymbol(for: item))
+        }
         return VStack(spacing: 3) {
             symbol(state: item.visualState, artwork: artwork, overnight: overnight)
                 .anchorPreference(key: PlanNodeAnchors.self, value: .bounds) { [item.id: $0] }
@@ -323,8 +344,10 @@ struct TodayPlanCard: View {
                 Image(systemName: icon)
                     .recordingFont(overnight ? 22 : 17, weight: .semibold)
                     .foregroundStyle(active ? Color.white : (completed ? CoachColor.muted : accent))
-            case .wake:
+            case .wake(let subdued):
                 WakeSunriseArtwork(slotSize: diameter, canvasScale: overnight ? 40.375 / 44 : 30.875 / 34)
+                    .saturation(subdued ? 0.55 : 1.0)
+                    .opacity(subdued ? 0.75 : 1.0)
             }
         }
         .frame(width: diameter, height: diameter)
@@ -366,7 +389,7 @@ struct TodayPlanCard: View {
     }
     private func morningWakeNode(_ wake: TodayPlanPresentation.MorningWake) -> some View {
         VStack(spacing: 3) {
-            symbol(state: .unavailable, artwork: .wake, overnight: true)
+            symbol(state: .unavailable, artwork: .wake(subdued: true), overnight: true)
                 .anchorPreference(key: PlanNodeAnchors.self, value: .bounds) { [wake.id: $0] }
                 .padding(.vertical, 6)
                 .padding(.bottom, overnightCaptionPadding)
