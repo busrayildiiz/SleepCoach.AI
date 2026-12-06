@@ -551,14 +551,17 @@ struct SleepListView: View {
         let estimates: [(title: String, before: HomePlanForecast.Estimate?, after: HomePlanForecast.Estimate?)] = [
             (String(localized: "Next nap"), before.nextNap?.estimate, after.nextNap?.estimate),
             (String(localized: "Bedtime"), before.bedtime.estimate, after.bedtime.estimate),
-            (String(localized: "Estimated nap end"), before.forecast.napEnd, after.forecast.napEnd),
             (String(localized: "Expected morning wake"), before.forecast.morningWake, after.forecast.morningWake)
         ]
+        let unavailable = String(localized: "Estimate no longer available")
         changes += estimates.compactMap { estimate -> HomePlanUpdate.Item? in
             guard estimate.before != estimate.after else { return nil }
-            let detail = estimate.after.map { "\(format.time($0.time)) · \($0.source.homeLabel)" }
-                ?? String(localized: "Estimate no longer available")
+            let detail = estimate.after.map { "\(format.time($0.time)) · \($0.source.homeLabel)" } ?? unavailable
             return .init(title: "\(estimate.title) · \(day)", status: .changed, detail: detail)
+        }
+        if before.forecast.napEnd != after.forecast.napEnd {
+            changes.append(.init(title: String(localized: "Estimated nap end · \(day)"), status: .changed,
+                                 detail: after.forecast.napEnd.map(format.time) ?? unavailable))
         }
         return changes
     }
