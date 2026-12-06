@@ -21,13 +21,14 @@ final class TodayPlanUITests: XCTestCase {
         return app
     }
 
-    private func reveal(_ element: XCUIElement, app: XCUIApplication) {
+    private func reveal(_ element: XCUIElement, app: XCUIApplication, verticalMargin: CGFloat = 0) {
         for _ in 0..<12 {
             let window = app.windows.firstMatch.frame
             let tab = app.buttons["recording.addSleep"]
             let bottom = tab.exists ? tab.frame.minY : window.maxY
             let viewport = CGRect(x: window.minX + 8, y: window.minY + 44,
                                   width: window.width - 16, height: max(0, bottom - window.minY - 44))
+                .insetBy(dx: 0, dy: verticalMargin)
             if element.exists {
                 let frame = element.frame
                 let fits = frame.height <= viewport.height && frame.width <= viewport.width
@@ -61,10 +62,7 @@ final class TodayPlanUITests: XCTestCase {
                 }
             }
         }
-        let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = "TODAYS-PLAN-TEST-ONLY-\(name)"
-        image.lifetime = .keepAlways
-        add(image)
+        attachScreenshot("TODAYS-PLAN-TEST-ONLY-\(name)", app: app)
     }
 
     private func event(_ id: String, app: XCUIApplication) -> XCUIElement {
@@ -386,7 +384,8 @@ final class TodayPlanUITests: XCTestCase {
             let frame = element.exists ? element.frame : .null
             if !frame.isNull && !frame.isEmpty {
                 // Geometry must precede isHittable for offscreen static text.
-                if viewport.contains(frame) && element.isHittable { return }
+                // The scroll view and its text can round their AX bounds independently.
+                if viewport.insetBy(dx: -0.5, dy: -0.5).contains(frame) && element.isHittable { return }
                 if let previousX, abs(previousX - frame.midX) < 1 { stalledMoves += 1 }
                 else { stalledMoves = 0 }
                 previousX = frame.midX
@@ -400,8 +399,12 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     private func captureMorningWake(_ name: String, app: XCUIApplication) {
+        attachScreenshot("MORNING-WAKE-TEST-ONLY-\(name)", app: app)
+    }
+
+    private func attachScreenshot(_ name: String, app: XCUIApplication) {
         let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = "MORNING-WAKE-TEST-ONLY-\(name)"
+        image.name = name
         image.lifetime = .keepAlways
         add(image)
     }
@@ -642,6 +645,92 @@ final class TodayPlanUITests: XCTestCase {
         let progress = app.descendants(matching: .any).matching(identifier: "home.plan.progress").firstMatch
         XCTAssertEqual(progress.label, "3 recorded events")
         assertUnavailableIsDetailOnly(app: app)
+    }
+
+    func testHomeArtworkLightDefault() { captureHomeArtwork(dark: false, large: false) }
+    func testHomeArtworkDarkDefault() { captureHomeArtwork(dark: true, large: false) }
+    func testHomeArtworkLightAccessibility() { captureHomeArtwork(dark: false, large: true) }
+    func testHomeArtworkDarkAccessibility() { captureHomeArtwork(dark: true, large: true) }
+
+    private func captureHomeArtwork(dark: Bool, large: Bool) {
+        let appearance = dark ? "dark" : "light"
+        let size = large ? "accessibility-xxxl" : "default"
+        func captureScene(_ scene: String, app: XCUIApplication, includeAccessibilityTree: Bool = false) {
+            let name = "HOME-ARTWORK-\(scene)-\(appearance)-\(size)"
+            attachScreenshot(name, app: app)
+            if includeAccessibilityTree {
+                let tree = XCTAttachment(string: app.debugDescription)
+                tree.name = "\(name)-accessibility"
+                tree.lifetime = .keepAlways
+                add(tree)
+            }
+        }
+        func revealHeading(_ app: XCUIApplication) {
+            let title = app.staticTexts["home.plan.title"]
+            reveal(title, app: app, verticalMargin: 44)
+            XCTAssertEqual(title.label, "Today's Plan")
+            XCTAssertFalse(app.images["TodayPlanHeader"].exists)
+            let details = app.buttons["home.plan.details"]
+            XCTAssertTrue(details.exists)
+            XCTAssertGreaterThanOrEqual(details.frame.height, 44)
+            XCTAssertFalse(title.frame.intersects(details.frame))
+        }
+
+        let empty = launch("empty", dark: dark, large: large)
+        revealHeading(empty)
+        captureScene("plan-heading", app: empty, includeAccessibilityTree: true)
+        let prompt = empty.buttons["home.wake.add"]
+        reveal(prompt, app: empty, verticalMargin: 24)
+        XCTAssertTrue(prompt.label.contains("Add Wake Time"), prompt.label)
+        captureScene("add-wake", app: empty)
+        empty.terminate()
+
+        let recorded = launch("morning-wake-linked", dark: dark, large: large)
+        let wake = event("record:\(wakeID)", app: recorded)
+        revealPlanEvent(wake, app: recorded)
+        XCTAssertTrue(wake.label.contains("Wake up") && wake.label.contains("Done"), wake.label)
+        XCTAssertFalse(recorded.images["TodayPlanWakeTime"].exists)
+        captureScene("recorded-wake", app: recorded)
+        reveal(recorded.buttons["home.plan.details"], app: recorded)
+        _ = openDayDetailForWakeCorrection(recorded)
+        let morning = recorded.descendants(matching: .any).matching(identifier: "history.day.wake").firstMatch
+        revealWakeControl(morning, app: recorded)
+        XCTAssertTrue(morning.label.contains("Morning wake") && morning.label.contains("Verified"), morning.label)
+        XCTAssertFalse(recorded.images["TodayPlanWakeTime"].exists)
+        captureScene("morning-wake", app: recorded, includeAccessibilityTree: true)
+        recorded.terminate()
+
+        let overnight = launch("overnight-routine", dark: dark, large: large)
+        revealHeading(overnight)
+        XCTAssertTrue(overnight.descendants(matching: .any).matching(identifier: "home.plan.overnightBadge").firstMatch.exists)
+        captureScene("overnight-heading", app: overnight, includeAccessibilityTree: true)
+        let reference = overnight.descendants(matching: .any).matching(identifier: "home.plan.wakeReference").firstMatch
+        revealPlanEvent(reference, app: overnight)
+        XCTAssertTrue(reference.label.contains("Routine"), reference.label)
+        XCTAssertFalse(reference.label.contains("Done"), reference.label)
+        captureScene("unconfirmed-wake", app: overnight)
+        overnight.terminate()
+
+        // This offline fixture supplies an age and one recorded day for the live progress ring.
+        let home = XCUIApplication()
+        home.launchEnvironment["RECORDING_UI_TESTS"] = "1"
+        home.launchEnvironment["SLEEP_HERO_UI_TESTS"] = "1"
+        home.launchEnvironment["SLEEP_HERO_SCENARIO"] = "staleNight"
+        home.launchEnvironment["SLEEP_HERO_LIVE_CLOCK"] = "1"
+        home.launchEnvironment["SLEEP_HERO_DARK"] = dark ? "1" : "0"
+        if large { home.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+        home.launch()
+        XCTAssertTrue(home.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
+        reveal(home.staticTexts["Days with records"], app: home, verticalMargin: 44)
+        XCTAssertTrue(home.staticTexts["1/14"].isHittable)
+        XCTAssertTrue(home.staticTexts["Recording coverage is unconfirmed"].isHittable)
+        captureScene("days-with-records", app: home)
+        let coachTitle = home.staticTexts["home.coach.title"]
+        reveal(coachTitle, app: home, verticalMargin: 44)
+        XCTAssertEqual(coachTitle.label, "AI Coach")
+        XCTAssertTrue(home.staticTexts["Smart tip"].isHittable)
+        captureScene("ai-coach", app: home)
+        home.terminate()
     }
 
     private func assertOvernightLayout(app: XCUIApplication, elapsed: String?) {

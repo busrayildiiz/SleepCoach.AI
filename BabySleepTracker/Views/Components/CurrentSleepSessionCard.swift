@@ -224,6 +224,25 @@ struct CurrentSleepSessionCard<Artwork: View>: View {
     }
 }
 
+struct WakeSunriseArtwork: View {
+    let slotSize: CGFloat
+    var canvasScale: CGFloat = 49.875 / 48
+
+    var body: some View {
+        let canvasSize = slotSize * canvasScale
+        Image(decorative: "TodayPlanWakeTime")
+            .renderingMode(.original)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: canvasSize, height: canvasSize)
+            // Center the visible artwork using offsets from the original PNG in pixels.
+            .offset(x: canvasSize * 3 / 1254, y: -canvasSize * 8.5 / 1254)
+            .frame(width: slotSize, height: slotSize)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
 struct HomeWakeTimeCard: View {
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -246,7 +265,7 @@ struct HomeWakeTimeCard: View {
     }
     private var content: some View {
         HStack(spacing: 12) {
-            Image(systemName: "sunrise.fill").font(.system(size: 30)).foregroundStyle(HomeCardColor.sun).accessibilityHidden(true)
+            WakeSunriseArtwork(slotSize: 36, canvasScale: 38 / 36)
             Rectangle().fill(HomeCardColor.sun.opacity(0.3)).frame(width: 1, height: 32).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Add Wake Time").font(.system(.subheadline, design: .rounded, weight: .bold)).foregroundStyle(Color(.label))

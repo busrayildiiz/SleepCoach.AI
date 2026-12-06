@@ -285,20 +285,16 @@ struct DayDetailView: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
             if !dynamicType.isAccessibilitySize {
-                Image(systemName: "sun.max")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(RecordingColor.accent)
-                    .padding(10)
-                    .background(RecordingColor.inset, in: RoundedRectangle(cornerRadius: 13))
-                    .accessibilityHidden(true)
+                WakeSunriseArtwork(slotSize: 38)
             }
             VStack(alignment: .leading, spacing: 4) {
-                if dynamicType.isAccessibilitySize {
-                    Label("Morning wake", systemImage: "sun.max")
+                HStack(spacing: 8) {
+                    if dynamicType.isAccessibilitySize {
+                        WakeSunriseArtwork(slotSize: 32)
+                    }
+                    Text("Morning wake")
                         .font(.footnote)
                         .foregroundStyle(RecordingColor.secondary)
-                } else {
-                    Text("Morning wake").font(.footnote).foregroundStyle(RecordingColor.secondary)
                 }
                 wakeDescription(wake)
             }
