@@ -7,6 +7,7 @@ struct AddRecordView: View {
     private let napOnly: Bool
     let onSave: (SleepRecord) -> Bool
     let onNightCompletion: ((SleepRecord) -> NightSleepCompletionResult)?
+    let onBackfilledNight: ((SleepRecord, Bool) -> NightSleepCompletionResult)?
 
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var vm: AddRecordViewModel
@@ -17,6 +18,7 @@ struct AddRecordView: View {
     @State private var cancellationFailed = false
     @State private var breakParent: SleepRecord?
     @State private var records: [SleepRecord] = []
+    @State private var linkMorningWake = false
     private var existingBreaks: [SleepRecord] {
         records.filter { $0.kind == .break && $0.parentNapID == editingRecord?.id }
     }
@@ -25,6 +27,7 @@ struct AddRecordView: View {
          initialKind: SleepKind? = nil, endingOngoing: Bool = false, reviewUnconfirmed: Bool = false,
          napOnly: Bool = false,
          onNightCompletion: ((SleepRecord) -> NightSleepCompletionResult)? = nil,
+         backfillCalendar: Calendar? = nil, onBackfilledNight: ((SleepRecord, Bool) -> NightSleepCompletionResult)? = nil,
          onSave: @escaping (SleepRecord) -> Bool) {
         self.defaultDate = defaultDate
         self.editingRecord = editingRecord
@@ -32,12 +35,13 @@ struct AddRecordView: View {
         self.napOnly = napOnly
         self.onSave = onSave
         self.onNightCompletion = onNightCompletion
+        self.onBackfilledNight = onBackfilledNight
         self.vm = vm
         if napOnly { vm.kind = .dayNap }
         else if let editingRecord { vm.kind = editingRecord.kind }
         else if let initialKind { vm.kind = initialKind }
         var initialDraft = SleepRecordingDraft(defaultDate: defaultDate, editing: editingRecord,
-                                               requiresNapTimeConfirmation: napOnly && editingRecord == nil)
+            requiresNapTimeConfirmation: napOnly && editingRecord == nil, backfillCalendar: backfillCalendar)
         if endingOngoing {
             let initialEnd = napOnly ? editingRecord?.date ?? defaultDate : Date()
             initialDraft.prepareForEnding(at: initialEnd, calendar: !napOnly && editingRecord?.kind == .nightSleep ? .current : nil,
@@ -47,6 +51,7 @@ struct AddRecordView: View {
     }
 
     private var title: String {
+        if draft.backfillCalendar != nil { return String(localized: "Record Night Sleep") }
         let action = editingRecord == nil ? "Add" : "Edit"
         return "\(action) \(vm.kind == .nightSleep ? "Night Sleep" : "Nap")"
     }
@@ -58,7 +63,7 @@ struct AddRecordView: View {
                             saveEnabled: !submission.isSubmitted && draft.isReadyToSubmit && draft.validationMessage(now: Date()) == nil,
                             onCancel: cancel, onSave: save, spacing: 28,
                             cancelTitle: reviewUnconfirmed && !draft.requiresExplicitCancellation ? "Review later" : "Cancel") {
-                if !napOnly && draft.completionCalendar == nil {
+                if !napOnly && draft.completionCalendar == nil && draft.backfillCalendar == nil {
                     RecordingKindPicker(selection: $vm.kind)
                         .padding(.horizontal, 2)
                         .padding(.top, 8)
@@ -68,6 +73,7 @@ struct AddRecordView: View {
                     RecordingIntervalCard(start: $draft.start, end: $draft.end,
                                           ongoing: !napOnly && tracksOngoing ? $draft.isOngoing : nil,
                                           lockedStartCalendar: draft.completionCalendar,
+                                          recordingCalendar: draft.backfillCalendar,
                                           feedback: feedback, validation: validation,
                                           onEndSelection: { draft.applyEndSelection($0) })
                     if draft.requiresNapTimeConfirmation {
@@ -87,6 +93,23 @@ struct AddRecordView: View {
                         }
                         .disabled(draft.hasConfirmedEnd || draft.validationMessage(now: Date()) != nil)
                         .accessibilityIdentifier("recording.end.confirm")
+                    }
+                    if draft.backfillCalendar != nil {
+                        if !draft.isOngoing {
+                            Toggle("This night ended at morning wake", isOn: $linkMorningWake)
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("recording.backfill.linkWake")
+                        }
+                        Button {
+                            draft.confirmBackfilledNightTimes(now: Date())
+                        } label: {
+                            Text(draft.hasConfirmedBackfillTimes ? "Observed times confirmed" :
+                                (draft.isOngoing ? "Confirm observed start" : "Confirm observed start and end"))
+                                .multilineTextAlignment(.center)
+                                .frame(minHeight: 44)
+                        }
+                        .disabled(draft.hasConfirmedBackfillTimes || draft.validationMessage(now: Date()) != nil)
+                        .accessibilityIdentifier("recording.backfill.confirm")
                     }
                     if let message = draft.validationMessage(now: Date()) {
                         RecordingValidation(message: message)
@@ -112,6 +135,8 @@ struct AddRecordView: View {
                      : completionMessage ?? "The sleep session may have changed or this interval is already recorded. Your changes are still here; review the record and try again.")
             }
             .onAppear(perform: loadBreaks)
+            .onChange(of: draft.end) { _ in linkMorningWake = false }
+            .onChange(of: draft.isOngoing) { _ in linkMorningWake = false }
             .onDisappear { if breakParent == nil { _ = draft.abandon() } }
             .interactiveDismissDisabled(draft.requiresExplicitCancellation)
             .onReceive(NotificationCenter.default.publisher(for: .sleepRecordsDidChange)) { _ in loadBreaks() }
@@ -161,10 +186,17 @@ struct AddRecordView: View {
             return
         }
         submission.submit(draft: draft, kind: kind, editing: editingRecord, now: now, save: { record in
+            var backfillResult: NightSleepCompletionResult?
+            let saveObservation: (SleepRecord) -> Bool = { observed in
+                guard let onBackfilledNight else { return onSave(observed) }
+                let result = onBackfilledNight(observed, linkMorningWake && !observed.isOngoing)
+                backfillResult = result
+                return result.succeeded
+            }
             let persistence = SleepRecordPersistence()
             let prior = record.isOngoing ? persistence.load()?.first { $0.id == record.id } : nil
             let canConfirm = prior.map { SleepRecordVersion($0) == editingRecord.map(SleepRecordVersion.init) } ?? (editingRecord == nil)
-            let result = RecordingSubmission.saveHomeRecord(record, now: now, onSave: onSave,
+            let result = RecordingSubmission.saveHomeRecord(record, now: now, onSave: saveObservation,
                 onNightCompletion: onNightCompletion, confirmation: { saved in
                     guard canConfirm, let stored = persistence.load()?.first(where: { $0.id == saved.id }),
                           ObservationProvenance.sleepIdentity(stored) == ObservationProvenance.sleepIdentity(saved) else { return nil }
@@ -172,7 +204,7 @@ struct AddRecordView: View {
                        prior.persistedRevision != stored.persistedRevision { return nil }
                     return StillSleepingConfirmation(record: stored, date: now, instant: ContinuousClock.now)
                 })
-            completionMessage = result.message
+            completionMessage = backfillResult?.message ?? result.message
             saveFailed = !result.succeeded
             return result.succeeded
         }, dismiss: { dismiss() })

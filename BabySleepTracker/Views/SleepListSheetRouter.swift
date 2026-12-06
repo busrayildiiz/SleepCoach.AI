@@ -8,6 +8,7 @@ struct SleepListSheetRouter: View {
     let defaultWakeTime: Date
     let onRecordUpsert: (SleepRecord) -> Bool
     let onNightCompletion: (SleepRecord) -> NightSleepCompletionResult
+    let onBackfilledNight: (SleepRecord, Bool) -> NightSleepCompletionResult
     let onBreakSaved: (SleepRecord) -> Bool
     let onDeleteRecords: (Set<UUID>) -> Void
     let onWakeTimeSave: (Date, WakeObservationCapture?, HomeWakeOperation, Calendar) -> String?
@@ -29,6 +30,12 @@ struct SleepListSheetRouter: View {
         case .addNightSleep(let date):
             AddRecordView(defaultDate: date, vm: AddRecordViewModel(), initialKind: .nightSleep,
                           onSave: onRecordUpsert)
+
+        case .backfillNight(let day, let calendar):
+            AddRecordView(defaultDate: day, vm: AddRecordViewModel(), initialKind: .nightSleep,
+                          backfillCalendar: calendar, onBackfilledNight: onBackfilledNight, onSave: onRecordUpsert)
+                .environment(\.calendar, calendar)
+                .environment(\.timeZone, calendar.timeZone)
 
         case .finishNap(let parent):
             FinishNapEditorView(parent: parent, records: records, onSave: onRecordUpsert)

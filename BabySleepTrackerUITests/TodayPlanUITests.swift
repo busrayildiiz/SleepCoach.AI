@@ -16,7 +16,9 @@ final class TodayPlanUITests: XCTestCase {
         if dark { app.launchEnvironment["TODAY_PLAN_DARK"] = "1" }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
-        XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
+        if scenario != "missing-night" {
+            XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
+        }
         XCTAssertTrue(app.staticTexts["home.plan.status"].waitForExistence(timeout: 5))
         return app
     }
@@ -61,6 +63,82 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No sleep recorded yet"].exists)
         XCTAssertFalse(app.buttons["home.plan.coach"].isEnabled)
         capture("empty-light", app: app)
+    }
+
+    func testMissingNightLightAndDarkUseObservedPlanAndOverview() {
+        for dark in [false, true] {
+            let app = launch("missing-night", dark: dark)
+            let theme = dark ? "dark" : "light"
+            XCTAssertTrue(app.staticTexts["Needs a check"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Night sleep not recorded")
+            XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "15:20")
+            XCTAssertTrue(app.staticTexts["Events in order · night start unknown"].exists)
+            XCTAssertFalse(app.buttons["home.wake.open"].exists)
+            XCTAssertFalse(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].exists)
+            let planDate = app.buttons["home.plan.date"].label
+            capture("missing-night-\(theme)-plan", app: app)
+
+            let detail = app.buttons["home.overview.details"]
+            reveal(detail, app: app)
+            XCTAssertEqual(app.staticTexts["home.overview.total"].label, "2h 05m")
+            XCTAssertTrue(app.staticTexts["Recorded daytime sleep"].exists)
+            XCTAssertTrue(app.staticTexts["Night sleep is missing; this day is incomplete."].exists)
+            XCTAssertTrue(planDate.contains(app.staticTexts["home.overview.date"].label))
+            capture("missing-night-\(theme)-overview", app: app)
+            app.terminate()
+        }
+    }
+
+    func testMissingNightAccessibilityKeepsItsActionsAndRecordedEventsReachable() {
+        let app = launch("missing-night", dark: true, large: true)
+        let wake = event("record:\(wakeID)", app: app)
+        let nap = event("record:\(parentID)", app: app)
+        let night = event("bedtime", app: app)
+        reveal(wake, app: app)
+        XCTAssertTrue(wake.label.contains("07:10"))
+        reveal(nap, app: app)
+        XCTAssertTrue(nap.label.contains("14:20–15:20"))
+        XCTAssertLessThan(wake.frame.midY, nap.frame.midY)
+        XCTAssertLessThan(nap.frame.midY, night.frame.midY)
+        nap.tap()
+        let edit = app.buttons["home.plan.editNap"]
+        reveal(edit, app: app)
+        XCTAssertGreaterThanOrEqual(edit.frame.height, 44)
+        XCTAssertFalse(app.buttons["home.plan.recordNight"].exists)
+        XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Night sleep not recorded")
+        let coach = app.buttons["home.plan.coach"]
+        reveal(coach, app: app)
+        coach.tap()
+        XCTAssertTrue(app.staticTexts["About this nap"].waitForExistence(timeout: 5))
+        app.buttons["home.coach.close"].tap()
+
+        let back = app.buttons["home.plan.resetSelection"]
+        reveal(back, app: app)
+        back.tap()
+        let awake = app.buttons["home.plan.stillAwake"]
+        reveal(awake, app: app)
+        XCTAssertGreaterThanOrEqual(awake.frame.height, 44)
+        awake.tap()
+        XCTAssertEqual(app.staticTexts["home.plan.context"].label, "Awake confirmed at 00:18")
+        XCTAssertFalse(app.staticTexts["home.update.status"].exists)
+        reveal(coach, app: app)
+        coach.tap()
+        XCTAssertTrue(app.staticTexts["About tonight’s plan"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["How a missing record affects guidance"].exists)
+        app.buttons["home.coach.close"].tap()
+
+        let recordNight = app.buttons["home.plan.recordNight"]
+        reveal(recordNight, app: app)
+        XCTAssertGreaterThanOrEqual(recordNight.frame.height, 44)
+        capture("missing-night-dark-accessibility-confirmed-awake", app: app)
+        recordNight.tap()
+        XCTAssertTrue(app.navigationBars["Record Night Sleep"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["recording.save"].isEnabled)
+        XCTAssertTrue(app.buttons["recording.start.edit"].exists)
+        XCTAssertTrue(app.buttons["recording.end.edit"].exists)
+        app.buttons["recording.cancel"].tap()
+        XCTAssertTrue(recordNight.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["home.plan.context"].label, "Awake confirmed at 00:18")
     }
 
     func testHistoricalWakeEditorGatesSaveAndReturnsToSavedDayAtAccessibilitySize() {

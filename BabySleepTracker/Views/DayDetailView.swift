@@ -100,7 +100,7 @@ struct DayDetailView: View {
                 .padding(.bottom, 24)
             }
             .overlay(alignment: .top) {
-                if let planUpdate, recordingSheet == nil && wakeCorrection == nil && !showHistoricalWake {
+                if let planUpdate, !planUpdate.centered, recordingSheet == nil && wakeCorrection == nil && !showHistoricalWake {
                     HomePlanUpdatePanel(update: planUpdate, onDismiss: { self.planUpdate = nil }, onRetry: retryRefresh)
                 }
             }
@@ -197,6 +197,8 @@ struct DayDetailView: View {
                 }
             }
         }
+        .homePlanUpdate(planUpdate?.centered == true && recordingSheet == nil && wakeCorrection == nil && !showHistoricalWake ? planUpdate : nil,
+                        onDismiss: { planUpdate = nil }, onRetry: retryRefresh)
         .tint(RecordingColor.accent)
     }
 

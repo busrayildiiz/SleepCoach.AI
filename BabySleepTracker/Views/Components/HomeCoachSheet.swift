@@ -110,7 +110,7 @@ struct HomeCoachSheet: View {
 
 struct HomePlanUpdate: Identifiable {
     struct Item: Identifiable {
-        enum Status { case changed, unchanged, pending, failed }
+        enum Status { case changed, failed }
         let title: String
         let status: Status
         let detail: String
@@ -119,8 +119,6 @@ struct HomePlanUpdate: Identifiable {
         var label: LocalizedStringKey {
             switch status {
             case .changed: return "Updated"
-            case .unchanged: return "Unchanged"
-            case .pending: return "Pending"
             case .failed: return "Unavailable"
             }
         }
@@ -129,8 +127,26 @@ struct HomePlanUpdate: Identifiable {
     let id: UUID
     let days: [Date]
     let calendar: Calendar
+    let centered: Bool
     var results: [Item]? = nil
     var failed: Bool { results?.contains { $0.status == .failed } == true }
+}
+
+extension View {
+    func homePlanUpdate(_ update: HomePlanUpdate?, onDismiss: @escaping () -> Void,
+                        onRetry: @escaping () -> Void) -> some View {
+        allowsHitTesting(update == nil)
+            .accessibilityHidden(update != nil)
+            .overlay {
+                if let update {
+                    ZStack {
+                        Color.black.opacity(0.28).ignoresSafeArea().accessibilityHidden(true)
+                        HomePlanUpdatePanel(update: update, onDismiss: onDismiss, onRetry: onRetry)
+                            .id(update.id)
+                    }
+                }
+            }
+    }
 }
 
 struct HomePlanUpdatePanel: View {
@@ -138,6 +154,7 @@ struct HomePlanUpdatePanel: View {
     let onDismiss: () -> Void
     let onRetry: () -> Void
     @Environment(\.locale) private var locale
+    @AccessibilityFocusState private var headerFocused: Bool
 
     private var dates: String {
         let format = HomeDateFormat(calendar: update.calendar, locale: locale)
@@ -145,12 +162,32 @@ struct HomePlanUpdatePanel: View {
     }
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            panel.fixedSize(horizontal: false, vertical: true)
+            ScrollView { panel.padding(.vertical, 8) }
+        }
+        .frame(maxWidth: 420)
+        .padding(16)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.update")
+        .accessibilityAction(.escape) { onDismiss() }
+        .onAppear { headerFocused = true }
+        .onChange(of: update.results != nil) { finished in
+            if finished {
+                UIAccessibility.post(notification: .announcement,
+                    argument: update.failed ? String(localized: "Plan refresh unavailable") : String(localized: "Sleep record updated"))
+            }
+        }
+    }
+
+    private var panel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(update.results == nil ? "Updating your plan" : (update.failed ? "Plan refresh unavailable" : "Record updated"))
                     .homeFont(16, weight: .bold, relativeTo: .headline)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("home.update.status")
+                    .accessibilityFocused($headerFocused)
                 Spacer(minLength: 8)
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
@@ -166,23 +203,21 @@ struct HomePlanUpdatePanel: View {
                 .homeFont(11, relativeTo: .caption)
                 .foregroundStyle(HomeColor.muted)
             if let results = update.results {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 9) {
-                        ForEach(results) { item in
-                            VStack(alignment: .leading, spacing: 3) {
-                                (Text(item.title).fontWeight(.semibold) + Text(" · ") + Text(item.label))
-                                    .homeFont(12, relativeTo: .footnote)
-                                Text(item.detail)
-                                    .homeFont(11, relativeTo: .caption)
-                                    .foregroundStyle(HomeColor.muted)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityElement(children: .combine)
-                        }
+                ForEach(results) { item in
+                    VStack(alignment: .leading, spacing: 3) {
+                        (Text(item.title).fontWeight(.semibold) + Text(" · ") + Text(item.label))
+                            .homeFont(12, relativeTo: .footnote)
+                        Text(item.detail)
+                            .homeFont(11, relativeTo: .caption)
+                            .foregroundStyle(HomeColor.muted)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
                 }
-                .frame(maxHeight: 185)
                 if update.failed { Button("Retry refresh", action: onRetry).buttonStyle(HomeActionStyle()) }
+                Button("Done", action: onDismiss)
+                    .buttonStyle(HomeActionStyle())
+                    .accessibilityIdentifier("home.update.done")
             } else {
                 HStack(spacing: 8) {
                     ProgressView().tint(HomeColor.accent)
@@ -196,19 +231,9 @@ struct HomePlanUpdatePanel: View {
         }
         .foregroundStyle(HomeColor.ink)
         .padding(14)
-        .frame(maxWidth: 450)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 20))
         .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(HomeColor.line).allowsHitTesting(false) }
         .shadow(color: HomeColor.panelShadow, radius: 12, y: 5)
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("home.update")
-        .onChange(of: update.results != nil) { finished in
-            if finished {
-                UIAccessibility.post(notification: .announcement,
-                    argument: update.failed ? String(localized: "Plan refresh unavailable") : String(localized: "Sleep record updated"))
-            }
-        }
     }
 }

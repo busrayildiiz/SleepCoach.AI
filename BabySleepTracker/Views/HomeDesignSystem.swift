@@ -40,6 +40,7 @@ enum HomeArt: String {
     case plan = "TodayPlanHeader"
     case morningWake = "TodayPlanWakeTime"
     case bedtime = "TodayPlanBedtime"
+    case bedtimePlanned = "TodayPlanBedtimePlanned"
     case coach = "HomeAICoach"
     case overview = "HomeSleepOverview"
 
@@ -174,6 +175,15 @@ struct HomeDateFormat {
 
     func day(_ date: Date) -> String { date.formatted(base.day().month(.abbreviated)) }
     func fullDay(_ date: Date) -> String { date.formatted(base.day().month(.wide).year()) }
+    func night(_ day: Date) -> String {
+        guard let following = calendar.date(byAdding: .day, value: 1, to: day) else { return self.day(day) }
+        let range = DateIntervalFormatter()
+        range.locale = locale
+        range.calendar = calendar
+        range.timeZone = calendar.timeZone
+        range.dateTemplate = "dMMM"
+        return range.string(from: day, to: following)
+    }
     func time(_ date: Date) -> String {
         date.formatted(Date.VerbatimFormatStyle(
             format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",

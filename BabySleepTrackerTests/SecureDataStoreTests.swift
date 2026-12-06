@@ -13,6 +13,153 @@ final class SecureDataStoreTests: XCTestCase {
         SecureDataStore(files: files, keys: keys, legacyDefaults: defaults)
     }
 
+    func testLateNightReusesObservedMorningWakeAndKeepsItsStartDayOnRetry() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Istanbul")!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 20))!
+        let end = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 7, minute: 10))!
+        let now = end.addingTimeInterval(1200)
+        let day = calendar.startOfDay(for: start)
+        let store = makeStore()
+        let sleeps = SleepRecordPersistence(defaults: store)
+        let wakes = DailyWakeRecordPersistence(defaults: store)
+        let nap = SleepRecord(date: day.addingTimeInterval(14 * 3600), duration: 65)
+        let precedingWake = DailyWakeRecord(day: day, wakeTime: day.addingTimeInterval(7 * 3600))
+        XCTAssertTrue(sleeps.save([nap]))
+        XCTAssertTrue(wakes.save([precedingWake]))
+        var wakeDraft = WakeObservationDraft(initial: end.addingTimeInterval(-60))
+        wakeDraft.selected = end
+        XCTAssertTrue(wakeDraft.submit { time, capture in
+            let result = SleepWakeTimeWorkflow(selectedWakeTime: time, now: now, calendar: calendar,
+                wakeRecords: [], sleepRecords: [], wakePersistence: wakes, sleepPersistence: sleeps,
+                capture: capture, homeOperation: .independent).execute()
+            return result.wakePersistenceSucceeded && result.evidencePublicationSucceeded
+        })
+        let recordedWake = try XCTUnwrap(wakes.load()?.first { $0.wakeTime == end })
+        let adapter = TrustedObservationAdapter(defaults: store)
+        let unlinked = adapter.snapshot(calendar: calendar)
+        XCTAssertEqual(unlinked.sleeps.map { $0.record.id }, [nap.id])
+        XCTAssertNil(unlinked.wakes.first { $0.record.id == recordedWake.id }?.completedNightID)
+
+        let night = try observedBackfill(start: start, end: end, now: now, calendar: calendar)
+        let command = BackfilledNightRecording(submitted: night, now: now, sleepPersistence: sleeps, wakePersistence: wakes)
+        XCTAssertTrue(command.execute(linkMorningWake: true).succeeded)
+        XCTAssertTrue(command.execute(linkMorningWake: true).succeeded)
+        let evidence = adapter.snapshot(calendar: calendar)
+        XCTAssertEqual(evidence.sleeps.count, 2)
+        XCTAssertEqual(evidence.wakes.count, 2)
+        let linked = try XCTUnwrap(evidence.wakes.first { $0.record.id == recordedWake.id })
+        XCTAssertEqual(linked.record.persistedRevision, recordedWake.persistedRevision)
+        XCTAssertEqual(linked.record.day, calendar.startOfDay(for: end))
+        XCTAssertEqual(linked.completedNightID, night.id)
+        XCTAssertEqual(linked.source, .verifiedObservation)
+        let context = MorningWakeCorrectionContext.load(wakeID: linked.record.id, at: now, calendar: calendar,
+                                                       wakePersistence: wakes, sleepPersistence: sleeps)
+        XCTAssertEqual(context?.linkedNight?.id, night.id)
+
+        let evaluation = SleepEvaluation(now: now, calendar: calendar, routine: .init(wakeHour: 7, bedHour: 19))
+        let current = HomePlanPresentation(evidence: evidence, evaluation: evaluation, selectedDay: nil)
+        XCTAssertNil(current.assessment.active)
+        XCTAssertEqual(current.wake.recordID, recordedWake.id)
+        let archive = HomePlanPresentation(evidence: evidence, evaluation: evaluation, selectedDay: day)
+        XCTAssertEqual(archive.bedtime.recordID, night.id)
+        XCTAssertEqual(archive.bedtime.state, .recorded)
+        XCTAssertEqual(archive.overview.followingWake, end)
+        XCTAssertEqual(archive.overview.nightMinutes, 670)
+        XCTAssertEqual(archive.overview.recordedMinutes, 735)
+        XCTAssertFalse(archive.hasIncompleteNight)
+    }
+
+    func testCompletedBackfillRefusesOverlapsAndDifferentOrAmbiguousWakes() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let day = Date(timeIntervalSince1970: 1_800_057_600)
+        let start = calendar.startOfDay(for: day).addingTimeInterval(20 * 3600)
+        let end = start.addingTimeInterval(11 * 3600)
+        let now = end.addingTimeInterval(3600)
+        let store = makeStore()
+        let sleeps = SleepRecordPersistence(defaults: store)
+        let wakes = DailyWakeRecordPersistence(defaults: store)
+        let night = try observedBackfill(start: start, end: end, now: now, calendar: calendar)
+        let command = BackfilledNightRecording(submitted: night, now: now, sleepPersistence: sleeps, wakePersistence: wakes)
+        let nap = SleepRecord(date: start.addingTimeInterval(-900), duration: 30)
+        XCTAssertTrue(sleeps.save([nap]))
+        XCTAssertEqual(command.execute(linkMorningWake: false).state, .overlappingSleep)
+        XCTAssertEqual(sleeps.load()?.map(\.id), [nap.id])
+        XCTAssertTrue(sleeps.save([]))
+        let morning = calendar.startOfDay(for: end)
+        let different = DailyWakeRecord(day: morning, wakeTime: end.addingTimeInterval(60))
+        XCTAssertTrue(wakes.save([different]))
+        XCTAssertEqual(command.execute(linkMorningWake: true).state, .wakeConflict)
+        XCTAssertEqual(wakes.load()?.map(\.id), [different.id])
+        let matching = DailyWakeRecord(day: morning, wakeTime: end)
+        XCTAssertTrue(wakes.save([different, matching]))
+        XCTAssertEqual(command.execute(linkMorningWake: true).state, .ambiguousWakes)
+        XCTAssertEqual(sleeps.load()?.count, 0)
+        XCTAssertEqual(wakes.load()?.count, 2)
+    }
+
+    func testOngoingBackfillUsesItsObservedStartWithoutMakingAMorningWake() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Istanbul")!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 20))!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 0, minute: 18))!
+        let day = calendar.startOfDay(for: start)
+        let store = makeStore()
+        let sleeps = SleepRecordPersistence(defaults: store)
+        let wakes = DailyWakeRecordPersistence(defaults: store)
+        let wake = DailyWakeRecord(day: day, wakeTime: day.addingTimeInterval(7 * 3600))
+        XCTAssertTrue(wakes.save([wake]))
+        let night = try observedBackfill(start: start, end: nil, now: now, calendar: calendar)
+        let command = BackfilledNightRecording(submitted: night, now: now, sleepPersistence: sleeps, wakePersistence: wakes)
+        XCTAssertTrue(command.execute(linkMorningWake: false).succeeded)
+        XCTAssertTrue(command.execute(linkMorningWake: false).succeeded)
+        let evidence = TrustedObservationAdapter(defaults: store).snapshot(calendar: calendar)
+        XCTAssertEqual(evidence.sleeps.count, 1)
+        XCTAssertEqual(evidence.sleeps.first?.source, .verifiedObservation)
+        XCTAssertEqual(evidence.wakes.map { $0.record.id }, [wake.id])
+        let plan = HomePlanPresentation(evidence: evidence,
+            evaluation: .init(now: now, calendar: calendar, routine: .init(wakeHour: 7, bedHour: 19)), selectedDay: nil)
+        XCTAssertEqual(plan.day, day)
+        XCTAssertEqual(plan.bedtime.recordID, night.id)
+        XCTAssertEqual(plan.bedtime.elapsed, 258)
+        XCTAssertEqual(plan.actions(for: plan.defaultSelection), [.endNight(night.id, review: false), .details(day)])
+        XCTAssertNil(plan.overview.followingWake)
+    }
+
+    func testBackfilledNightAndWakeAreNotPartiallyPublishedIfVaultWriteFails() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let end = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 7))!
+        let start = end.addingTimeInterval(-11 * 3600)
+        let now = end.addingTimeInterval(600)
+        let files = VaultTestFiles(), keys = VaultTestKeys()
+        let store = makeStore(files, keys)
+        let night = try observedBackfill(start: start, end: end, now: now, calendar: calendar)
+        files.failAtReplacement = files.replacements + 2 // Let the creation reservation land, then fail the observation transaction.
+        let result = BackfilledNightRecording(submitted: night, now: now, sleepPersistence: .init(defaults: store),
+                                             wakePersistence: .init(defaults: store)).execute(linkMorningWake: true)
+        XCTAssertFalse(result.succeeded)
+        files.failAtReplacement = nil
+        let reopened = makeStore(files, keys)
+        let snapshot = TrustedObservationAdapter(defaults: reopened).snapshot(calendar: calendar)
+        XCTAssertTrue(snapshot.storageIsReadable)
+        XCTAssertTrue(snapshot.sleeps.isEmpty)
+        XCTAssertTrue(snapshot.wakes.isEmpty)
+        XCTAssertNil(ObservationProvenance.load(reopened))
+    }
+
+    private func observedBackfill(start: Date, end: Date?, now: Date, calendar: Calendar) throws -> SleepRecord {
+        var draft = SleepRecordingDraft(defaultDate: start, now: now, backfillCalendar: calendar)
+        draft.start = start
+        if let end { draft.end = end } else { draft.isOngoing = true }
+        draft.confirmBackfilledNightTimes(now: now)
+        var submission = RecordingSubmission()
+        var observed: SleepRecord?
+        submission.submit(draft: draft, kind: .nightSleep, now: now, save: { observed = $0; return true }, dismiss: {})
+        return try XCTUnwrap(observed)
+    }
+
     func testProfileRecordsPhotoAndJournalsRoundTripWithoutPlaintextOnDisk() throws {
         let files = VaultTestFiles(), keys = VaultTestKeys()
         let store = makeStore(files, keys)
@@ -344,6 +491,7 @@ private final class VaultTestFiles: PrivateVaultFiles {
     var ciphertext: Data?
     var readError = false
     var failWrites = false
+    var failAtReplacement: Int?
     var failDeletes = false
     var replacements = 0
     var deletions = 0
@@ -352,7 +500,7 @@ private final class VaultTestFiles: PrivateVaultFiles {
         return ciphertext
     }
     func replace(with ciphertext: Data) throws {
-        if failWrites { throw SecureStorageFailure.writeFailed }
+        if failWrites || failAtReplacement == replacements + 1 { throw SecureStorageFailure.writeFailed }
         replacements += 1
         self.ciphertext = ciphertext
     }

@@ -1223,6 +1223,29 @@ struct ObservationStorage {
         if outcome.saved { Self.post(.observationProvenanceDidChange) }
         return defaults.isAvailable && defaults.generationToken == generation && saved
     }
+
+    /// A backfill has no persisted onset to recover. Publish its closed night,
+    /// wake relationship and consumed creation capability as one vault write.
+    func saveLinkedBackfill(sleeps: [SleepRecord], wakes: [DailyWakeRecord], provenance: ObservationProvenance,
+                            creation: ObservationCreationReservation, generation: UUID?) -> Bool {
+        guard let store = defaults as? SecureDataStore,
+              var ledger = ObservationCreationLedger.load(defaults), ledger.pending.contains(creation) else { return false }
+        ledger.pending.removeAll { $0 == creation }
+        let encoder = JSONEncoder()
+        guard let sleepData = try? encoder.encode(sleeps), let wakeData = try? encoder.encode(wakes),
+              let metadata = try? encoder.encode(provenance), let ledgerData = try? encoder.encode(ledger) else { return false }
+        do {
+            try store.write(["sleepRecords": sleepData, "dailyWakeRecords_v1": wakeData,
+                             ObservationProvenance.key: metadata, ObservationCreationLedger.key: ledgerData],
+                            ifGeneration: generation)
+        } catch {
+            return false
+        }
+        Self.post(.sleepRecordsDidChange)
+        Self.post(.dailyWakeRecordsDidChange)
+        Self.post(.observationProvenanceDidChange)
+        return store.isAvailable && store.generationToken == generation
+    }
 }
 
 /// Projects stored observations and the parent's daytime answer. Prediction authorization

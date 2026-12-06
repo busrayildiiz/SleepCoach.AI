@@ -15,7 +15,7 @@ struct HomeSleepOverviewCard: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             VStack(alignment: .leading, spacing: 4) {
-                Text(metrics.recordedMinutes.map(TimeFormat.minutes) ?? "—")
+                Text(total)
                     .homeFont(31, weight: .bold, relativeTo: .largeTitle)
                     .tracking(-0.9)
                     .monospacedDigit()
@@ -97,7 +97,8 @@ struct HomeSleepOverviewCard: View {
     @ViewBuilder private var tiles: some View {
         tile("Naps", value: plan.readable ? metrics.napCount.formatted() : "—",
              note: metrics.ongoingNap ? String(localized: "1 in progress") :
-                    metrics.napCount == 0 ? String(localized: "None recorded") : String(localized: "Recorded"))
+                    metrics.napCount == 0 ? String(localized: "None recorded") :
+                    plan.hasIncompleteNight ? String(localized: "Recorded naps") : String(localized: "Recorded"))
         tile("Awake breaks", value: plan.readable ? metrics.breakCount.formatted() : "—",
              note: metrics.breakMinutes.map(TimeFormat.minutes) ?? (metrics.breakCount > 0
                     ? String(localized: "Time unconfirmed") : String(localized: "None recorded")), warm: true)
@@ -130,8 +131,18 @@ struct HomeSleepOverviewCard: View {
     private var totalLabel: String {
         if !plan.readable { return String(localized: "Sleep records unavailable") }
         if metrics.recordedMinutes == nil { return String(localized: "No confirmed sleep duration") }
+        if plan.hasIncompleteNight { return String(localized: "Recorded daytime sleep") }
         if !plan.isHistorical || metrics.includesElapsedSleep { return String(localized: "Recorded sleep so far") }
         return String(localized: "Recorded net sleep")
+    }
+
+    private var total: String {
+        guard let minutes = metrics.recordedMinutes else { return "—" }
+        if plan.hasIncompleteNight, minutes >= 60, (1...9).contains(minutes % 60) {
+            let remainder = (minutes % 60).formatted(.number.precision(.integerLength(2)).locale(locale))
+            return String(localized: "\(minutes / 60)h \(remainder)m")
+        }
+        return TimeFormat.minutes(minutes)
     }
 
     private var scope: String {
@@ -153,6 +164,7 @@ struct HomeSleepOverviewCard: View {
             return String(localized: "Ongoing sleep is counted up to now.")
         }
         if metrics.limitation == .unresolved { return String(localized: "A sleep end still needs confirmation.") }
+        if plan.hasIncompleteNight { return String(localized: "Night sleep is missing; this day is incomplete.") }
         if metrics.coverage == .confirmedComplete { return String(localized: "Daytime recording reviewed.") }
         if metrics.coverage == .incomplete { return String(localized: "Daytime recording marked incomplete.") }
         return String(localized: "Recording coverage is unconfirmed.")

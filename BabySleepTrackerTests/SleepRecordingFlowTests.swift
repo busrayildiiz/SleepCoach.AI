@@ -51,6 +51,79 @@ final class SleepRecordingFlowTests: XCTestCase {
         XCTAssertNil(draft.record(kind: .nightSleep, editing: night, now: now))
     }
 
+    func testBackfilledNightRequiresActualBoundaryConfirmationBeforeCreatingAnObservation() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        var draft = SleepRecordingDraft(defaultDate: start, now: now, backfillCalendar: calendar)
+        var submission = RecordingSubmission()
+        var submitted: SleepRecord?
+        submission.submit(draft: draft, kind: .nightSleep, now: now, save: { submitted = $0; return true }, dismiss: {})
+        XCTAssertNil(submitted, "A prefilled interval is only a draft.")
+        draft.end = draft.start
+        draft.confirmBackfilledNightTimes(now: now)
+        XCTAssertFalse(draft.isReadyToSubmit)
+        draft.isOngoing = true
+        draft.confirmBackfilledNightTimes(now: now)
+        XCTAssertTrue(draft.isReadyToSubmit)
+        draft.start = start.addingTimeInterval(-60)
+        XCTAssertFalse(draft.isReadyToSubmit)
+        draft.confirmBackfilledNightTimes(now: now)
+        submission.submit(draft: draft, kind: .nightSleep, now: now, save: { submitted = $0; return true }, dismiss: {})
+        let record = try XCTUnwrap(submitted)
+        XCTAssertEqual(record.date, draft.start)
+        XCTAssertTrue(record.isOngoing)
+        XCTAssertNil(record.observedEnd)
+        XCTAssertTrue(record.observationCapture?.confirmsStart == true)
+    }
+
+    func testStillAwakeUsesCurrentObservationsExpiresAndNeverWritesASleepOrWake() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 3 * 3600)!
+        let owner = calendar.date(from: DateComponents(year: 2026, month: 12, day: 6))!
+        let instant = ContinuousClock.now
+        let now = owner.addingTimeInterval(24 * 3600 + 18 * 60)
+        let routine = SleepRoutine(wakeHour: 7, bedHour: 19)
+        let store = TestPrivateDataStore()
+        let sleeps = SleepRecordPersistence(defaults: store)
+        let wakes = DailyWakeRecordPersistence(defaults: store)
+        let nap = SleepRecord(date: owner.addingTimeInterval(14 * 3600), duration: 65)
+        let wake = DailyWakeRecord(day: owner, wakeTime: owner.addingTimeInterval(7 * 3600))
+        XCTAssertTrue(sleeps.save([nap]))
+        XCTAssertTrue(wakes.save([wake]))
+        let baseline = store.writeAttempts
+        var evaluation = SleepEvaluation(now: now, calendar: calendar, routine: routine, instant: instant)
+        XCTAssertNil(RecordingSubmission.confirmStillAwake(on: calendar.startOfDay(for: now), evaluation: evaluation, defaults: store))
+        let awake = try XCTUnwrap(RecordingSubmission.confirmStillAwake(on: owner, evaluation: evaluation, defaults: store))
+        XCTAssertEqual(awake.date, now)
+        XCTAssertEqual(store.writeAttempts, baseline)
+        evaluation.awakeObservation = awake
+        let records = try XCTUnwrap(sleeps.load())
+        let wakeRecords = try XCTUnwrap(wakes.load())
+        let observed = SleepStateCalculator.assess(records: records, wakes: wakeRecords, evaluation: evaluation)
+        XCTAssertEqual(observed.dayBoundary, .missingNight(owner))
+        XCTAssertEqual(observed.awakeConfirmedAt, now)
+        XCTAssertNil(observed.anchor)
+        XCTAssertNil(observed.recordedWake)
+
+        var revised = records[0]
+        revised.persistedRevision = UUID()
+        XCTAssertNil(SleepStateCalculator.assess(records: [revised], wakes: wakeRecords, evaluation: evaluation).awakeConfirmedAt)
+        let active = SleepRecord(date: now.addingTimeInterval(-1800), duration: 0, kind: .nightSleep, isOngoing: true)
+        let sleeping = SleepStateCalculator.assess(records: records + [active], wakes: wakeRecords, evaluation: evaluation)
+        XCTAssertNil(sleeping.awakeConfirmedAt)
+        XCTAssertEqual(sleeping.active?.record.id, active.id)
+        let morning = DailyWakeRecord(day: calendar.startOfDay(for: now), wakeTime: now)
+        let startedDay = SleepStateCalculator.assess(records: records, wakes: wakeRecords + [morning], evaluation: evaluation)
+        XCTAssertEqual(startedDay.recordedWake?.id, morning.id)
+        XCTAssertEqual(startedDay.dayBoundary, .none)
+        XCTAssertNil(startedDay.awakeConfirmedAt)
+
+        let expired = SleepEvaluation(now: now.addingTimeInterval(90 * 60), calendar: calendar, routine: routine,
+                                      instant: instant.advanced(by: .seconds(90 * 60)), awakeObservation: awake)
+        let later = SleepStateCalculator.assess(records: records, wakes: wakeRecords, evaluation: expired)
+        XCTAssertEqual(later.dayBoundary, .missingNight(owner))
+        XCTAssertNil(later.awakeConfirmedAt)
+    }
+
     func testReviewNapRequiresConfirmationAndSavesPrefillsAsUnverified() throws {
         let suite = "SleepRecordingFlowTests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -83,8 +83,8 @@ struct TodayPlanCard: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("home.plan.status")
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { caption.fixedSize(); liveBadge }
-                VStack(alignment: .leading, spacing: 4) { caption; liveBadge }
+                HStack(spacing: 8) { caption.fixedSize(); statusBadge }
+                VStack(alignment: .leading, spacing: 4) { caption; statusBadge }
             }
             if plan.isHistorical {
                 Button(action: onToday) {
@@ -142,10 +142,18 @@ struct TodayPlanCard: View {
         Text(copy.caption)
             .homeFont(12, relativeTo: .footnote)
             .foregroundStyle(HomeColor.muted)
+            .accessibilityIdentifier("home.plan.context")
     }
 
-    @ViewBuilder private var liveBadge: some View {
-        if !plan.isHistorical && plan.assessment.active != nil {
+    @ViewBuilder private var statusBadge: some View {
+        if plan.needsNightRecord {
+            Text("Needs a check")
+                .homeFont(11, weight: .semibold, relativeTo: .caption)
+                .foregroundStyle(HomeColor.warm)
+                .padding(.vertical, 3)
+                .padding(.horizontal, 8)
+                .background(HomeColor.breakTile, in: Capsule())
+        } else if !plan.isHistorical && plan.assessment.active != nil {
             Label("Live", systemImage: "circle.fill")
                 .homeFont(11, relativeTo: .caption)
                 .foregroundStyle(HomeColor.live)
@@ -228,6 +236,7 @@ struct HomePlanCopy {
     }
 
     var currentStatus: String {
+        if case .missingNight = plan.assessment.dayBoundary { return String(localized: "Night sleep not recorded") }
         switch plan.assessment.state {
         case .active(let record, _, _):
             if record.kind == .nightSleep { return String(localized: "Sleeping now · Night sleep") }
@@ -236,7 +245,7 @@ struct HomePlanCopy {
         case .observed: return String(localized: "Awake now")
         case .conflicting: return String(localized: "Records need review")
         case .unconfirmed, .missing:
-            if plan.assessment.morningReminder { return String(localized: "Morning wake not recorded") }
+            if plan.assessment.dayBoundary == .morningWake { return String(localized: "Morning wake not recorded") }
             if plan.assessment.reviewRecord != nil { return String(localized: "Sleep end needs review") }
             return String(localized: "No sleep recorded yet")
         }
@@ -244,6 +253,12 @@ struct HomePlanCopy {
 
     var caption: String {
         if plan.isHistorical { return String(localized: "\(format.fullDay(plan.day)) · Sleep day") }
+        if plan.needsNightRecord {
+            if let time = plan.assessment.awakeConfirmedAt {
+                return String(localized: "Awake confirmed at \(format.time(time))")
+            }
+            return String(localized: "Night of \(format.night(plan.day))")
+        }
         if let active = plan.assessment.active {
             if let confirmed = active.confirmation, active.elapsed == nil {
                 return String(localized: "Confirmed at \(format.time(confirmed)) · Elapsed time unavailable")
@@ -258,7 +273,8 @@ struct HomePlanCopy {
             return String(localized: "Awake since \(format.time(anchor.date))")
         }
         if plan.hasWakeConflict { return String(localized: "Multiple morning wake records need review.") }
-        if let routine = plan.evaluation.routine?.wake(on: plan.day, calendar: plan.calendar), plan.wake.start == nil {
+        if plan.assessment.dayBoundary == .morningWake,
+           let routine = plan.evaluation.routine?.wake(on: plan.day, calendar: plan.calendar), plan.wake.start == nil {
             return String(localized: "Routine wake reference \(format.time(routine))")
         }
         return String(localized: "Record an observed sleep or wake to build the plan.")
@@ -273,7 +289,9 @@ struct HomePlanCopy {
         case .night:
             switch event.state {
             case .expected: return String(localized: "Expected bedtime")
-            case .missing: return plan.isHistorical ? String(localized: "Night start") : String(localized: "Bedtime")
+            case .missing:
+                if plan.hasIncompleteNight { return String(localized: "Night sleep") }
+                return plan.isHistorical ? String(localized: "Night start") : String(localized: "Bedtime")
             case .recorded, .active, .review: return String(localized: "Night sleep")
             }
         }
@@ -287,6 +305,7 @@ struct HomePlanCopy {
         case .expected: return event.estimate?.source.homeLabel ?? String(localized: "Estimate")
         case .missing:
             if event.kind == .wake { return plan.hasWakeConflict ? String(localized: "Needs review") : String(localized: "Needs confirmation") }
+            if plan.hasIncompleteNight { return String(localized: "Start time missing") }
             return plan.isHistorical ? String(localized: "Not recorded") : String(localized: "Pending")
         }
     }
@@ -311,6 +330,12 @@ struct HomePlanCopy {
         if !plan.readable {
             return (String(localized: "Sleep day"), unavailable,
                     String(localized: "Open the app with protected storage available to see your records."), false)
+        }
+        if plan.isMissingNightContext(selection), let event = plan.lastRecordedDaytimeEvent,
+           let time = event.end ?? event.start {
+            let detail = event.number.map { String(localized: "Nap \($0) ended") }
+                ?? String(localized: "Morning wake recorded")
+            return (String(localized: "Last recorded"), format.time(time), detail, true)
         }
         guard let event = plan.event(for: selection) else {
             if plan.isHistorical {
@@ -360,8 +385,14 @@ struct HomePlanCopy {
             return (title(event), String(localized: "End unconfirmed"),
                     String(localized: "Started at \(startTime(event))"), false)
         case .missing where event.kind == .wake:
-            return (title(event), String(localized: "Not recorded"), state(event), false)
+            let detail = plan.assessment.dayBoundary == .morningWake
+                ? String(localized: "Confirm the time you observed.") : String(localized: "Record the actual wake when observed.")
+            return (title(event), String(localized: "Not recorded"), detail, false)
         case .missing, .expected:
+            if plan.hasIncompleteNight {
+                return (title(event), String(localized: "Not recorded"),
+                        String(localized: "Enter the date and time this night actually started."), false)
+            }
             let routine = plan.forecast.routineBedtime.map {
                 String(localized: "Routine bedtime reference \(format.time($0))")
             }
@@ -372,6 +403,7 @@ struct HomePlanCopy {
     }
 
     func coachTitle(_ selection: Selection) -> String {
+        if plan.isMissingNightContext(selection) { return String(localized: "About tonight’s plan") }
         guard let event = plan.coachEvent(for: selection) else { return String(localized: "See coach guidance for this sleep") }
         switch event.kind {
         case .wake: return String(localized: "See coach guidance for morning wake")
@@ -384,6 +416,7 @@ struct HomePlanCopy {
     }
 
     func coachSubtitle(_ selection: Selection) -> String {
+        if plan.isMissingNightContext(selection) { return String(localized: "How a missing record affects guidance") }
         guard let event = plan.coachEvent(for: selection) else {
             return plan.isEmpty ? String(localized: "Available when there is a sleep or wake to review.")
                 : String(localized: "Select a sleep or wake for guidance.")
@@ -405,6 +438,8 @@ private extension HomePlanPresentation.Action {
         case .editNap: return "Edit Nap"
         case .editWake: return "Edit Morning Wake"
         case .confirmWake: return "Confirm wake time"
+        case .recordWake: return "Record morning wake"
+        case .stillAwake: return "Still awake"
         case .details: return "View details"
         }
     }
@@ -416,7 +451,8 @@ private extension HomePlanPresentation.Action {
         case .finishNap, .endNight: return "stop"
         case .addBreak: return "sun.max"
         case .editNap, .editWake: return "pencil"
-        case .confirmWake: return "sunrise"
+        case .confirmWake, .recordWake: return "sunrise"
+        case .stillAwake: return "sun.max"
         case .details: return "chevron.right"
         }
     }
@@ -430,7 +466,8 @@ private extension HomePlanPresentation.Action {
         case .endNight: return "home.plan.endSleep"
         case .editNap: return "home.plan.editNap"
         case .editWake: return "home.plan.editWake"
-        case .confirmWake: return "home.wake.open"
+        case .confirmWake, .recordWake: return "home.wake.open"
+        case .stillAwake: return "home.plan.stillAwake"
         case .details: return "home.plan.details"
         }
     }
@@ -442,12 +479,14 @@ enum TodayPlanUITestFixture {
     static var enabled: Bool { ProcessInfo.processInfo.environment["TODAY_PLAN_UI_TESTS"] == "1" }
     static var scenario: String { ProcessInfo.processInfo.environment["TODAY_PLAN_SCENARIO"] ?? "empty" }
     private static let correctionReferenceTime = Calendar.current.date(bySettingHour: 12, minute: 7, second: 0, of: Date())!
+    private static let missingNightReferenceTime = Calendar.current.date(bySettingHour: 0, minute: 18, second: 0, of: Date())!
     /// Only the correction fixtures use this clock in their editor and save callback.
     static var morningWakeCorrectionNow: Date? {
         guard enabled, scenario.hasPrefix("morning-wake-") else { return nil }
         return correctionReferenceTime
     }
     static var now: Date {
+        if scenario == "missing-night" { return missingNightReferenceTime }
         if let correctionNow = morningWakeCorrectionNow { return correctionNow }
         if scenario == "approved-bedtime" || scenario == "approved-wake-near-bedtime" { return atEvening }
         if scenario == "night-before-midnight" {
@@ -490,6 +529,10 @@ enum TodayPlanUITestFixture {
             SecureDataStore.shared.set(Calendar.current.date(byAdding: .month, value: -11, to: now), forKey: "babyBirthDate")
         }
         defaults.set(ProcessInfo.processInfo.environment["TODAY_PLAN_DARK"] == "1" ? "dark" : "light", forKey: "appAppearance")
+        if scenario == "missing-night" {
+            prepareMissingNight()
+            return
+        }
         if morningWakeCorrectionNow != nil {
             prepareMorningWakeCorrection()
             return
@@ -543,6 +586,29 @@ enum TodayPlanUITestFixture {
         }
         SleepRecordPersistence().save(records)
         DailyWakeRecordPersistence().save(wakes)
+    }
+
+    private static func prepareMissingNight() {
+        let calendar = Calendar.current
+        let day = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now))!
+        func time(_ hour: Int, _ minute: Int) -> Date {
+            calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
+        }
+        SecureDataStore.shared.set("Büşra", forKey: "parentName")
+        SecureDataStore.shared.set(7.0, forKey: "typicalWakeHour")
+        SecureDataStore.shared.set(19.0, forKey: "typicalBedHour")
+        let sleeps = SleepRecordPersistence()
+        let firstStart = time(10, 5)
+        var first = SleepRecordingDraft(defaultDate: firstStart.addingTimeInterval(-60), now: now,
+                                       requiresNapTimeConfirmation: true)
+        first.start = firstStart
+        first.end = time(11, 10)
+        first.confirmObservedNapTimes(now: now)
+        var submission = RecordingSubmission()
+        submission.submit(draft: first, kind: .dayNap, now: now, save: { sleeps.saveRecording($0, now: now) }, dismiss: {})
+        let secondStart = time(14, 20)
+        _ = sleeps.save((sleeps.load() ?? []) + [SleepRecord(id: parentID, date: secondStart, duration: 60, createdAt: secondStart)])
+        _ = DailyWakeRecordPersistence().save([DailyWakeRecord(id: wakeID, day: day, wakeTime: time(7, 10))])
     }
 
     private static func prepareMorningWakeCorrection() {

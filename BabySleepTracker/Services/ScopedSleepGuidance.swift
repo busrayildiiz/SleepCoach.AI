@@ -81,6 +81,19 @@ extension InsightAgentProtocol {
         let plan = request.plan
         guard plan.readable else { return .unavailable }
         guard let event = request.event else { return dayGuidance(plan.overview) }
+        if plan.isMissingNightContext(.event(event.id)) {
+            let context: String
+            if let minutes = plan.overview.recordedMinutes {
+                let total = TimeFormat.minutes(minutes)
+                context = String(localized: "The daytime log shows \(total) of recorded sleep. Without the night’s actual start, its duration and the full sleep day are unknown.")
+            } else if plan.overview.napCount > 0 {
+                context = String(localized: "This day has recorded naps, and the night’s start is still unknown. Guidance for the whole sleep day needs the actual night record.")
+            } else {
+                context = String(localized: "This day has a recorded morning wake. The night’s start is still unknown, so the app can’t measure the full sleep day.")
+            }
+            return .guidance(interpretation: context,
+                nextStep: String(localized: "Record the night’s actual start if you observed it. If the night has ended, add the end you observed too."))
+        }
         if let estimate = event.estimate {
             let context: String
             switch estimate.source {

@@ -23,7 +23,7 @@ struct HomePlanPresentation {
     enum Selection: Equatable { case summary, now, event(String) }
     enum Action: Equatable {
         case addNap, recordNight, finishNap(UUID), addBreak(UUID), endNight(UUID, review: Bool)
-        case editNap(UUID), editWake(UUID), confirmWake, details(Date)
+        case editNap(UUID), editWake(UUID), confirmWake, recordWake, stillAwake, details(Date)
     }
 
     struct Event: Identifiable {
@@ -59,7 +59,17 @@ struct HomePlanPresentation {
     var now: Date { evaluation.now }
     var calendar: Calendar { evaluation.calendar }
     var isHistorical: Bool { day != today }
+    var needsNightRecord: Bool { assessment.dayBoundary == .missingNight(day) }
+    var isPastCalendarDay: Bool { day < calendar.startOfDay(for: now) }
     var isEmpty: Bool { wake.start == nil && naps.isEmpty && bedtime.recordID == nil }
+    var hasIncompleteNight: Bool {
+        needsNightRecord || (isPastCalendarDay && !isEmpty && bedtime.state == .missing)
+    }
+    var lastRecordedDaytimeEvent: Event? {
+        ([wake] + naps).filter { $0.state == .recorded }.max {
+            ($0.end ?? $0.start ?? .distantPast) < ($1.end ?? $1.start ?? .distantPast)
+        }
+    }
     var events: [Event] {
         [wake] + (naps + [nextNap, bedtime].compactMap { $0 } + otherNights).sorted {
             ($0.start ?? .distantFuture, $0.id) < ($1.start ?? .distantFuture, $1.id)
@@ -81,17 +91,25 @@ struct HomePlanPresentation {
         let state = SleepStateCalculator.assess(records: records, wakes: wakes, evaluation: evaluation)
         assessment = state
         let current: SleepRecord?
-        if case .unconfirmed = state.state, !state.morningReminder {
+        if case .unconfirmed = state.state, state.dayBoundary != .morningWake {
             current = state.reviewRecord
         } else {
             current = state.active?.record
         }
-        let currentDay = calendar.startOfDay(for: current?.date ?? now)
+        let currentDay: Date
+        if case .missingNight(let owner) = state.dayBoundary {
+            currentDay = owner
+        } else {
+            currentDay = calendar.startOfDay(for: current?.date ?? now)
+        }
         let day = selectedDay.map { calendar.startOfDay(for: min($0, now)) } ?? currentDay
         self.day = day
         today = currentDay
-        var dayForecast = day == currentDay ? forecast : .init()
-        if day == currentDay, dayForecast.routineBedtime == nil, let routine = evaluation.routine {
+        let carriesCurrentNight = current?.kind == .nightSleep && state.active != nil
+        let showsCurrentForecast = day == currentDay && state.dayBoundary != .missingNight(day) &&
+            (calendar.isDate(day, inSameDayAs: now) || carriesCurrentNight)
+        var dayForecast = showsCurrentForecast ? forecast : .init()
+        if showsCurrentForecast, dayForecast.routineBedtime == nil, let routine = evaluation.routine {
             dayForecast.routineBedtime = routine.bedtime(on: day, calendar: calendar)
         }
         self.forecast = dayForecast
@@ -135,16 +153,14 @@ struct HomePlanPresentation {
             }
         }
         naps = recordedNaps
-        let bedtimeEstimate = day == currentDay && calendar.isDate(day, inSameDayAs: now)
-            ? forecast.bedtime.flatMap { estimate in
-                (observedWake.map { $0.wakeTime < estimate.time } ?? true) ? estimate : nil
-            } : nil
+        let bedtimeEstimate = dayForecast.bedtime.flatMap { estimate in
+            (observedWake.map { $0.wakeTime < estimate.time } ?? true) ? estimate : nil
+        }
         let night = recordedNights.first ?? Event(id: "bedtime", kind: .night,
             state: bedtimeEstimate == nil ? .missing : .expected, start: bedtimeEstimate?.time, estimate: bedtimeEstimate)
         bedtime = night
         otherNights = Array(recordedNights.dropFirst())
-        if day == currentDay, calendar.isDate(day, inSameDayAs: now), recordedNights.isEmpty,
-           let estimate = forecast.nextNap,
+        if recordedNights.isEmpty, let estimate = dayForecast.nextNap,
            bedtimeEstimate.map({ estimate.time < $0.time }) ?? true {
             nextNap = Event(id: "nextNap", kind: .nap, state: .expected, start: estimate.time,
                             number: recordedNaps.count + 1, estimate: estimate)
@@ -173,13 +189,13 @@ struct HomePlanPresentation {
             defaultSelection = .event(event.id)
         } else if night.state == .recorded {
             defaultSelection = .event(night.id)
-        } else if state.morningReminder {
+        } else if state.dayBoundary == .missingNight(day) {
+            defaultSelection = .now
+        } else if state.dayBoundary == .morningWake {
             defaultSelection = .event(wake.id)
-        } else if (forecast.nextIsBedtime && bedtimeEstimate != nil) ||
+        } else if (dayForecast.nextIsBedtime && bedtimeEstimate != nil) ||
                     evaluation.routine?.bedtimeWindow(at: now, calendar: calendar) != nil {
             defaultSelection = .event(night.id)
-        } else if observedWake == nil && recordedNaps.isEmpty && state.anchor == nil && !conflictingWake {
-            defaultSelection = .event(wake.id)
         } else {
             defaultSelection = .now
         }
@@ -197,7 +213,12 @@ struct HomePlanPresentation {
         return event(id: id)
     }
 
+    func isMissingNightContext(_ selection: Selection) -> Bool {
+        needsNightRecord && (selection == .now || selection == .event(bedtime.id))
+    }
+
     func coachEvent(for selection: Selection) -> Event? {
+        if isMissingNightContext(selection) { return bedtime }
         if let event = event(for: selection), event.state != .missing { return event }
         return selection == .now ? nextNap : nil
     }
@@ -205,17 +226,25 @@ struct HomePlanPresentation {
     func actions(for selection: Selection) -> [Action] {
         let details: Action = .details(day)
         guard readable else { return [details] }
+        if isMissingNightContext(selection) { return [.recordNight, .stillAwake] }
         switch selection {
-        case .summary: return [details]
-        case .now: return isHistorical ? [details] : [.addNap]
+        case .summary:
+            if !isPastCalendarDay, wake.start == nil, !hasWakeConflict, assessment.active == nil {
+                return [.recordWake, details]
+            }
+            return [details]
+        case .now:
+            if isHistorical { return [details] }
+            if isEmpty && !hasWakeConflict { return [.addNap, .recordWake] }
+            return [.addNap]
         case .event: break
         }
         guard let event = event(for: selection) else { return [details] }
         switch event.kind {
         case .wake:
             if let id = event.recordID { return [.editWake(id)] }
-            return isHistorical || hasWakeConflict || !calendar.isDate(day, inSameDayAs: now) || assessment.active != nil
-                ? [details] : [.confirmWake, .addNap]
+            guard !isHistorical, !hasWakeConflict, !isPastCalendarDay, assessment.active == nil else { return [details] }
+            return assessment.dayBoundary == .morningWake ? [.confirmWake, .addNap] : [.recordWake, .addNap]
         case .nap:
             if let id = event.recordID {
                 return !isHistorical && event.state == .active ? [.finishNap(id), .addBreak(id)] : [.editNap(id), details]
@@ -227,8 +256,11 @@ struct HomePlanPresentation {
                 if !isHistorical && event.state == .review { return [.endNight(id, review: true), details] }
                 return [details]
             }
+            if isPastCalendarDay, !isEmpty {
+                return [.recordNight, details]
+            }
             guard !isHistorical, assessment.active == nil, assessment.reviewRecord == nil,
-                  !assessment.morningReminder, !hasWakeConflict else { return [details] }
+                  assessment.dayBoundary != .morningWake, !hasWakeConflict else { return [details] }
             return [.recordNight]
         }
     }

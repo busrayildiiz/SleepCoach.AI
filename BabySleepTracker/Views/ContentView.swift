@@ -16,6 +16,8 @@ struct ContentView: View {
     @State private var selectedTab: Tab = .home
     @State private var showAddSheet = false
     @State private var sleepConfirmation: StillSleepingConfirmation?
+    @State private var homePlanUpdate: HomePlanUpdate?
+    @State private var refreshRequest: UUID?
     @Environment(\.scenePhase) private var scenePhase
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,7 +30,8 @@ struct ContentView: View {
         VStack(spacing: 0) {
             // Keep all four tabs mounted. Presented screens own their navigation stacks.
             ZStack {
-                tabContent(SleepListView(sleepConfirmation: $sleepConfirmation), for: .home)
+                tabContent(SleepListView(sleepConfirmation: $sleepConfirmation, update: $homePlanUpdate,
+                                         refreshRequest: refreshRequest), for: .home)
                 tabContent(HistoryView(), for: .history)
                 tabContent(InsightsView(sleepConfirmation: $sleepConfirmation), for: .insights)
                 tabContent(SettingsView(), for: .settings)
@@ -37,6 +40,8 @@ struct ContentView: View {
 
             customTabBar
         }
+        .homePlanUpdate(selectedTab == .home && homePlanUpdate?.centered == true ? homePlanUpdate : nil,
+                        onDismiss: { homePlanUpdate = nil }, onRetry: { refreshRequest = UUID() })
         .onReceive(NotificationCenter.default.publisher(for: .sleepStillSleepingConfirmed)) { event in
             if let confirmation = event.userInfo?["confirmation"] as? StillSleepingConfirmation {
                 sleepConfirmation = confirmation

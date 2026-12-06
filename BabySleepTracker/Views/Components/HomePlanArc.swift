@@ -10,6 +10,25 @@ struct HomePlanArc: View {
 
     private let arcHeight: CGFloat = 98
     private let endpointRadius: CGFloat = 23
+    private var usesEventOrder: Bool { plan.needsNightRecord }
+    private var orderedNaps: [HomePlanPresentation.Event] { plan.naps.filter { $0.state == .recorded } }
+
+    private func orderFraction(_ index: Int) -> Double {
+        0.06 + 0.88 * (Double(index) + 0.5) / Double(orderedNaps.count)
+    }
+
+    private var labels: [HomePlanPresentation.Event] { plan.naps + plan.otherNights }
+
+    private var labelPositions: [Double?] {
+        if usesEventOrder {
+            return labels.map { event in orderedNaps.firstIndex { $0.id == event.id }.map(orderFraction) }
+        }
+        return labels.map { event in
+            guard let start = event.start else { return nil }
+            let end = displayEnd(event) ?? start
+            return fraction(at: start.addingTimeInterval(end.timeIntervalSince(start) / 2))
+        }
+    }
 
     private var plotNap: Bool {
         guard let next = plan.nextNap?.start, let fraction = fraction(at: next) else { return false }
@@ -22,19 +41,15 @@ struct HomePlanArc: View {
                 accessibleEvents
             } else {
                 VStack(spacing: 0) {
-                    HomeArcLabels(
-                        times: (plan.naps + plan.otherNights).map { event in
-                            guard let start = event.start else { return nil }
-                            let end = displayEnd(event) ?? start
-                            return fraction(at: start.addingTimeInterval(end.timeIntervalSince(start) / 2))
-                        }
-                    ) {
-                        ForEach(plan.naps + plan.otherNights) { event in napLabel(event) }
+                    HomeArcLabels(times: labelPositions) {
+                        ForEach(labels) { event in napLabel(event) }
                     }
                     orbit
                     endpointCaptions
                     if let next = plan.nextNap, !plotNap { flowEvent(next) }
-                    if plan.domain == nil {
+                    if usesEventOrder {
+                        orderCaption
+                    } else if plan.domain == nil {
                         Text(plan.wake.start == nil ? "A recorded morning wake is needed for the time scale."
                              : "The time scale is pending a valid bedtime.")
                             .homeFont(11, relativeTo: .caption)
@@ -47,6 +62,16 @@ struct HomePlanArc: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.plan.arc")
+    }
+
+    private var orderCaption: some View {
+        Text("Events in order · night start unknown")
+            .homeFont(11, relativeTo: .caption)
+            .foregroundStyle(HomeColor.muted)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+            .accessibilitySortPriority(-2)
     }
 
     private var orbit: some View {
@@ -83,8 +108,15 @@ struct HomePlanArc: View {
         let scaled = plan.domain != nil
         ZStack {
             curve.path(from: 0, to: 1)
-                .stroke(HomeColor.track, style: StrokeStyle(lineWidth: 2, dash: scaled ? [] : [3, 5]))
-            if scaled {
+                .stroke(HomeColor.track, style: StrokeStyle(lineWidth: 2, dash: scaled || usesEventOrder ? [] : [3, 5]))
+            if usesEventOrder {
+                ForEach(Array(orderedNaps.enumerated()), id: \.element.id) { index, _ in
+                    let center = orderFraction(index)
+                    let halfWidth = min(0.055, 0.20 / Double(orderedNaps.count))
+                    curve.path(from: center - halfWidth, to: center + halfWidth)
+                        .stroke(HomeColor.ribbon, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                }
+            } else if scaled {
                 ForEach(plan.naps) { event in
                     if let start = event.start, let end = displayEnd(event),
                        let from = fraction(at: start), let to = fraction(at: end), to > from {
@@ -118,25 +150,34 @@ struct HomePlanArc: View {
     }
 
     private func endpointIcon(_ event: HomePlanPresentation.Event) -> some View {
-        let isWake = event.kind == .wake
-        let hasFrame = !isWake && event.recordID == nil
+        Button { onSelect(event.id) } label: {
+            endpointArt(event).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modifier(eventAccessibility(event, interval: event.kind != .wake))
+    }
+
+    @ViewBuilder
+    private func endpointArt(_ event: HomePlanPresentation.Event) -> some View {
         let selected = selection == .event(event.id)
-        let opacity = selected ? 1.0 : (event.state == .expected ? 0.72 : (isWake ? 0.65 : 0.55))
-        let art: HomeArt = isWake ? .morningWake : .bedtime
-        return Button { onSelect(event.id) } label: {
-            art.image(size: 44)
-                .opacity(event.recordID == nil ? opacity : 1)
+        if event.kind == .wake {
+            HomeArt.morningWake.image(size: 44)
+                .opacity(event.recordID == nil && !selected ? 0.65 : 1)
+        } else if event.state == .missing && plan.hasIncompleteNight {
+            HomeArt.bedtimePlanned.image(size: 44)
+                .mask { HomeArt.bedtime.image(size: 44) }
+                .opacity(0.58)
+        } else {
+            HomeArt.bedtime.image(size: 44)
+                .opacity(event.recordID == nil && !selected ? (event.state == .expected ? 0.72 : 0.55) : 1)
                 .overlay {
-                    if hasFrame {
+                    if event.recordID == nil {
                         Circle().strokeBorder(HomeColor.accent.opacity(selected ? 1 : 0.65),
                                               style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                             .padding(1)
                     }
                 }
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .modifier(eventAccessibility(event, interval: !isWake))
     }
 
     private func endpointCaption(_ event: HomePlanPresentation.Event, alignment: HorizontalAlignment) -> some View {
@@ -221,7 +262,7 @@ struct HomePlanArc: View {
 
     private var accessibleEvents: some View {
         VStack(spacing: 6) {
-            if plan.domain != nil {
+            if plan.domain != nil || usesEventOrder {
                 GeometryReader { geometry in
                     track(HomeArcCurve(width: geometry.size.width, endpointInset: endpointRadius, height: 50))
                 }
@@ -229,6 +270,7 @@ struct HomePlanArc: View {
             }
             ForEach(plan.events) { event in flowEvent(event) }
             HomePlanFocus(copy: copy, selection: selection).padding(.top, 8)
+            if usesEventOrder { orderCaption }
         }
     }
 
@@ -237,19 +279,14 @@ struct HomePlanArc: View {
         return Button { onSelect(event.id) } label: {
             HStack(spacing: 9) {
                 switch event.kind {
-                case .wake: HomeArt.morningWake.image(size: 44)
-                case .night:
-                    HomeArt.bedtime.image(size: 44)
-                        .opacity(event.recordID == nil && !selected ? 0.72 : 1)
-                        .overlay {
-                            if event.recordID == nil {
-                                Circle().strokeBorder(HomeColor.accent, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                            }
-                        }
+                case .wake, .night: endpointArt(event)
                 case .nap:
                     if event.state == .expected { forecastSymbol(selected: selected).frame(width: 44) }
                     else if event.verified && event.state == .recorded {
-                        Image(systemName: "checkmark").foregroundStyle(HomeColor.live).frame(width: 44)
+                        Image(systemName: "checkmark")
+                            .homeFont(11, weight: .bold, relativeTo: .caption)
+                            .foregroundStyle(HomeColor.live)
+                            .frame(width: 44)
                     } else {
                         Capsule().fill(HomeColor.ribbon).frame(width: 26, height: 8).frame(width: 44)
                     }
