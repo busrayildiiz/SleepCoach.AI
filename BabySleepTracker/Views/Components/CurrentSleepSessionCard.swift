@@ -290,7 +290,7 @@ enum HomeCardTestFixture {
         defaults.set(true, forKey: "onboardingComplete")
         SecureDataStore.shared.set(true, forKey: "profileSetupComplete_v1")
         SecureDataStore.shared.set(23.0, forKey: "typicalBedHour")
-        SecureDataStore.shared.set(0.0, forKey: "typicalWakeHour")
+        SecureDataStore.shared.set(7.0, forKey: "typicalWakeHour")
         let records: [SleepRecord] = (scenario == "confirmed" || scenario == "confirmed-nap") ? [
             SleepRecord(date: now.addingTimeInterval(-3600), duration: 0, kind: scenario == "confirmed-nap" ? .dayNap : .nightSleep, isOngoing: true)
         ] : []

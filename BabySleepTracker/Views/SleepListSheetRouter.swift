@@ -12,6 +12,9 @@ struct SleepListSheetRouter: View {
     let onDeleteRecords: (Set<UUID>) -> Void
     let onWakeTimeSave: (Date, WakeObservationCapture?, HomeWakeOperation, Calendar) -> String?
     let onWakeCorrectionSave: (MorningWakeCorrectionDraft, Date, MorningWakeCorrectionConfirmation?) -> MorningWakeCorrectionOutcome
+    var update: Binding<HomePlanUpdate?> = .constant(nil)
+    var retryRefresh: () -> Void = {}
+    var onHistoricalWakeSaved: ((LearningEvidenceSnapshot) -> Void)?
 
     var body: some View {
         switch sheet {
@@ -62,7 +65,7 @@ struct SleepListSheetRouter: View {
             }
 
         case .dayDetail(let selected):
-            let dayRecords = SleepAccounting(records: records, now: Date(), calendar: .current)
+            let dayRecords = SleepAccounting(records: records, now: Date(), calendar: selected.calendar)
                 .records(on: selected.day).sorted { $0.date < $1.date }
             DayDetailView(
                 day: selected.day,
@@ -70,8 +73,15 @@ struct SleepListSheetRouter: View {
                 onDelete: onDeleteRecords,
                 onRecordUpsert: onRecordUpsert,
                 onBreakSaved: onBreakSaved,
-                onWakeCorrectionSave: onWakeCorrectionSave
+                onWakeCorrectionSave: onWakeCorrectionSave,
+                calendar: selected.calendar,
+                planUpdate: update,
+                retryRefresh: retryRefresh,
+                onHistoricalWakeSaved: onHistoricalWakeSaved
             )
+
+        case .wakeCorrection(let draft):
+            WakeTimeEditorView(correction: draft, onSave: onWakeCorrectionSave)
 
         case .wakeTime(let association):
             let calendar = association?.calendar ?? .current

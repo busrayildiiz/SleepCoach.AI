@@ -1,0 +1,311 @@
+import Foundation
+
+/// Display values from the existing planning service. No observation is created here.
+struct HomePlanForecast: Equatable {
+    struct Estimate: Equatable {
+        let time: Date
+        var window: ClosedRange<Date>? = nil
+        let source: SleepPlanningSource
+    }
+
+    var nextNap: Estimate? = nil
+    var bedtime: Estimate? = nil
+    var routineBedtime: Date? = nil
+    var napEnd: Date? = nil
+    var morningWake: Estimate? = nil
+    var nextIsBedtime = false
+    var unavailability: SleepPlanningUnavailable? = nil
+}
+
+struct HomePlanPresentation {
+    enum Kind { case wake, nap, night }
+    enum State: Equatable { case recorded, active, review, expected, missing }
+    enum Selection: Equatable { case summary, now, event(String) }
+    enum Action: Equatable {
+        case addNap, recordNight, finishNap(UUID), addBreak(UUID), endNight(UUID, review: Bool)
+        case editNap(UUID), editWake(UUID), confirmWake, details(Date)
+    }
+
+    struct Event: Identifiable {
+        let id: String
+        let kind: Kind
+        let state: State
+        var recordID: UUID? = nil
+        var start: Date? = nil
+        var end: Date? = nil
+        var minutes: Int? = nil
+        var elapsed: Int? = nil
+        var number: Int? = nil
+        var verified = false
+        var estimate: HomePlanForecast.Estimate? = nil
+    }
+
+    let day: Date
+    let today: Date
+    let evaluation: SleepEvaluation
+    let assessment: SleepStateAssessment
+    let forecast: HomePlanForecast
+    let overview: HomeSleepOverview
+    let readable: Bool
+    let hasWakeConflict: Bool
+    let wake: Event
+    let bedtime: Event
+    let naps: [Event]
+    let otherNights: [Event]
+    let nextNap: Event?
+    let defaultSelection: Selection
+    let liveNapNumber: Int?
+
+    var now: Date { evaluation.now }
+    var calendar: Calendar { evaluation.calendar }
+    var isHistorical: Bool { day != today }
+    var isEmpty: Bool { wake.start == nil && naps.isEmpty && bedtime.recordID == nil }
+    var events: [Event] {
+        [wake] + (naps + [nextNap, bedtime].compactMap { $0 } + otherNights).sorted {
+            ($0.start ?? .distantFuture, $0.id) < ($1.start ?? .distantFuture, $1.id)
+        }
+    }
+    var domain: ClosedRange<Date>? {
+        guard let start = wake.start, let end = bedtime.start, start < end else { return nil }
+        return start...end
+    }
+
+    init(evidence: LearningEvidenceSnapshot, evaluation: SleepEvaluation, selectedDay: Date?,
+         forecast: HomePlanForecast = .init()) {
+        self.evaluation = evaluation
+        readable = evidence.storageIsReadable
+        let now = evaluation.now
+        let calendar = evaluation.calendar
+        let records = evidence.sleeps.map(\.record)
+        let wakes = evidence.wakes.map(\.record)
+        let state = SleepStateCalculator.assess(records: records, wakes: wakes, evaluation: evaluation)
+        assessment = state
+        let current: SleepRecord?
+        if case .unconfirmed = state.state, !state.morningReminder {
+            current = state.reviewRecord
+        } else {
+            current = state.active?.record
+        }
+        let currentDay = calendar.startOfDay(for: current?.date ?? now)
+        let day = selectedDay.map { calendar.startOfDay(for: min($0, now)) } ?? currentDay
+        self.day = day
+        today = currentDay
+        var dayForecast = day == currentDay ? forecast : .init()
+        if day == currentDay, dayForecast.routineBedtime == nil, let routine = evaluation.routine {
+            dayForecast.routineBedtime = routine.bedtime(on: day, calendar: calendar)
+        }
+        self.forecast = dayForecast
+        let observedWake = DailyWakeRecord.uniqueObservation(in: wakes, on: day, at: now, calendar: calendar)
+        let conflictingWake = wakes.filter {
+            $0.day.timeIntervalSinceReferenceDate.isFinite && calendar.isDate($0.day, inSameDayAs: day)
+        }.count > 1
+        hasWakeConflict = conflictingWake
+        func verified(_ id: UUID, sources: [(UUID, LearningEvidenceSource)], otherIDs: [UUID]) -> Bool {
+            let matches = sources.filter { $0.0 == id }
+            return matches.count == 1 && matches.first?.1 == .verifiedObservation && !otherIDs.contains(id)
+        }
+        let sleepSources = evidence.sleeps.map { ($0.record.id, $0.source) }
+        let wakeSources = evidence.wakes.map { ($0.record.id, $0.source) }
+        wake = Event(id: observedWake.map { "record:\($0.id.uuidString)" } ?? "morningWake",
+                     kind: .wake, state: observedWake == nil ? .missing : .recorded,
+                     recordID: observedWake?.id, start: observedWake?.wakeTime,
+                     verified: observedWake.map { verified($0.id, sources: wakeSources, otherIDs: records.map(\.id)) } ?? false)
+        let accounting = SleepAccounting(records: records, now: now, calendar: calendar)
+        let items = SleepTimelineCalculator(records: records, wakeRecord: observedWake, now: now,
+                                            calendar: calendar, day: day, assessment: state).calculate()
+        var recordedNaps: [Event] = []
+        var recordedNights: [Event] = []
+        var seen: Set<UUID> = []
+        for item in items {
+            guard case .recorded(let id) = item.source, item.sleepDay == day,
+                  let start = item.time, start.timeIntervalSinceReferenceDate.isFinite, start <= now,
+                  seen.insert(id).inserted else { continue }
+            let status: State = item.isActive ? .active : (item.observedEnd == nil ? .review : .recorded)
+            let isVerified = verified(id, sources: sleepSources, otherIDs: wakes.map(\.id))
+            switch item.kind {
+            case .nap:
+                recordedNaps.append(Event(id: item.id, kind: .nap, state: status, recordID: id,
+                    start: start, end: item.observedEnd, minutes: item.durationMinutes,
+                    elapsed: item.elapsedMinutes, number: recordedNaps.count + 1, verified: isVerified))
+            case .bedtime:
+                recordedNights.append(Event(id: item.id, kind: .night, state: status, recordID: id,
+                    start: start, end: item.observedEnd, minutes: item.durationMinutes,
+                    elapsed: item.elapsedMinutes, verified: isVerified))
+            case .wake, .plan: break
+            }
+        }
+        naps = recordedNaps
+        let bedtimeEstimate = day == currentDay && calendar.isDate(day, inSameDayAs: now)
+            ? forecast.bedtime.flatMap { estimate in
+                (observedWake.map { $0.wakeTime < estimate.time } ?? true) ? estimate : nil
+            } : nil
+        let night = recordedNights.first ?? Event(id: "bedtime", kind: .night,
+            state: bedtimeEstimate == nil ? .missing : .expected, start: bedtimeEstimate?.time, estimate: bedtimeEstimate)
+        bedtime = night
+        otherNights = Array(recordedNights.dropFirst())
+        if day == currentDay, calendar.isDate(day, inSameDayAs: now), recordedNights.isEmpty,
+           let estimate = forecast.nextNap,
+           bedtimeEstimate.map({ estimate.time < $0.time }) ?? true {
+            nextNap = Event(id: "nextNap", kind: .nap, state: .expected, start: estimate.time,
+                            number: recordedNaps.count + 1, estimate: estimate)
+        } else {
+            nextNap = nil
+        }
+        liveNapNumber = state.active.flatMap { active in
+            let owned = accounting.records(on: active.record.date)
+                .filter { $0.kind == .dayNap && $0.date <= now }
+                .sorted { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }
+            return owned.firstIndex { $0.id == active.record.id }.map { $0 + 1 }
+        }
+
+        let followingDay = calendar.date(byAdding: .day, value: 1, to: day)
+        let following = followingDay.flatMap { DailyWakeRecord.uniqueObservation(in: wakes, on: $0, at: now, calendar: calendar) }
+        let review = evidence.daytime.first {
+            $0.morningWakeID == observedWake?.id && $0.followingWakeID == following?.id && $0.source == .verifiedObservation
+        }
+        let activeID = state.active.flatMap { $0.elapsed == nil ? nil : $0.record.id }
+        overview = HomeSleepOverview(accounting: accounting, day: day, activeID: activeID,
+                                     wake: observedWake?.wakeTime, followingWake: following?.wakeTime,
+                                     coverage: review?.coverage ?? .unknown)
+        if day != currentDay || !readable {
+            defaultSelection = .summary
+        } else if let current, let event = (recordedNaps + recordedNights).first(where: { $0.recordID == current.id }) {
+            defaultSelection = .event(event.id)
+        } else if night.state == .recorded {
+            defaultSelection = .event(night.id)
+        } else if state.morningReminder {
+            defaultSelection = .event(wake.id)
+        } else if (forecast.nextIsBedtime && bedtimeEstimate != nil) ||
+                    evaluation.routine?.bedtimeWindow(at: now, calendar: calendar) != nil {
+            defaultSelection = .event(night.id)
+        } else if observedWake == nil && recordedNaps.isEmpty && state.anchor == nil && !conflictingWake {
+            defaultSelection = .event(wake.id)
+        } else {
+            defaultSelection = .now
+        }
+    }
+
+    func selection(_ requested: Selection?) -> Selection {
+        if let requested, case .event(let id) = requested, event(id: id) != nil { return requested }
+        return defaultSelection
+    }
+
+    func event(id: String) -> Event? { events.first { $0.id == id } }
+
+    func event(for selection: Selection) -> Event? {
+        guard case .event(let id) = selection else { return nil }
+        return event(id: id)
+    }
+
+    func coachEvent(for selection: Selection) -> Event? {
+        if let event = event(for: selection), event.state != .missing { return event }
+        return selection == .now ? nextNap : nil
+    }
+
+    func actions(for selection: Selection) -> [Action] {
+        let details: Action = .details(day)
+        guard readable else { return [details] }
+        switch selection {
+        case .summary: return [details]
+        case .now: return isHistorical ? [details] : [.addNap]
+        case .event: break
+        }
+        guard let event = event(for: selection) else { return [details] }
+        switch event.kind {
+        case .wake:
+            if let id = event.recordID { return [.editWake(id)] }
+            return isHistorical || hasWakeConflict || !calendar.isDate(day, inSameDayAs: now) || assessment.active != nil
+                ? [details] : [.confirmWake, .addNap]
+        case .nap:
+            if let id = event.recordID {
+                return !isHistorical && event.state == .active ? [.finishNap(id), .addBreak(id)] : [.editNap(id), details]
+            }
+            return isHistorical ? [details] : [.addNap]
+        case .night:
+            if let id = event.recordID {
+                if !isHistorical && event.state == .active { return [.endNight(id, review: false), details] }
+                if !isHistorical && event.state == .review { return [.endNight(id, review: true), details] }
+                return [details]
+            }
+            guard !isHistorical, assessment.active == nil, assessment.reviewRecord == nil,
+                  !assessment.morningReminder, !hasWakeConflict else { return [details] }
+            return [.recordNight]
+        }
+    }
+}
+
+enum HomeGreeting {
+    enum DayPart: Equatable { case morning, afternoon, evening }
+
+    static func dayPart(at date: Date, calendar: Calendar) -> DayPart {
+        switch calendar.component(.hour, from: date) {
+        case 5..<12: return .morning
+        case 12..<18: return .afternoon
+        default: return .evening
+        }
+    }
+
+    static func text(name: String, at date: Date, calendar: Calendar) -> String {
+        switch dayPart(at: date, calendar: calendar) {
+        case .morning:
+            return name.isEmpty ? String(localized: "Good morning") : String(localized: "Good morning, \(name)")
+        case .afternoon:
+            return name.isEmpty ? String(localized: "Good afternoon") : String(localized: "Good afternoon, \(name)")
+        case .evening:
+            return name.isEmpty ? String(localized: "Good evening") : String(localized: "Good evening, \(name)")
+        }
+    }
+}
+
+struct HomeSleepOverview: Equatable {
+    let recordedMinutes: Int?
+    let napCount: Int
+    let ongoingNap: Bool
+    let breakCount: Int
+    let breakMinutes: Int?
+    let nightMinutes: Int?
+    let hasNight: Bool
+    let ongoingNight: Bool
+    let wake: Date?
+    let followingWake: Date?
+    let coverage: LearningNapCoverage
+    let limitation: SleepPlanningUnavailable?
+    var includesElapsedSleep: Bool { ongoingNap || ongoingNight }
+
+    init(accounting: SleepAccounting, day: Date, activeID: UUID?, wake: Date?, followingWake: Date?,
+         coverage: LearningNapCoverage) {
+        self.wake = wake
+        self.followingWake = followingWake
+        self.coverage = coverage
+        let records = accounting.records(on: day).filter {
+            $0.date.timeIntervalSinceReferenceDate.isFinite && $0.date <= accounting.now
+        }
+        let naps = records.filter { $0.kind == .dayNap }
+        let nights = records.filter { $0.kind == .nightSleep }
+        napCount = Set(naps.map(\.id)).count
+        let active = (naps + nights).first { $0.id == activeID && $0.isOngoing }
+        ongoingNap = active?.kind == .dayNap
+        ongoingNight = active?.kind == .nightSleep
+        hasNight = !nights.isEmpty
+        let total = accounting.recordedProgress(on: day, active: active)
+        recordedMinutes = total.minutes
+        limitation = total.unavailableReason
+        nightMinutes = accounting.recordedProgress(on: day, kind: .nightSleep, active: active).minutes
+        let breaks = accounting.recordedBreaks(on: day, active: active)
+        breakCount = breaks.count
+        breakMinutes = breaks.minutes
+    }
+}
+
+extension SleepPlanningSource {
+    var homeLabel: String {
+        switch self {
+        case .ageGuidance: return String(localized: "Age-based guidance")
+        case .recordedEstimate: return String(localized: "Age-based · Recorded sleep")
+        case .activityEstimate: return String(localized: "Age-based · Ongoing sleep")
+        case .routine: return String(localized: "Routine reference")
+        case .recorded: return String(localized: "Recorded")
+        case .currentActivity: return String(localized: "Current sleep")
+        }
+    }
+}

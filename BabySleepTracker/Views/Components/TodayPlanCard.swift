@@ -1,408 +1,441 @@
 import SwiftUI
 
-private struct PlanNodeAnchors: PreferenceKey {
-    static var defaultValue: [String: Anchor<CGRect>] = [:]
-    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, next in next })
-    }
-}
-
-/// Equal intrinsic column widths keep the two circles balanced at the card's ends.
-/// Wider accessibility captions retain their width and use the horizontal fallback.
-private struct OvernightPlanLayout: Layout {
-    let spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let column = sizes.map(\.width).max() ?? 0
-        let proposedWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 0
-        return CGSize(width: max(proposedWidth, column * 2 + spacing),
-                      height: sizes.map(\.height).max() ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let column = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
-        for (index, view) in subviews.enumerated() {
-            let x = index == 0 ? bounds.minX + column / 2 : bounds.maxX - column / 2
-            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .top,
-                       proposal: ProposedViewSize(width: column, height: nil))
-        }
-    }
-}
-
-/// Only the compact top card from the approved design is product UI.
 struct TodayPlanCard: View {
-    let presentation: TodayPlanPresentation
-    let now: Date
-    var calendar: Calendar = .current
-    let viewFullPlan: () -> Void
-    @ScaledMetric(relativeTo: .body) private var minimumNodeWidth: CGFloat = 76
-    @ScaledMetric(relativeTo: .body) private var nodeDiameter: CGFloat = 34
-    @ScaledMetric(relativeTo: .body) private var connectorGap: CGFloat = 24
-    @ScaledMetric(relativeTo: .body) private var overnightNodeDiameter: CGFloat = 44
-    @ScaledMetric(relativeTo: .body) private var overnightCaptionSpacing: CGFloat = 14
-    @ScaledMetric(relativeTo: .body) private var compactOvernightCaptionSpacing: CGFloat = 4
-    @Environment(\.colorScheme) private var colorScheme
+    let plan: HomePlanPresentation
+    let selection: HomePlanPresentation.Selection
+    let compact: Bool
+    let onSelect: (String?) -> Void
+    let onAction: (HomePlanPresentation.Action) -> Void
+    let onDate: () -> Void
+    let onToday: () -> Void
+    let onCoach: () -> Void
+
+    @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicType
-    private var items: [SleepTimelineItem] { presentation.items }
-    private var accent: Color { RecordingColor.accent }
-    private var overnightCaptionPadding: CGFloat {
-        dynamicType.isAccessibilitySize ? overnightCaptionSpacing : compactOvernightCaptionSpacing
-    }
-    private var overnightNight: SleepTimelineItem? {
-        presentation.isOvernight ? items.first { $0.kind == .bedtime && ($0.isActive || $0.isEndUnconfirmed) } : nil
-    }
-    private var recordedCount: Int {
-        items.filter {
-            if case .recorded = $0.source { return $0.isActive || $0.visualState == .completed }
-            return false
-        }.count
-    }
+    @AccessibilityFocusState private var coachFocused: Bool
+    var restoreCoachFocus = 0
+
+    private var copy: HomePlanCopy { .init(plan: plan, format: .init(calendar: plan.calendar, locale: locale)) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if presentation.isOvernight {
-                overnightHeader
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if plan.readable && (!plan.isEmpty || plan.nextNap != nil || plan.bedtime.estimate != nil) {
+                HomePlanArc(plan: plan, selection: selection, copy: copy) { onSelect($0) }
+                    .padding(.top, 11)
+                    .padding(.horizontal, -2)
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { heading; Spacer(minLength: 4); detailsButton }
-                    VStack(alignment: .leading, spacing: 4) { heading; detailsButton }
+                focus
+                    .padding(.vertical, 16)
+            }
+            if selection != plan.defaultSelection {
+                Button {
+                    onSelect(nil)
+                } label: {
+                    Text(plan.isHistorical ? "Back to day summary" : "Back to now")
+                        .homeFont(13, weight: .semibold, relativeTo: .subheadline)
+                        .foregroundStyle(HomeColor.accent)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
                 }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
+                .accessibilityIdentifier("home.plan.resetSelection")
             }
-            if items.isEmpty && presentation.morningWake == nil && presentation.currentConfirmation == nil {
-                Text("No sleep recorded yet")
-                    .recordingFont(12, weight: .medium).foregroundStyle(RecordingColor.secondary)
-            } else if let night = overnightNight {
-                ViewThatFits(in: .horizontal) {
-                    overnightTimeline(night)
-                    ScrollView(.horizontal) { overnightTimeline(night).fixedSize(horizontal: true, vertical: true) }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("home.plan.scroll")
-                }
-            } else if !items.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    timeline.fixedSize(horizontal: true, vertical: false)
-                    ScrollView(.horizontal) { timeline.padding(.vertical, 2) }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("home.plan.scroll")
-                }
-            }
-            if let confirmation = presentation.currentConfirmation {
-                Text("Still sleeping confirmed at \(confirmation, format: .dateTime.hour().minute())")
-                    .recordingFont(12).foregroundStyle(RecordingColor.secondary)
-            }
-            if let wake = presentation.routineWake {
-                Text("Usual wake (routine) · \(wake, format: .dateTime.hour().minute())")
-                    .recordingFont(12).foregroundStyle(RecordingColor.secondary)
-            }
-            if let bedtime = presentation.routineBedtime {
-                Text("Usual bedtime (routine) · \(bedtime, format: .dateTime.hour().minute())")
-                    .recordingFont(12).foregroundStyle(RecordingColor.secondary)
-            }
-            if presentation.predictionsUnavailable && items.isEmpty {
-                Text("Predictions unavailable")
-                    .recordingFont(10, weight: .medium).foregroundStyle(RecordingColor.secondary)
-                    .accessibilityIdentifier("home.plan.unavailable")
-            }
+            actions
+                .padding(.top, 8)
+            HomeCoachInvitation(
+                title: copy.coachTitle(selection),
+                subtitle: copy.coachSubtitle(selection),
+                enabled: plan.coachEvent(for: selection) != nil,
+                action: onCoach
+            )
+            .accessibilityIdentifier("home.plan.coach")
+            .accessibilityFocused($coachFocused)
+            .onChange(of: restoreCoachFocus) { _ in coachFocused = true }
+            .padding(.top, 13)
         }
-        .foregroundStyle(RecordingColor.ink)
-        .padding(14)
-        .background {
-            RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.systemBackground))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(LinearGradient(colors: [CoachColor.purple.opacity(0.025),
-                            CoachColor.purple.opacity(colorScheme == .dark ? 0.12 : 0.065)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing))
-                }
-        }
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .stroke(CoachColor.purple.opacity(0.15), lineWidth: 1))
-        .shadow(color: CoachColor.purpleDeep.opacity(0.08), radius: 12, x: 0, y: 5)
-    }
-
-    private var overnightHeader: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { title.fixedSize(); overnightBadge; Spacer(minLength: 4); overnightCount; detailsButton.fixedSize() }
-            HStack(spacing: 8) { title.fixedSize(); overnightBadge; Spacer(minLength: 4); detailsButton.fixedSize() }
-            HStack(spacing: 4) {
-                compactOvernightTitle; overnightBadge; Spacer(minLength: 0); detailsButton.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                ViewThatFits(in: .horizontal) {
-                    HStack { title.fixedSize(); Spacer(minLength: 4); detailsButton.fixedSize() }
-                    VStack(alignment: .leading, spacing: 4) {
-                        title
-                        detailsButton.frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack { overnightBadge; Spacer(minLength: 4); overnightCount }
-                    overnightBadge
-                }
-            }
-        }
-    }
-    private var overnightBadge: some View {
-        Label("Overnight", systemImage: "moon.fill")
-            .recordingFont(11, weight: .semibold).foregroundStyle(accent)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(CoachColor.purple.opacity(0.11), in: Capsule()).fixedSize()
-            .accessibilityIdentifier("home.plan.overnightBadge")
-    }
-    private var compactOvernightTitle: some View {
-        Text("Today's Plan").recordingFont(18, weight: .bold, rounded: true).fixedSize()
-            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("home.plan.title")
-    }
-    @ViewBuilder private var overnightCount: some View {
-        if recordedCount > 0 {
-            Text("\(recordedCount) recorded").recordingFont(11, weight: .bold).foregroundStyle(accent)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(CoachColor.purple.opacity(0.11), in: Capsule()).fixedSize()
-                .accessibilityLabel("\(recordedCount) recorded events")
-                .accessibilityIdentifier("home.plan.progress")
-        }
-    }
-    private var heading: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { title; progress }.fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 4) { title; progress }
-        }
-    }
-    private var title: some View {
-        Text("Today's Plan").recordingFont(20, weight: .bold, rounded: true)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("home.plan.title")
-    }
-    @ViewBuilder private var progress: some View {
-        if presentation.availableEventCount > 0 {
-            Group {
-                if items.contains(where: { $0.source == .estimate && $0.isFuture }) {
-                    Text("Today · \(presentation.completedEventCount) of \(presentation.availableEventCount)")
-                        .accessibilityLabel("\(presentation.completedEventCount) completed of \(presentation.availableEventCount) available events")
-                } else {
-                    Text("\(presentation.availableEventCount) recorded")
-                        .accessibilityLabel("\(presentation.availableEventCount) recorded events")
-                }
-            }
-                .recordingFont(11, weight: .bold).foregroundStyle(accent)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(CoachColor.purple.opacity(0.11), in: Capsule())
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("home.plan.progress")
-        }
-    }
-    private var detailsButton: some View {
-        Button(action: viewFullPlan) {
-            HStack(spacing: 4) {
-                Text("View full plan")
-                Image(systemName: "chevron.right").accessibilityHidden(true)
-            }
-            .recordingFont(12, weight: .bold).foregroundStyle(accent)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).accessibilityIdentifier("home.plan.details")
-        .accessibilityValue(presentation.predictionsUnavailable && !items.isEmpty ? Text("Predictions unavailable") : Text(""))
-    }
-
-    private var timeline: some View {
-        HStack(alignment: .top, spacing: connectorGap) {
-            ForEach(items) { node($0) }
-            if let wake = presentation.morningWake { morningWakeNode(wake) }
-        }
-        .backgroundPreferenceValue(PlanNodeAnchors.self) { anchors in
-            GeometryReader { proxy in
-                let ids = items.map(\.id) + (presentation.morningWake.map { [$0.id] } ?? [])
-                ForEach(Array(ids.dropLast().enumerated()), id: \.element) { index, id in
-                    if let left = anchors[id], let right = anchors[ids[index + 1]] {
-                        connector(from: proxy[left], to: proxy[right],
-                            confirmed: presentation.isConfirmedConnector(after: index),
-                            gap: index + 1 < items.count ? items[index + 1].awakeBeforeMinutes : nil)
-                    }
-                }
-            }
-            .allowsHitTesting(false).accessibilityHidden(true)
-        }
-    }
-    private func overnightTimeline(_ night: SleepTimelineItem) -> some View {
-        OvernightPlanLayout(spacing: connectorGap) {
-            node(night, overnight: true)
-            if let wake = presentation.morningWake { morningWakeNode(wake) }
-            else if let observed = items.first(where: { $0.kind == .wake }) { node(observed, overnight: true) }
-        }
-        .backgroundPreferenceValue(PlanNodeAnchors.self) { anchors in
-            GeometryReader { proxy in
-                let wakeID = presentation.morningWake?.id ?? items.first(where: { $0.kind == .wake })?.id
-                if let left = anchors[night.id], let wakeID, let right = anchors[wakeID] {
-                    let from = proxy[left]
-                    let to = proxy[right]
-                    connector(from: from, to: to, confirmed: false, gap: nil).accessibilityHidden(true)
-                    if let elapsed = night.elapsedMinutes {
-                        Text(TimeFormat.minutes(elapsed)).recordingFont(11, weight: .bold)
-                            .foregroundStyle(RecordingColor.secondary)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(CoachColor.purple.opacity(0.11), in: Capsule()).fixedSize()
-                            .accessibilityLabel(presentation.overnightEndUnconfirmed ?
-                                "Night sleep, end unconfirmed, \(TimeFormat.minutes(elapsed)) elapsed since recorded start" :
-                                "Night sleep, \(TimeFormat.minutes(elapsed)) elapsed since recorded start")
-                            .accessibilityIdentifier("home.plan.overnight.elapsed")
-                            .position(x: (from.midX + to.midX) / 2, y: from.midY + overnightNodeDiameter / 2)
-                    }
-                }
-            }
-            .allowsHitTesting(false)
-        }
+        .padding(.horizontal, compact ? 12 : 16)
+        .padding(.vertical, compact ? 14 : 16)
+        .modifier(HomeCardSurface())
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.todayPlan")
     }
-    private func node(_ item: SleepTimelineItem, overnight: Bool = false) -> some View {
-        VStack(spacing: 3) {
-            symbol(state: item.visualState, icon: TodayPlanPresentation.eventSymbol(for: item), overnight: overnight)
-                .anchorPreference(key: PlanNodeAnchors.self, value: .bounds) { [item.id: $0] }
-                .padding(.vertical, 6)
-                .padding(.bottom, overnight ? overnightCaptionPadding : 0)
-            eventTime(item).recordingFont(12, weight: .semibold)
-                .foregroundStyle(RecordingColor.secondary).monospacedDigit().fixedSize()
-            Group {
-                if overnight && item.kind == .wake { Text("Morning wake") }
-                else { eventTitle(item) }
-            }.recordingFont(13, weight: .bold).fixedSize()
-            if overnight && (item.isActive || item.isEndUnconfirmed) {
-                overnightPill(presentation.overnightEndUnconfirmed ? "End unconfirmed" : "Ongoing", emphasized: true)
-            } else { status(item).recordingFont(11, weight: .semibold).fixedSize() }
-        }
-        // Intrinsic text width is intentional: scroll rather than wrap metadata vertically.
-        .frame(minWidth: minimumNodeWidth)
-        .fixedSize(horizontal: true, vertical: true)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(metadata(item))
-        .accessibilityIdentifier("home.plan.event.\(item.id)")
-    }
-    private func eventTime(_ item: SleepTimelineItem) -> Text {
-        guard let time = item.time else { return Text("—") }
-        let short = time.formatted(.dateTime.hour().minute())
-        if !dynamicType.isAccessibilitySize, presentation.isOvernight, item.kind == .bedtime,
-           calendar.isDate(time, inSameDayAs: now) { return Text("Today · \(short)") }
-        if !dynamicType.isAccessibilitySize, let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-           calendar.isDate(time, inSameDayAs: yesterday) { return Text("Yesterday · \(short)") }
-        return Text(time, format: .dateTime.hour().minute())
-    }
-    private func eventTitle(_ item: SleepTimelineItem) -> Text {
-        switch item.kind {
-        case .wake: return Text("Wake up")
-        case .nap(let index): return index.map { Text("Nap \($0)") } ?? Text("Nap")
-        case .bedtime:
-            if case .recorded = item.source { return Text("Night sleep") }
-            return Text("Bedtime")
-        case .plan: return Text("Plan")
-        }
-    }
-    private func symbol(state: SleepTimelineItem.VisualState, icon: String, overnight: Bool = false, muted: Bool = false) -> some View {
-        let active = state == .active
-        let completed = state == .completed
-        let next = state == .next
-        return ZStack {
-            if active {
-                Circle().fill(CoachColor.purple.opacity(0.10)).padding(-6)
-                Circle().stroke(CoachColor.purple.opacity(0.14), lineWidth: 4).padding(-3)
-            }
-            Circle().fill(active ? AnyShapeStyle(LinearGradient(colors: [CoachColor.purple,
-                CoachColor.purpleDeep], startPoint: .topLeading, endPoint: .bottomTrailing)) :
-                AnyShapeStyle(CoachColor.purple.opacity(completed ? 0.09 : 0.025)))
-            Circle().strokeBorder(active ? Color.white.opacity(0.7) : CoachColor.purple.opacity(next ? 0.85 : 0.35),
-                style: StrokeStyle(lineWidth: next ? 1.8 : 1.4, dash: state == .future || state == .unavailable ? [4, 3] : []))
-            Image(systemName: icon)
-                .recordingFont(overnight ? 22 : 17, weight: .semibold)
-                .foregroundStyle(active ? Color.white : (completed || muted ? CoachColor.muted : accent))
-        }
-        .frame(width: overnight ? overnightNodeDiameter : nodeDiameter,
-               height: overnight ? overnightNodeDiameter : nodeDiameter).accessibilityHidden(true)
-    }
-    @ViewBuilder private func status(_ item: SleepTimelineItem) -> some View {
-        switch item.visualState {
-        case .completed:
-            Text(item.unavailableReason == .netSleepUnconfirmed ? "Net sleep unknown" : "Done")
-                .foregroundStyle(RecordingColor.secondary)
-        case .active:
-            Group {
-                if let elapsed = item.elapsedMinutes {
-                    Text("Sleeping now · \(TimeFormat.minutes(elapsed)) elapsed since start")
-                } else {
-                    Text("Still sleeping confirmed")
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: compact ? 7 : 10) {
+                    titleLabel.fixedSize()
+                    Spacer(minLength: 0)
+                    dateButton.fixedSize()
+                }
+                VStack(alignment: .trailing, spacing: 5) {
+                    titleLabel.frame(maxWidth: .infinity, alignment: .leading)
+                    dateButton
                 }
             }
-            .foregroundStyle(accent).padding(.horizontal, 7).padding(.vertical, 4)
-            .background(CoachColor.purple.opacity(0.13), in: Capsule())
-        case .next, .future:
-            if !dynamicType.isAccessibilitySize, let minutes = presentation.minutesUntil(item, now: now) {
-                Text("Estimated · in \(TimeFormat.minutes(minutes))").foregroundStyle(accent)
-            } else { Text("Estimated").foregroundStyle(accent) }
-        case .unavailable: Text(item.isEndUnconfirmed ? "End unconfirmed" : "Not confirmed").foregroundStyle(RecordingColor.secondary)
+            Text(copy.heading)
+                .homeFont(20, weight: .semibold, relativeTo: .title3)
+                .tracking(-0.35)
+                .foregroundStyle(HomeColor.ink)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("home.plan.status")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { caption.fixedSize(); liveBadge }
+                VStack(alignment: .leading, spacing: 4) { caption; liveBadge }
+            }
+            if plan.isHistorical {
+                Button(action: onToday) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Text(copy.currentStatus).fixedSize()
+                            Spacer(minLength: 8)
+                            Text("Back to today").fontWeight(.semibold).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(copy.currentStatus)
+                            Text("Back to today").fontWeight(.semibold)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(HomeColor.accent)
+                    .homeFont(12, relativeTo: .footnote)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("home.plan.backToToday")
+            }
         }
     }
-    private func metadata(_ item: SleepTimelineItem) -> Text {
-        var value = Text("Original Sleep Day: \(item.sleepDay.formatted(date: .abbreviated, time: .omitted)).")
-        if let time = item.time { value = value + Text(" Start: \(time.formatted(date: .abbreviated, time: .shortened)).") }
-        if let duration = item.durationMinutes { value = value + Text(" \(TimeFormat.minutes(duration)) net sleep.") }
-        if item.unavailableReason == .netSleepUnconfirmed { value = value + Text(" Net sleep unknown.") }
-        if item.isCarryover { value = value + Text(" Previous Sleep Day context.") }
-        if let gap = item.awakeBeforeMinutes, gap > 0 { value = value + Text(" Awake for \(TimeFormat.minutes(gap)) before this event.") }
-        if item.source == .estimate { value = value + Text(" Estimated, not an observation.") }
-        if item.visualState == .next { value = value + Text(" Next planned event.") }
-        if let minutes = presentation.minutesUntil(item, now: now) { value = value + Text(" In \(TimeFormat.minutes(minutes)).") }
-        return value
+
+    private var titleLabel: some View {
+        HomeSectionLabel(title: plan.isHistorical ? "DAY RECORDS" : "TODAY’S PLAN", art: .plan)
     }
-    private func morningWakeNode(_ wake: TodayPlanPresentation.MorningWake) -> some View {
-        VStack(spacing: 3) {
-            symbol(state: .unavailable, icon: "sunrise.fill", overnight: true, muted: true)
-                .anchorPreference(key: PlanNodeAnchors.self, value: .bounds) { [wake.id: $0] }
-                .padding(.vertical, 6)
-                .padding(.bottom, overnightCaptionPadding)
-            Group {
-                if let time = wake.time {
-                    if wake.source == .routine {
-                        Text("Usual · ") + Text(time, format: .dateTime.hour().minute())
-                    } else { Text(time, format: .dateTime.hour().minute()) }
-                }
-                else { Text("—") }
+
+    private var dateButton: some View {
+        Button(action: onDate) {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar").foregroundStyle(HomeColor.accent)
+                Text(copy.format.day(plan.day)).foregroundStyle(HomeColor.ink)
+                Image(systemName: "chevron.down")
+                    .homeFont(9, weight: .bold, relativeTo: .caption)
+                    .foregroundStyle(HomeColor.accent)
             }
-            .recordingFont(12, weight: .semibold).foregroundStyle(RecordingColor.secondary).fixedSize()
-            Text("Morning wake").recordingFont(13, weight: .bold).fixedSize()
-            Group {
-                switch wake.source {
-                case .estimated: overnightPill("Estimated")
-                case .routine: overnightPill("Routine")
-                case .unavailable: overnightPill("Awaiting wake")
-                }
+            .homeFont(13, weight: .semibold, relativeTo: .subheadline)
+            .padding(.horizontal, compact ? 8 : 10)
+            .padding(.vertical, 8)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(HomeColor.line).allowsHitTesting(false) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Choose a sleep day, \(copy.format.fullDay(plan.day))"))
+        .accessibilityIdentifier("home.plan.date")
+    }
+
+    private var caption: some View {
+        Text(copy.caption)
+            .homeFont(12, relativeTo: .footnote)
+            .foregroundStyle(HomeColor.muted)
+    }
+
+    @ViewBuilder private var liveBadge: some View {
+        if !plan.isHistorical && plan.assessment.active != nil {
+            Label("Live", systemImage: "circle.fill")
+                .homeFont(11, relativeTo: .caption)
+                .foregroundStyle(HomeColor.live)
+                .padding(.vertical, 2)
+                .padding(.horizontal, 7)
+                .background(HomeColor.liveBackground, in: Capsule())
+        }
+    }
+
+    private var focus: some View {
+        HomePlanFocus(copy: copy, selection: selection)
+    }
+
+    private var actions: some View {
+        let actions = plan.actions(for: selection)
+        return Group {
+            if dynamicType.isAccessibilitySize {
+                VStack(spacing: 8) { actionButtons(actions) }
+            } else {
+                HStack(spacing: 8) { actionButtons(actions) }
             }
         }
-        .frame(minWidth: minimumNodeWidth).fixedSize(horizontal: true, vertical: true)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(wake.time.map { Text("Unconfirmed planning reference: \($0.formatted(date: .abbreviated, time: .shortened)).") } ?? Text("No routine or eligible prediction is available. No wake has been confirmed."))
-        .accessibilityIdentifier("home.plan.wakeReference")
     }
-    private func overnightPill(_ label: LocalizedStringKey, emphasized: Bool = false) -> some View {
-        Text(label).recordingFont(11, weight: .semibold)
-            .foregroundStyle(emphasized ? accent : RecordingColor.secondary)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(CoachColor.purple.opacity(emphasized ? 0.13 : 0.08), in: Capsule()).fixedSize()
-    }
-    private func connector(from left: CGRect, to right: CGRect, confirmed: Bool, gap: Int?) -> some View {
-        ZStack(alignment: .topLeading) {
-            Path { path in
-                path.move(to: CGPoint(x: left.maxX, y: left.midY))
-                path.addLine(to: CGPoint(x: right.minX, y: right.midY))
+
+    private func actionButtons(_ actions: [HomePlanPresentation.Action]) -> some View {
+        ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+            Button { onAction(action) } label: {
+                Label(action.title, systemImage: action.symbol)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .stroke(CoachColor.purple.opacity(confirmed ? 0.8 : 0.22),
-                style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: confirmed ? [] : [1, 4]))
-            if let gap, gap > 0 {
-                Text(TimeFormat.minutes(gap)).recordingFont(10, weight: .semibold)
-                    .foregroundStyle(RecordingColor.secondary).fixedSize()
-                    .position(x: (left.maxX + right.minX) / 2, y: left.midY - 15)
-            }
+            .buttonStyle(HomeActionStyle(primary: index == 0))
+            .accessibilityIdentifier(action.identifier)
         }
     }
 }
+
+struct HomePlanFocus: View {
+    let copy: HomePlanCopy
+    let selection: HomePlanPresentation.Selection
+
+    var body: some View {
+        let focus = copy.focus(selection)
+        VStack(spacing: 5) {
+            Text(focus.title)
+                .textCase(.uppercase)
+                .tracking(0.7)
+                .homeFont(11, weight: .semibold, relativeTo: .caption)
+                .foregroundStyle(HomeColor.accent)
+            Text(focus.value)
+                .homeFont(focus.numeric ? 29 : 23, weight: .bold, relativeTo: .title)
+                .tracking(focus.numeric ? -1.1 : -0.6)
+                .monospacedDigit()
+                .foregroundStyle(HomeColor.ink)
+                .accessibilityIdentifier("home.plan.focus.value")
+            Text(focus.detail)
+                .homeFont(11, relativeTo: .caption)
+                .foregroundStyle(HomeColor.muted)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.plan.focus")
+    }
+}
+
+struct HomePlanCopy {
+    typealias Event = HomePlanPresentation.Event
+    typealias Selection = HomePlanPresentation.Selection
+    let plan: HomePlanPresentation
+    let format: HomeDateFormat
+
+    var heading: String {
+        guard plan.readable else { return String(localized: "Sleep records unavailable") }
+        guard plan.isHistorical else { return currentStatus }
+        if plan.isEmpty { return String(localized: "No sleep records yet") }
+        let yesterday = plan.calendar.date(byAdding: .day, value: -1, to: plan.now)
+        return yesterday.map { plan.calendar.isDate($0, inSameDayAs: plan.day) } == true
+            ? String(localized: "Yesterday’s sleep") : String(localized: "Recorded sleep")
+    }
+
+    var currentStatus: String {
+        switch plan.assessment.state {
+        case .active(let record, _, _):
+            if record.kind == .nightSleep { return String(localized: "Sleeping now · Night sleep") }
+            return plan.liveNapNumber.map { String(localized: "Sleeping now · Nap \($0)") }
+                ?? String(localized: "Sleeping now")
+        case .observed: return String(localized: "Awake now")
+        case .conflicting: return String(localized: "Records need review")
+        case .unconfirmed, .missing:
+            if plan.assessment.morningReminder { return String(localized: "Morning wake not recorded") }
+            if plan.assessment.reviewRecord != nil { return String(localized: "Sleep end needs review") }
+            return String(localized: "No sleep recorded yet")
+        }
+    }
+
+    var caption: String {
+        if plan.isHistorical { return String(localized: "\(format.fullDay(plan.day)) · Sleep day") }
+        if let active = plan.assessment.active {
+            if let confirmed = active.confirmation, active.elapsed == nil {
+                return String(localized: "Confirmed at \(format.time(confirmed)) · Elapsed time unavailable")
+            }
+            let start = format.time(active.record.date)
+            if !plan.calendar.isDate(active.record.date, inSameDayAs: plan.now) {
+                return String(localized: "Since \(start) · \(format.day(active.record.date))")
+            }
+            return String(localized: "Since \(start)")
+        }
+        if let anchor = plan.assessment.anchor {
+            return String(localized: "Awake since \(format.time(anchor.date))")
+        }
+        if plan.hasWakeConflict { return String(localized: "Multiple morning wake records need review.") }
+        if let routine = plan.evaluation.routine?.wake(on: plan.day, calendar: plan.calendar), plan.wake.start == nil {
+            return String(localized: "Routine wake reference \(format.time(routine))")
+        }
+        return String(localized: "Record an observed sleep or wake to build the plan.")
+    }
+
+    func title(_ event: Event) -> String {
+        switch event.kind {
+        case .wake: return String(localized: "Morning wake")
+        case .nap:
+            if event.state == .expected { return String(localized: "Next nap") }
+            return event.number.map { String(localized: "Nap \($0)") } ?? String(localized: "Nap")
+        case .night:
+            switch event.state {
+            case .expected: return String(localized: "Expected bedtime")
+            case .missing: return plan.isHistorical ? String(localized: "Night start") : String(localized: "Bedtime")
+            case .recorded, .active, .review: return String(localized: "Night sleep")
+            }
+        }
+    }
+
+    func state(_ event: Event) -> String {
+        switch event.state {
+        case .recorded: return event.verified ? String(localized: "Verified recording") : String(localized: "Recorded")
+        case .active: return String(localized: "In progress")
+        case .review: return String(localized: "End unconfirmed")
+        case .expected: return event.estimate?.source.homeLabel ?? String(localized: "Estimate")
+        case .missing:
+            if event.kind == .wake { return plan.hasWakeConflict ? String(localized: "Needs review") : String(localized: "Needs confirmation") }
+            return plan.isHistorical ? String(localized: "Not recorded") : String(localized: "Pending")
+        }
+    }
+
+    func startTime(_ event: Event) -> String {
+        guard let start = event.start else { return String(localized: "Not recorded") }
+        return (event.state == .expected ? "~" : "") + format.time(start)
+    }
+
+    func interval(_ event: Event) -> String {
+        guard let start = event.start else { return startTime(event) }
+        if let end = event.end { return "\(format.time(start))–\(format.end(end, after: start))" }
+        if event.state == .active && event.elapsed != nil {
+            return String(localized: "\(format.time(start))–now")
+        }
+        return startTime(event)
+    }
+
+    func focus(_ selection: Selection) -> (title: String, value: String, detail: String, numeric: Bool) {
+        let unavailable = String(localized: "Unavailable")
+        let pending = String(localized: "Pending")
+        if !plan.readable {
+            return (String(localized: "Sleep day"), unavailable,
+                    String(localized: "Open the app with protected storage available to see your records."), false)
+        }
+        guard let event = plan.event(for: selection) else {
+            if plan.isHistorical {
+                return (String(localized: "Day summary"), plan.overview.recordedMinutes.map(TimeFormat.minutes) ?? "—",
+                        String(localized: "Recorded sleep · \(format.day(plan.day))"), true)
+            }
+            if let anchor = plan.assessment.anchor {
+                let minutes = Int(plan.now.timeIntervalSince(anchor.date) / 60)
+                let detail = plan.nextNap.flatMap(\.estimate).map {
+                    let remaining = TimeFormat.minutes(max(1, Int(ceil($0.time.timeIntervalSince(plan.now) / 60))))
+                    return String(localized: "Next nap \(format.time($0.time)) · In \(remaining)")
+                } ?? String(localized: "Next nap estimate pending")
+                return (String(localized: "Awake now"), TimeFormat.minutes(minutes), detail, true)
+            }
+            return (String(localized: "Sleep day"), String(localized: "Ready to record"),
+                    String(localized: "Start with an actual wake or sleep time."), false)
+        }
+
+        if let estimate = event.estimate {
+            let window = estimate.window.map {
+                "\(format.time($0.lowerBound))–\(format.end($0.upperBound, after: $0.lowerBound))"
+            }
+            let detail = [window, estimate.source.homeLabel].compactMap { $0 }.joined(separator: " · ")
+            return (title(event), startTime(event), detail, true)
+        }
+        switch event.state {
+        case .active:
+            let reference: String?
+            if event.kind == .nap {
+                reference = plan.forecast.napEnd.map { String(localized: "Estimated end \(format.time($0))") }
+            } else {
+                reference = plan.forecast.morningWake.map {
+                    String(localized: "Wake \(format.time($0.time)) · \($0.source.homeLabel)")
+                }
+            }
+            let meta = [event.elapsed == nil ? String(localized: "Elapsed time unconfirmed") : String(localized: "Elapsed"), reference]
+                .compactMap { $0 }.joined(separator: " · ")
+            return (String(localized: "\(title(event)) · Now \(format.time(plan.now))"),
+                    event.elapsed.map(TimeFormat.minutes) ?? unavailable, meta, event.elapsed != nil)
+        case .recorded where event.kind == .wake:
+            return (title(event), startTime(event), state(event), true)
+        case .recorded:
+            return (title(event), event.minutes.map(TimeFormat.minutes) ?? unavailable,
+                    event.minutes == nil ? String(localized: "\(interval(event)) · Net sleep unconfirmed") :
+                        String(localized: "\(interval(event)) · Net sleep"), event.minutes != nil)
+        case .review:
+            return (title(event), String(localized: "End unconfirmed"),
+                    String(localized: "Started at \(startTime(event))"), false)
+        case .missing where event.kind == .wake:
+            return (title(event), String(localized: "Not recorded"), state(event), false)
+        case .missing, .expected:
+            let routine = plan.forecast.routineBedtime.map {
+                String(localized: "Routine bedtime reference \(format.time($0))")
+            }
+            let explanation = plan.forecast.unavailability.map { String(localized: String.LocalizationValue($0.rawValue)) }
+            let missing = plan.isHistorical ? String(localized: "Not recorded") : pending
+            return (title(event), missing, routine ?? explanation ?? String(localized: "No bedtime estimate available"), false)
+        }
+    }
+
+    func coachTitle(_ selection: Selection) -> String {
+        guard let event = plan.coachEvent(for: selection) else { return String(localized: "See coach guidance for this sleep") }
+        switch event.kind {
+        case .wake: return String(localized: "See coach guidance for morning wake")
+        case .nap where event.state == .expected: return String(localized: "See coach guidance for the next nap")
+        case .nap where event.state == .active: return String(localized: "See coach guidance for this sleep")
+        case .nap: return String(localized: "See coach guidance for this nap")
+        case .night where event.state == .expected: return String(localized: "See coach guidance for bedtime")
+        case .night: return String(localized: "See coach guidance for this night")
+        }
+    }
+
+    func coachSubtitle(_ selection: Selection) -> String {
+        guard let event = plan.coachEvent(for: selection) else {
+            return plan.isEmpty ? String(localized: "Available when there is a sleep or wake to review.")
+                : String(localized: "Select a sleep or wake for guidance.")
+        }
+        let day = plan.calendar.isDate(plan.day, inSameDayAs: plan.now)
+            ? String(localized: "Today") : format.day(plan.day)
+        return String(localized: "\(title(event)) · \(day)")
+    }
+}
+
+private extension HomePlanPresentation.Action {
+    var title: LocalizedStringKey {
+        switch self {
+        case .addNap: return "Add Nap"
+        case .recordNight: return "Record night sleep"
+        case .finishNap: return "Finish Nap"
+        case .addBreak: return "Add Break"
+        case .endNight(_, let review): return review ? "Review end" : "End Sleep"
+        case .editNap: return "Edit Nap"
+        case .editWake: return "Edit Morning Wake"
+        case .confirmWake: return "Confirm wake time"
+        case .details: return "View details"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .addNap: return "plus"
+        case .recordNight: return "moon.stars"
+        case .finishNap, .endNight: return "stop"
+        case .addBreak: return "sun.max"
+        case .editNap, .editWake: return "pencil"
+        case .confirmWake: return "sunrise"
+        case .details: return "chevron.right"
+        }
+    }
+
+    var identifier: String {
+        switch self {
+        case .addNap: return "home.plan.addNap"
+        case .recordNight: return "home.plan.recordNight"
+        case .finishNap: return "home.plan.finishNap"
+        case .addBreak: return "home.plan.addBreak"
+        case .endNight: return "home.plan.endSleep"
+        case .editNap: return "home.plan.editNap"
+        case .editWake: return "home.plan.editWake"
+        case .confirmWake: return "home.wake.open"
+        case .details: return "home.plan.details"
+        }
+    }
+}
+
 #if DEBUG && targetEnvironment(simulator)
 /// Explicit offline simulator fixtures; never authorize production prediction eligibility.
 enum TodayPlanUITestFixture {
@@ -416,6 +449,7 @@ enum TodayPlanUITestFixture {
     }
     static var now: Date {
         if let correctionNow = morningWakeCorrectionNow { return correctionNow }
+        if scenario == "approved-bedtime" || scenario == "approved-wake-near-bedtime" { return atEvening }
         if scenario == "night-before-midnight" {
             return Calendar.current.date(bySettingHour: 20, minute: 31, second: 0, of: eveningSessionStart)!
         }
@@ -427,6 +461,9 @@ enum TodayPlanUITestFixture {
             (["carryover", "overnight-routine", "overnight-estimate"].contains(scenario) ? 1 : 12)
         let minute = scenario == "morning-grace" ? 30 : (hour == 1 ? 55 : 7)
         return Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date())!
+    }
+    private static var atEvening: Date {
+        Calendar.current.date(bySettingHour: 17, minute: 45, second: 0, of: Date())!
     }
     static let parentID = UUID(uuidString: "33333333-3333-3333-3333-333333333333")!
     static let historicalNapID = UUID(uuidString: "44444444-4444-4444-4444-444444444444")!
@@ -449,6 +486,9 @@ enum TodayPlanUITestFixture {
         SecureDataStore.shared.set(true, forKey: "profileSetupComplete_v1")
         SecureDataStore.shared.set("Alex", forKey: "parentName")
         SecureDataStore.shared.set("Baby", forKey: "babyName")
+        if scenario.hasPrefix("approved-") {
+            SecureDataStore.shared.set(Calendar.current.date(byAdding: .month, value: -11, to: now), forKey: "babyBirthDate")
+        }
         defaults.set(ProcessInfo.processInfo.environment["TODAY_PLAN_DARK"] == "1" ? "dark" : "light", forKey: "appAppearance")
         if morningWakeCorrectionNow != nil {
             prepareMorningWakeCorrection()
@@ -460,6 +500,17 @@ enum TodayPlanUITestFixture {
             wakes = [DailyWakeRecord(id: wakeID, day: Calendar.current.startOfDay(for: now), wakeTime: at(7, 15))]
         }
         switch scenario {
+        case "approved-active", "approved-awake", "approved-bedtime", "approved-wake-near-bedtime":
+            let firstNap = SleepRecord(id: historicalNapID, date: at(8, 35), duration: 64, createdAt: at(8, 35))
+            let nextStart = scenario == "approved-active" ? at(11, 43) : at(14, 10)
+            let nextNap = SleepRecord(id: parentID, date: nextStart, duration: scenario == "approved-active" ? 0 : 44,
+                                      isOngoing: scenario == "approved-active", createdAt: nextStart)
+            wakes = [DailyWakeRecord(id: wakeID, day: Calendar.current.startOfDay(for: now), wakeTime: at(6, 48))]
+            records = scenario == "approved-awake" ? [firstNap] : [firstNap, nextNap]
+            if scenario == "approved-active",
+               let previous = Calendar.current.date(byAdding: .day, value: -1, to: at(10, 12)) {
+                records.append(SleepRecord(date: previous, duration: 52, createdAt: previous))
+            }
         case "completed", "completed-event-icons":
             let nap = SleepRecord(id: parentID, date: at(9), duration: 60, createdAt: at(9))
             records = [nap, SleepRecord(date: at(9, 15), duration: 10, kind: .break, parentNapID: parentID)]
@@ -529,22 +580,16 @@ enum TodayPlanUITestFixture {
                 (!linked || result.sleepPersistenceSucceeded)
         }
     }
-    static func wakePredictions(records: [SleepRecord]) -> [HeroPrediction] {
-        guard scenario == "overnight-estimate", let night = records.first else { return [] }
-        return [.init(kind: .morningWake, sleepKind: .nightSleep, start: nil, end: at(7, 15),
-            wakeWindow: nil, anchorRecordID: night.id, anchorDate: night.date,
-            provenance: .ruleEngine, eligibility: .verified, generatedAt: now,
-            validUntil: at(7, 15))]
-    }
-    static func presentation(records: [SleepRecord], wakes: [DailyWakeRecord], hero: TodaySleepHeroModel,
-                             routine: TodaySleepHeroModel.Routine?) -> TodayPlanPresentation {
-        let proposals: [SleepTimelineProposal] = scenario == "reference" ? [
-            .init(id: "fixture-nap-2", kind: .nap(index: 2), sleepDay: now, time: at(14, 36), source: .estimate),
-            .init(id: "fixture-bedtime", kind: .bedtime, sleepDay: now, time: at(18), source: .estimate)
-        ] : []
-        return TodayPlanPresentation.make(records: records, wakes: wakes, hero: hero, now: now,
-            calendar: .current, routine: routine, proposals: proposals,
-            eligibility: scenario == "reference" ? .verified : .unavailable)
+    static func forecast() -> HomePlanForecast? {
+        guard enabled else { return nil }
+        switch scenario {
+        case "reference":
+            return HomePlanForecast(nextNap: .init(time: at(14, 36), source: .ageGuidance),
+                                    bedtime: .init(time: at(18), source: .ageGuidance))
+        case "overnight-estimate":
+            return HomePlanForecast(morningWake: .init(time: at(7, 15), source: .ageGuidance))
+        default: return nil
+        }
     }
 }
 #endif

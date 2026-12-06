@@ -133,7 +133,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
     }
 
     private func openFromToday(_ app: XCUIApplication) {
-        let records = app.buttons["sleep.todayRecords"]
+        let records = app.buttons["home.overview.details"]
         reveal(records, in: app)
         records.tap()
         openReviewLink(app, historical: false)
@@ -384,7 +384,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
     func testMissingFollowingWakeBlocksBothAnswers() {
         let app = launch(scenario: "missingFollowing")
-        let records = app.buttons["sleep.todayRecords"]
+        let records = app.buttons["home.overview.details"]
         reveal(records, in: app)
         records.tap()
         XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 5))
@@ -425,9 +425,11 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
     func testHistoricalEntryShowsChronologicalNapsAndReachableActionsAtAccessibilitySize() {
         let app = launch(scenario: "withNaps", largeType: true)
-        let day = app.buttons["sleep.dayRecords.0"]
-        reveal(day, in: app)
-        day.tap()
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        selectHomeSleepDay(yesterday, in: app)
+        let details = app.buttons["home.overview.details"]
+        reveal(details, in: app)
+        details.tap()
         XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 5))
         let selectedDay = app.staticTexts["history.day.date"].label
         captureReview("day-detail-historical-accessibility-overview")
@@ -478,9 +480,11 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
     func testDayDetailEditAndReviewKeepVerificationPerRecord() {
         let app = launch(scenario: "withNaps")
-        let entry = app.buttons["sleep.dayRecords.0"]
-        reveal(entry, in: app)
-        entry.tap()
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        selectHomeSleepDay(yesterday, in: app)
+        let details = app.buttons["home.overview.details"]
+        reveal(details, in: app)
+        details.tap()
         XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 5))
 
         let day = app.staticTexts["history.day.date"].label

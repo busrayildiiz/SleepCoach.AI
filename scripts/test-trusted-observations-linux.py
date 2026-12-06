@@ -2,7 +2,7 @@
 """Portable domain XCTest only; not an iOS/Xcode build. Requires Swift 6 in PATH.
 
 Presentation-only SleepKind colors and view-owned notification declarations are
-replaced in the scratch package. One SwiftUI routing test is excluded explicitly.
+replaced in the scratch package. SwiftUI routing and UIKit asset-loading tests are excluded explicitly.
 Hero localization falls back to its English keys; Home card projections are
 copied without their SwiftUI view section. All persisted-observation, eligibility,
 calendar, accounting and planning logic is copied verbatim.
@@ -46,11 +46,13 @@ files = [
     'Agents/Implements/DaytimePredictionAgent.swift', 'Agents/Protocols/AgeBasedSleepProfile.swift',
     'Agents/Implements/OvertiredCalculator.swift',
     'Agents/Implements/BabyAgeCalculator.swift', 'Agents/Implements/PhaseAgent.swift',
-    'Agents/Protocols/PhaseAgentProtocol.swift',
+    'Agents/Protocols/PhaseAgentProtocol.swift', 'Agents/Implements/InsightAgent.swift',
+    'Agents/Implements/NightPredictionAgent.swift',
 ]
 for file in files:
     shutil.copyfile(root / 'BabySleepTracker' / file, sources / Path(file).name)
-for file in ['Views/Components/TodaySleepHeroModel.swift', 'Models/TodayPlanPresentation.swift']:
+for file in ['Views/Components/TodaySleepHeroModel.swift', 'Models/TodayPlanPresentation.swift',
+             'Models/HomePlanPresentation.swift', 'Services/ScopedSleepGuidance.swift']:
     content = (root / 'BabySleepTracker' / file).read_text()
     # Linux Foundation lacks Apple's localized String initializer. Only wording
     # uses this fallback; observation/projection logic remains unchanged.
@@ -84,7 +86,10 @@ def methods(content):
         result.add(identity)
     return result
 
-excluded = {'BabySleepTrackerTests.SleepRecordingFlowTests/testOnlyRecordingRoutesUseFullScreenPresentation'}
+excluded = {
+    'BabySleepTrackerTests.SleepRecordingFlowTests/testOnlyRecordingRoutesUseFullScreenPresentation': 'SwiftUI',
+    'BabySleepTrackerTests.HomeDashboardCardTests/testTodaySleepArtworkIsBundled': 'UIKit',
+}
 source_methods = set()
 selected_methods = set()
 shutil.copyfile(root / 'BabySleepTrackerTests/PrivateDataStoreTestSupport.swift',
@@ -95,6 +100,7 @@ for name in [
     'DailyWakeRecordPersistenceTests', 'SleepWakeTimeWorkflowTests', 'SleepRecordTests',
     'DailyWakeRecordTests', 'SleepOverviewCalculatorTests',
     'TodaySleepHeroModelTests', 'HomeDashboardCardTests', 'SleepTimelineCalculatorTests',
+    'HomePlanPresentationTests', 'DaytimePredictionAgentTests', 'NightPredictionAgentTests',
     'SleepStateCalculatorTests', 'SleepStoreTests', 'SleepRecordingFlowTests',
 ]:
     content = (root / 'BabySleepTrackerTests' / (name + '.swift')).read_text()
@@ -107,19 +113,25 @@ for name in [
         content, count = re.subn(pattern, '', content)
         if count != 1:
             raise RuntimeError('Expected exactly one unsupported SwiftUI method')
+    if name == 'HomeDashboardCardTests':
+        content = content.replace('import UIKit\n', '', 1)
+        pattern = r'(?ms)^    func testTodaySleepArtworkIsBundled\(\) \{.*?^    \}\n'
+        content, count = re.subn(pattern, '', content)
+        if count != 1:
+            raise RuntimeError('Expected exactly one native asset-loading method')
     retained = methods(content)
-    if original - retained != original & excluded or retained - original:
+    if original - retained != original.intersection(excluded) or retained - original:
         raise RuntimeError('Unexpected test-selection change in ' + name)
     selected_methods.update(retained)
     (tests / (name + '.swift')).write_text(content)
-if source_methods - selected_methods != excluded:
+if source_methods - selected_methods != set(excluded):
     raise RuntimeError('Intentional exclusion inventory does not match source')
 restored = 'BabySleepTrackerTests.SleepRecordingFlowTests/testOngoingNightDoesNotRequireEndAndPreservesIdentityOnEdit'
 if restored not in selected_methods:
     raise RuntimeError('Eligible ongoing-night regression was omitted')
 print(f'Source methods: {len(source_methods)}; selected: {len(selected_methods)}; excluded: {len(excluded)}', flush=True)
 for identity in sorted(excluded):
-    print('Excluded (requires SwiftUI): ' + identity, flush=True)
+    print(f'Excluded (requires {excluded[identity]}): {identity}', flush=True)
 environment = os.environ.copy()
 cache = scratch / 'cache'
 cache.mkdir(exist_ok=True)

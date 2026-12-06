@@ -14,6 +14,9 @@ struct DayDetailView: View {
     let onRecordUpsert: (SleepRecord) -> Bool
     let onBreakSaved: (_ newBreak: SleepRecord) -> Bool
     let onWakeCorrectionSave: (MorningWakeCorrectionDraft, Date, MorningWakeCorrectionConfirmation?) -> MorningWakeCorrectionOutcome
+    @Binding private var planUpdate: HomePlanUpdate?
+    private let retryRefresh: () -> Void
+    private let onHistoricalWakeSaved: ((LearningEvidenceSnapshot) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -25,8 +28,27 @@ struct DayDetailView: View {
     @State private var contextNap: SleepRecord?
     @State private var showNapActions = false
     @StateObject private var orchestrator = SleepCoachOrchestrator.shared
-    @State private var cal = Calendar.current
+    @State private var cal: Calendar
     @State private var now = DayDetailView.referenceNow
+    @State private var coach: HomeCoachDestination?
+    @AccessibilityFocusState private var coachFocused: Bool
+
+    init(day: Date, records: [SleepRecord], onDelete: @escaping (Set<UUID>) -> Void,
+         onRecordUpsert: @escaping (SleepRecord) -> Bool, onBreakSaved: @escaping (SleepRecord) -> Bool,
+         onWakeCorrectionSave: @escaping (MorningWakeCorrectionDraft, Date, MorningWakeCorrectionConfirmation?) -> MorningWakeCorrectionOutcome,
+         calendar: Calendar = .current, planUpdate: Binding<HomePlanUpdate?> = .constant(nil),
+         retryRefresh: @escaping () -> Void = {}, onHistoricalWakeSaved: ((LearningEvidenceSnapshot) -> Void)? = nil) {
+        _day = State(initialValue: day)
+        _records = State(initialValue: records)
+        _cal = State(initialValue: calendar)
+        _planUpdate = planUpdate
+        self.onDelete = onDelete
+        self.onRecordUpsert = onRecordUpsert
+        self.onBreakSaved = onBreakSaved
+        self.onWakeCorrectionSave = onWakeCorrectionSave
+        self.retryRefresh = retryRefresh
+        self.onHistoricalWakeSaved = onHistoricalWakeSaved
+    }
 
     private struct WakeCorrectionDestination: Identifiable {
         let id = UUID()
@@ -65,10 +87,22 @@ struct DayDetailView: View {
                     planningSuggestions(hasNight: (snapshot.storageIsReadable ? sleeps : records)
                         .contains { $0.kind == .nightSleep })
                     daytimeReviewLink
+                    HomeCoachInvitation(title: String(localized: "Coach for this day"),
+                                        subtitle: String(localized: "\(day.formatted(fullDate)) · Whole day")) {
+                        coach = HomeCoachDestination(request: coachRequest(day: day, calendar: cal),
+                            title: String(localized: "About this day"), subtitle: day.formatted(fullDate))
+                    }
+                    .accessibilityFocused($coachFocused)
+                    .accessibilityIdentifier("history.day.coach")
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
                 .padding(.bottom, 24)
+            }
+            .overlay(alignment: .top) {
+                if let planUpdate, recordingSheet == nil && wakeCorrection == nil && !showHistoricalWake {
+                    HomePlanUpdatePanel(update: planUpdate, onDismiss: { self.planUpdate = nil }, onRetry: retryRefresh)
+                }
             }
             .accessibilityIdentifier("history.day.scroll")
             .foregroundStyle(RecordingColor.ink)
@@ -115,7 +149,7 @@ struct DayDetailView: View {
             }
             .sheet(isPresented: $showHistoricalWake, onDismiss: refreshPresentation) {
                 let initialDay = isToday ? cal.date(byAdding: .day, value: -1, to: day) ?? day : day
-                HistoricalWakeEditor(day: initialDay, calendar: cal) { savedDay, calendar in
+                HistoricalWakeEditor(day: initialDay, calendar: cal, onAcceptedSave: onHistoricalWakeSaved) { savedDay, calendar in
                     day = savedDay
                     cal = calendar
                     now = Date()
@@ -127,6 +161,11 @@ struct DayDetailView: View {
                 // The item owns the opening baseline. Observation notifications may
                 // refresh this day, but cannot replace an active editor's retry state.
                 WakeTimeEditorView(correction: destination.draft, onSave: onWakeCorrectionSave)
+            }
+            .sheet(item: $coach, onDismiss: { coachFocused = true }) { destination in
+                HomeCoachSheet(destination: destination, orchestrator: orchestrator) {
+                    coachRequest(day: destination.request.key.day, calendar: destination.request.key.calendar)
+                }
             }
             .alert("Could not open morning wake", isPresented: $wakeCorrectionUnavailable) {
                 Button("OK", role: .cancel) { }
@@ -146,8 +185,17 @@ struct DayDetailView: View {
                 }
             }
             .onAppear(perform: refreshPresentation)
-            .onChange(of: day) { _ in refreshPresentation() }
-            .onReceive(observationChanges) { _ in refreshPresentation() }
+            .onChange(of: day) { _ in
+                coach = nil
+                refreshPresentation()
+            }
+            .onReceive(observationChanges) { _ in
+                refreshPresentation()
+                if let coach,
+                   coachRequest(day: coach.request.key.day, calendar: coach.request.key.calendar).key != coach.request.key {
+                    self.coach = nil
+                }
+            }
         }
         .tint(RecordingColor.accent)
     }
@@ -161,6 +209,14 @@ struct DayDetailView: View {
     }
 
     private func refreshPresentation() { now = Self.referenceNow }
+
+    private func coachRequest(day: Date, calendar: Calendar) -> ScopedSleepGuidance.Request {
+        let store = SecureDataStore.shared
+        let snapshot = TrustedObservationAdapter(defaults: store).snapshot(calendar: calendar)
+        let evaluation = SleepEvaluation(now: Self.referenceNow, calendar: calendar, routine: .load(defaults: store))
+        let context = HomePlanPresentation(evidence: snapshot, evaluation: evaluation, selectedDay: day)
+        return .init(plan: context, evidence: snapshot, profile: .init(store))
+    }
 
     private func openWakeCorrection() {
         let openedAt = Self.referenceNow
@@ -520,11 +576,14 @@ struct HistoricalWakeEditor: View {
     @State private var confirmation: HistoricalWakeConfirmation?
     let fixedDay: Bool
     let onSaved: (Date, Calendar) -> Void
+    private let onAcceptedSave: ((LearningEvidenceSnapshot) -> Void)?
     private let persistence = DailyWakeRecordPersistence()
 
-    init(day: Date, calendar: Calendar, fixedDay: Bool = false, onSaved: @escaping (Date, Calendar) -> Void) {
+    init(day: Date, calendar: Calendar, fixedDay: Bool = false,
+         onAcceptedSave: ((LearningEvidenceSnapshot) -> Void)? = nil, onSaved: @escaping (Date, Calendar) -> Void) {
         self.fixedDay = fixedDay
         self.onSaved = onSaved
+        self.onAcceptedSave = onAcceptedSave
         let initial = HistoricalWakeDraft(day: day, calendar: calendar, persistence: .init())
         _draft = State(initialValue: initial)
         let existing = initial.candidates.count == 1 ? initial.candidates.first?.wakeTime : nil
@@ -621,9 +680,13 @@ struct HistoricalWakeEditor: View {
               outcome?.blocksEditing != true || outcome?.canRetry == true else { return }
         let capture = confirmation ?? draft.confirmObservedWake(at: selected)
         confirmation = capture
+        let before = onAcceptedSave.map { _ in
+            TrustedObservationAdapter(defaults: persistence.defaults).snapshot(calendar: draft.calendar)
+        }
         let result = workflow.recoverHistoricalWake(draft, confirmation: capture)
         outcome = result
         if result == .saved {
+            if let before { onAcceptedSave?(before) }
             onSaved(draft.day, draft.calendar)
             dismiss()
         } else {

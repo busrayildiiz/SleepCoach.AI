@@ -188,7 +188,8 @@ final class PrivacyUITests: XCTestCase {
         openDeletion(in: app)
         app.buttons["Cancel"].tap()
         app.buttons["Home"].tap()
-        let recordedDay = app.buttons["sleep.dayRecords.0"]
+        selectHomeSleepDay(Date().addingTimeInterval(-7200), in: app)
+        let recordedDay = app.buttons["home.overview.details"]
         for _ in 0..<8 {
             if recordedDay.exists && recordedDay.isHittable { break }
             app.swipeUp()
