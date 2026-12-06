@@ -128,7 +128,7 @@ private enum HomeCardColor {
     static let sun = Color(red: 1.0, green: 0.68, blue: 0.12)
 }
 
-private struct HomeCardSurface: ViewModifier {
+private struct HomeSessionCardSurface: ViewModifier {
     var warm = false
     func body(content: Content) -> some View {
         let accent = warm ? HomeCardColor.sun : HomeCardColor.purple
@@ -182,7 +182,7 @@ struct CurrentSleepSessionCard<Artwork: View>: View {
         }
         .padding(14)
         .background(LinearGradient(colors: [HomeCardColor.purple.opacity(0.025), HomeCardColor.purple.opacity(0.065)], startPoint: .topLeading, endPoint: .bottomTrailing))
-        .modifier(HomeCardSurface())
+        .modifier(HomeSessionCardSurface())
     }
 
     private var summary: some View {
@@ -242,7 +242,7 @@ struct HomeWakeTimeCard: View {
         .accessibilityHint("Opens today's wake-time editor")
         .accessibilityIdentifier("home.wake.add")
         .background(LinearGradient(colors: [HomeCardColor.sun.opacity(0.025), HomeCardColor.sun.opacity(0.11)], startPoint: .top, endPoint: .bottom))
-        .modifier(HomeCardSurface(warm: true))
+        .modifier(HomeSessionCardSurface(warm: true))
     }
     private var content: some View {
         HStack(spacing: 12) {
