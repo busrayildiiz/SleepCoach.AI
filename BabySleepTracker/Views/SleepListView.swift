@@ -1524,6 +1524,7 @@ struct SleepListView: View {
                         Text("AI Coach")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(Color(.label))
+                            .accessibilityIdentifier("home.coach.title")
 
                         if orchestrator.isLLMLoading {
                             // Yükleniyor

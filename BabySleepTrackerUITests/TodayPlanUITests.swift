@@ -384,7 +384,8 @@ final class TodayPlanUITests: XCTestCase {
             let frame = element.exists ? element.frame : .null
             if !frame.isNull && !frame.isEmpty {
                 // Geometry must precede isHittable for offscreen static text.
-                if viewport.contains(frame) && element.isHittable { return }
+                // The scroll view and its text can round their AX bounds independently.
+                if viewport.insetBy(dx: -0.5, dy: -0.5).contains(frame) && element.isHittable { return }
                 if let previousX, abs(previousX - frame.midX) < 1 { stalledMoves += 1 }
                 else { stalledMoves = 0 }
                 previousX = frame.midX
@@ -724,8 +725,10 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(home.staticTexts["1/14"].isHittable)
         XCTAssertTrue(home.staticTexts["Recording coverage is unconfirmed"].isHittable)
         captureScene("days-with-records", app: home)
-        reveal(home.staticTexts["Smart tip"], app: home, verticalMargin: 44)
-        XCTAssertTrue(home.staticTexts["AI Coach"].isHittable)
+        let coachTitle = home.staticTexts["home.coach.title"]
+        reveal(coachTitle, app: home, verticalMargin: 44)
+        XCTAssertEqual(coachTitle.label, "AI Coach")
+        XCTAssertTrue(home.staticTexts["Smart tip"].isHittable)
         captureScene("ai-coach", app: home)
         home.terminate()
     }
