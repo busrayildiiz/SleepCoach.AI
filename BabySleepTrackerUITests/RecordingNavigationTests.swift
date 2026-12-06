@@ -65,6 +65,35 @@ final class RecordingNavigationTests: XCTestCase {
         print("Recording \(reason): \(description), saveFrame=\(saveFrame), window=\(app.windows.firstMatch.frame)")
     }
 
+    private func revealDayDetailAction(_ element: XCUIElement, in app: XCUIApplication) {
+        let window = app.windows.firstMatch
+        let navigation = app.navigationBars["Day detail"]
+        let scroll = app.scrollViews["history.day.scroll"]
+        XCTAssertTrue(navigation.buttons["Done"].waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        for _ in 0..<8 {
+            let bounds = window.frame
+            let area = scroll.frame.intersection(bounds)
+            let top = max(area.minY, navigation.frame.maxY)
+            let viewport = CGRect(x: area.minX, y: top, width: area.width, height: max(0, area.maxY - top))
+            let frame = element.frame
+            guard !viewport.isEmpty, !frame.isEmpty else { break }
+            if viewport.contains(frame) && element.isHittable { return }
+            // A full swipe can move the large-text action above the navigation bar.
+            let distance = frame.midY - viewport.midY
+            let step = min(max(30, abs(distance)), viewport.height * 0.55)
+            let startY = viewport.minY + viewport.height * (distance < 0 ? 0.18 : 0.82)
+            let start = window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: viewport.minX + 8 - bounds.minX, dy: startY - bounds.minY))
+            start.press(forDuration: 0.01,
+                        thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance < 0 ? step : -step)),
+                        withVelocity: .default, thenHoldForDuration: 0)
+        }
+        recordingDiagnostics("day-detail-action-unreachable", element: element, app: app)
+        XCTFail("Could not fully reveal \(element.identifier) in Day Detail.")
+    }
+
     private func waitForDismissal(of navigationBar: XCUIElement,
                                   file: StaticString = #filePath, line: UInt = #line) {
         let disappeared = XCTNSPredicateExpectation(
@@ -236,7 +265,7 @@ final class RecordingNavigationTests: XCTestCase {
             format: "identifier BEGINSWITH %@ AND identifier != %@",
             "sleep.addBreak.", "sleep.addBreak.\(parentID)"
         )).firstMatch
-        reveal(addBreak, in: app)
+        revealDayDetailAction(addBreak, in: app)
         addBreak.tap()
         XCTAssertTrue(app.navigationBars["Add Awake Break"].waitForExistence(timeout: 5))
         let parent = app.buttons["recording.parent"]
