@@ -384,7 +384,7 @@ struct SleepListView: View {
                     headerSection
                     nextNapOrBedtimeCard
                     rhythmLearningStrip
-                    todayWakeSection
+                    wakeTimePrompt
                        todayTimelineCard.id("home.todayPlan")
                        coachInsightCard
                         sleepOverviewCard
@@ -988,17 +988,13 @@ struct SleepListView: View {
     }
     
     
-    // MARK: - Today Wake Up Card
+    // MARK: - Wake Time Prompt
 
-    private var todayWakeSection: some View {
+    private var wakeTimePrompt: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            let calendar = Calendar.current
-            if HomeWakeCardState(records: wakeRecords).isVisible(now: context.date, calendar: calendar,
+            if HomeWakeCardState(records: wakeRecords).isVisible(now: context.date, calendar: .current,
                 sleepRecords: records) {
                 HomeWakeTimeCard { activeSheet = .wakeTime() }
-            } else if let wakeTime = DailyWakeRecord.uniqueObservation(in: wakeRecords, on: context.date,
-                at: context.date, calendar: calendar)?.wakeTime {
-                WakeUpCard(time: wakeTime)
             }
         }
     }

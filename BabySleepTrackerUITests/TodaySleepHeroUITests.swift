@@ -423,6 +423,8 @@ extension TodaySleepHeroUITests {
             format: "identifier BEGINSWITH %@ AND label CONTAINS[c] %@", "home.plan.event.record:", "wake")).firstMatch
         revealPlanObservation(wake, app: app)
         XCTAssertTrue(wake.exists)
+        XCTAssertFalse(app.staticTexts["Good morning! ☀️"].exists,
+                       "Home still shows the standalone Wake Up card after recording the wake.")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "home.plan.wakeReference").firstMatch.exists)
         capture(large ? "night-completed-canonical-wake-large" : "night-completed-canonical-wake", app: app)
     }
