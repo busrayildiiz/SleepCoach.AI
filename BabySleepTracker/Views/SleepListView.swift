@@ -548,17 +548,17 @@ struct SleepListView: View {
             changes.append(.init(title: String(localized: "Sleep overview · \(day)"), status: .changed,
                                  detail: details.joined(separator: " · ")))
         }
-        let estimates = [
+        let estimates: [(title: String, before: HomePlanForecast.Estimate?, after: HomePlanForecast.Estimate?)] = [
             (String(localized: "Next nap"), before.nextNap?.estimate, after.nextNap?.estimate),
             (String(localized: "Bedtime"), before.bedtime.estimate, after.bedtime.estimate),
             (String(localized: "Estimated nap end"), before.forecast.napEnd, after.forecast.napEnd),
             (String(localized: "Expected morning wake"), before.forecast.morningWake, after.forecast.morningWake)
         ]
-        changes += estimates.compactMap { title, old, new in
-            guard old != new else { return nil }
-            let detail = new.map { "\(format.time($0.time)) · \($0.source.homeLabel)" }
+        changes += estimates.compactMap { estimate -> HomePlanUpdate.Item? in
+            guard estimate.before != estimate.after else { return nil }
+            let detail = estimate.after.map { "\(format.time($0.time)) · \($0.source.homeLabel)" }
                 ?? String(localized: "Estimate no longer available")
-            return .init(title: "\(title) · \(day)", status: .changed, detail: detail)
+            return .init(title: "\(estimate.title) · \(day)", status: .changed, detail: detail)
         }
         return changes
     }
