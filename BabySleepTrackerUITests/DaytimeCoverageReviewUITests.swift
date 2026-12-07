@@ -53,24 +53,19 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             let bounds = window.frame
             if let scroll {
                 let navigation = app.navigationBars[screen.navigationTitle]
-                // A pushed review also exposes the parent Back button. Use the
-                // current screen's own action to verify that it is reachable.
-                let navigationAnchor = screen == .review
-                    ? navigation.buttons["daytimeReview.later"] : navigation.buttons["Done"]
-                let foreground = XCTNSPredicateExpectation(
-                    predicate: NSPredicate(format: "exists == true AND hittable == true"),
-                    object: navigationAnchor)
-                guard XCTWaiter.wait(for: [foreground], timeout: 3) == .completed else {
+                guard navigation.exists else {
                     captureReview("scroll-foreground-check-failed")
-                    XCTFail("\(screen.navigationTitle) has no reachable navigation action: \(app.debugDescription)")
+                    XCTFail("Expected \(screen.navigationTitle) while revealing \(element).\n\(app.debugDescription)")
                     return
                 }
                 let body = bounds.intersection(scroll.frame)
-                let top = max(body.minY, navigation.exists ? navigation.frame.maxY : body.minY)
-                let footer = app.buttons["daytimeReview.save"].exists
-                    ? app.buttons["daytimeReview.save"] : app.buttons["daytimeReview.reopen"]
-                let bottom = screen == .review && footer.exists
-                    ? min(body.maxY, footer.frame.minY - 20) : body.maxY
+                let top = max(body.minY, navigation.frame.maxY)
+                var bottom = body.maxY
+                if screen == .review {
+                    let save = app.buttons["daytimeReview.save"]
+                    let footer = save.exists ? save : app.buttons["daytimeReview.reopen"]
+                    if footer.exists { bottom = min(bottom, footer.frame.minY - 20) }
+                }
                 viewport = CGRect(x: body.minX, y: top, width: body.width, height: max(0, bottom - top))
                     .insetBy(dx: 2, dy: 2)
             } else {

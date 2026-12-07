@@ -78,9 +78,13 @@ struct DaytimeCoverageReviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Later") {
+                Button {
                     model.deferReview()
                     dismiss()
+                } label: {
+                    Text("Later")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(isWriting)
                 .accessibilityIdentifier("daytimeReview.later")
