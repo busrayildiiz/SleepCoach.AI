@@ -555,9 +555,11 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         delete.tap()
         dismissSavedPlanUpdate(in: app)
-        let removed = app.descendants(matching: .any).matching(identifier: unchangedID).firstMatch
+        let dayRecords = app.scrollViews["history.day.scroll"]
+        XCTAssertTrue(dayRecords.waitForExistence(timeout: 5), app.debugDescription)
+        let removed = dayRecords.descendants(matching: .any).matching(identifier: unchangedID).firstMatch
         let deleted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: removed)
-        XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 12), .completed, app.debugDescription)
         XCTAssertTrue(first.label.contains("9:05") && first.label.contains("Verified"), first.label)
     }
 

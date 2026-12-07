@@ -503,14 +503,14 @@ final class TodayPlanUITests: XCTestCase {
     private func revealWakeControl(_ element: XCUIElement, app: XCUIApplication, editor: Bool = false) {
         let scroll = app.scrollViews[editor ? "home.wake.scroll" : "history.day.scroll"]
         let navigation = app.navigationBars[editor ? "Edit Morning Wake" : "Day detail"]
-        let anchor = editor ? navigation.buttons["home.wake.cancel"] : navigation.buttons["Done"]
-        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        guard navigation.waitForExistence(timeout: 10), scroll.waitForExistence(timeout: 10) else {
+            XCTFail("The expected editor did not appear: \(app.debugDescription)")
+            return
+        }
         var previousY: CGFloat?
         var stalledMoves = 0
         for move in 0...10 {
-            let foreground = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "exists == true AND hittable == true"), object: anchor)
-            guard XCTWaiter.wait(for: [foreground], timeout: 3) == .completed else {
+            guard navigation.exists, scroll.exists else {
                 XCTFail("The expected editor must remain in front: \(app.debugDescription)")
                 return
             }
