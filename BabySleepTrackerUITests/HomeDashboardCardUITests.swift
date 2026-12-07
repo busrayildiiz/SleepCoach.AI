@@ -24,41 +24,8 @@ final class HomeDashboardCardUITests: XCTestCase {
     private func disappears(_ element: XCUIElement) {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)], timeout: 5), .completed)
     }
-    private func reveal(_ element: XCUIElement, app: XCUIApplication) {
-        for _ in 0..<8 {
-            if element.exists && element.isHittable && app.windows.firstMatch.frame.contains(element.frame) { return }
-            app.swipeUp()
-        }
-        XCTFail("Control could not be fully revealed")
-    }
     private func tapVisibleRecordingCard(_ card: XCUIElement, app: XCUIApplication) {
-        for _ in 0..<8 {
-            let window = app.windows.firstMatch.frame
-            // Exclude the floating tab controls from the usable scroll viewport.
-            let bottom = app.buttons["recording.addSleep"].frame.minY
-            let viewport = CGRect(x: window.minX + 16, y: window.minY + 44,
-                                  width: window.width - 32, height: max(0, bottom - window.minY - 44))
-            if card.exists && card.isHittable {
-                let frame = card.frame
-                let visible = frame.intersection(viewport)
-                // Require a real 44-point target clear of the floating tab controls.
-                if !visible.isNull && visible.width >= 44 && visible.height >= 44 {
-                    card.coordinate(withNormalizedOffset: .zero)
-                        .withOffset(CGVector(dx: visible.midX - frame.minX, dy: visible.midY - frame.minY)).tap()
-                    return
-                }
-            }
-            // Full-screen flicks overshoot the standalone hero action on SE at AX XXXL
-            // and alternate above/below it. Move toward its measured position without inertia.
-            let distance = card.exists ? card.frame.midY - viewport.midY : viewport.height
-            let step = min(abs(distance), viewport.height * 0.4)
-            let start = app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: viewport.midX, dy: viewport.midY))
-            let end = start.withOffset(CGVector(dx: 0, dy: distance < 0 ? step : -step))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow,
-                        thenHoldForDuration: 0.1)
-        }
-        XCTFail("Recording card has no visible, hittable 44-point tap area within eight scroll gestures.")
+        TestScrollViewport.home(app).tap(card)
     }
 
     private func revealWakePickerHour(_ hour: XCUIElement, in picker: XCUIElement, app: XCUIApplication) {
@@ -175,10 +142,10 @@ final class HomeDashboardCardUITests: XCTestCase {
         let app = launch(large: true)
         screenshot("large-dynamic-type", app: app)
         let wake = app.buttons["home.wake.open"]
-        reveal(wake, app: app)
+        TestScrollViewport.home(app).reveal(wake)
         screenshot("large-dynamic-type-wake", app: app)
-        wake.tap()
-        XCTAssertTrue(app.navigationBars["Today's Wake-up"].waitForExistence(timeout: 5))
+        tapVisibleRecordingCard(wake, app: app)
+        XCTAssertTrue(app.navigationBars["Today's Wake-up"].waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["home.wake.cancel"].tap()
         disappears(app.navigationBars["Today's Wake-up"])
         // The contextual Add Nap action opens the existing recording editor.

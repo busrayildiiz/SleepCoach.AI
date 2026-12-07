@@ -89,9 +89,7 @@ final class RecordingNavigationTests: XCTestCase {
         save.tap()
         waitForDismissal(of: app.navigationBars["Add Nap"])
         XCTAssertTrue(app.buttons["recording.addSleep"].waitForExistence(timeout: 5))
-        let details = app.buttons["home.overview.details"]
-        reveal(details, in: app)
-        details.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         let savedNap = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND identifier != %@",
             "sleep.addBreak.", "sleep.addBreak.\(parentID)"
@@ -102,9 +100,7 @@ final class RecordingNavigationTests: XCTestCase {
     func testAddAwakeBreakFromRecordDoesNotOpenEditorAndRefreshesNetSleep() {
         let app = launch(accessibilitySize: true)
         selectHomeSleepDay(Date().addingTimeInterval(-7200), in: app)
-        let details = app.buttons["home.overview.details"]
-        reveal(details, in: app)
-        details.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         let addBreak = app.buttons["sleep.addBreak.\(parentID)"]
         reveal(addBreak, in: app)
         addBreak.tap()
@@ -120,10 +116,10 @@ final class RecordingNavigationTests: XCTestCase {
                       ? app.staticTexts["recording.validation"].label : "Save is disabled.")
         save.tap()
         waitForDismissal(of: app.navigationBars["Add Awake Break"])
+        dismissSavedPlanUpdate(in: app)
         let netSleep = app.staticTexts["sleep.netSleep.\(parentID)"]
         XCTAssertTrue(netSleep.waitForExistence(timeout: 5))
         XCTAssertEqual(netSleep.label, "55m net sleep")
-        if app.buttons["home.update.close"].exists { app.buttons["home.update.close"].tap() }
         // Reopening the same interval must disable save instead of creating a duplicate.
         reveal(addBreak, in: app)
         addBreak.tap()
@@ -230,9 +226,7 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(summary.label.contains("Sleeping now · Night sleep"), summary.label)
         XCTAssertTrue(app.buttons["home.plan.endSleep"].exists)
         // Night actions open Day Detail, where the parent record owns Add Awake Break.
-        let details = app.buttons["home.plan.details"]
-        reveal(details, in: app)
-        details.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.plan.details"])
         let addBreak = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND identifier != %@",
             "sleep.addBreak.", "sleep.addBreak.\(parentID)"

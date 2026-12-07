@@ -149,6 +149,7 @@ struct SleepListView: View {
                 .padding(.bottom, 14)
                 .accessibilityElement(children: .contain)
             }
+            .accessibilityIdentifier("home.scroll")
             .overlay(alignment: .top) {
                 if let update, !update.centered, activeSheet == nil {
                     HomePlanUpdatePanel(update: update, onDismiss: { self.update = nil }, onRetry: retryRefresh)

@@ -52,63 +52,7 @@ final class TodaySleepHeroUITests: XCTestCase {
     }
 
     private func tapHomeButton(_ identifier: String, app: XCUIApplication) {
-        let target = app.buttons[identifier]
-        let fixtureLabel = "TEST FIXTURE — NOT A PREDICTION"
-        let marker = app.staticTexts[fixtureLabel]
-        let scroll = app.scrollViews.containing(.staticText, identifier: fixtureLabel).firstMatch
-        let window = app.windows.firstMatch
-        let tab = app.buttons["recording.addSleep"]
-        let moveLimit = 12
-        var viewport = CGRect.null
-        var moves = 0
-        var stalledMoves = 0
-        var lastAnchor: (tracksTarget: Bool, y: CGFloat)?
-
-        for move in 0...moveLimit {
-            let screen = window.frame
-            let top = screen.minY + 44
-            let bottom = tab.exists && tab.isHittable ? min(screen.maxY, tab.frame.minY) : screen.maxY
-            let usable = CGRect(x: screen.minX, y: top, width: screen.width, height: max(0, bottom - top))
-            viewport = scroll.exists ? usable.intersection(scroll.frame) : usable
-            guard !viewport.isEmpty else { break }
-
-            let frame = target.exists ? target.frame : .null
-            let tracksTarget = !frame.isEmpty
-            if tracksTarget, viewport.contains(CGPoint(x: frame.midX, y: frame.midY)), target.isHittable {
-                target.tap()
-                return
-            }
-
-            // Use the Home marker to measure movement while the target is absent from the hierarchy.
-            let anchorY = tracksTarget ? frame.midY : (marker.exists ? marker.frame.midY : nil)
-            if let anchorY, let lastAnchor, lastAnchor.tracksTarget == tracksTarget, abs(anchorY - lastAnchor.y) < 2 {
-                stalledMoves += 1
-            } else {
-                stalledMoves = 0
-            }
-            lastAnchor = anchorY.map { (tracksTarget, $0) }
-            guard move < moveLimit, stalledMoves < 2 else { break }
-
-            let distance = tracksTarget ? frame.midY - viewport.midY : viewport.height
-            let towardBottom = distance >= 0
-            let step = min(max(abs(distance), 44), viewport.height * 0.72)
-            let startY = viewport.minY + viewport.height * (towardBottom ? 0.86 : 0.14)
-            let start = window.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: viewport.midX - screen.minX, dy: startY - screen.minY))
-            start.press(forDuration: 0.05,
-                        thenDragTo: start.withOffset(CGVector(dx: 0, dy: towardBottom ? -step : step)),
-                        withVelocity: .slow, thenHoldForDuration: 0.1)
-            moves += 1
-        }
-
-        capture("home-button-not-reachable-\(identifier)", app: app)
-        let hierarchy = XCTAttachment(string: app.debugDescription)
-        hierarchy.name = "Home navigation accessibility hierarchy"
-        hierarchy.lifetime = .keepAlways
-        add(hierarchy)
-        let targetInfo = target.exists ? "frame=\(target.frame), hittable=\(target.isHittable), label=\(target.label)" : "missing from accessibility hierarchy"
-        XCTFail("Home button \(identifier) was unreachable after \(moves) moves (\(stalledMoves) stalled). " +
-                "Target \(targetInfo). Viewport \(viewport). Window \(window.frame).")
+        TestScrollViewport.home(app).tap(app.buttons[identifier])
     }
 
     private func dismissed(_ navigation: XCUIElement) {
@@ -243,10 +187,10 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertTrue(record.waitForExistence(timeout: 5), "Foreground refresh must retain the eligible routine cue.")
-        reveal(record, app: app)
+        TestScrollViewport.home(app).reveal(record)
         capture("bedtime-routine-large-type", app: app)
-        record.tap()
-        XCTAssertTrue(app.navigationBars["Add Night Sleep"].waitForExistence(timeout: 5))
+        tapHomeButton("home.plan.recordNight", app: app)
+        XCTAssertTrue(app.navigationBars["Add Night Sleep"].waitForExistence(timeout: 5), app.debugDescription)
         let ongoing = app.switches["recording.ongoing"]
         reveal(ongoing, app: app)
         XCTAssertEqual(ongoing.value as? String, "0")
@@ -277,21 +221,21 @@ extension TodaySleepHeroUITests {
         // This fixture seeds only an ongoing night. The actual Home End Sleep Save
         // must create the wake; no preconstructed completed/wake pair is supplied.
         let app = launch("nightActive", live: true, large: large)
-        let end = app.buttons["home.plan.endSleep"]
-        reveal(end, app: app); end.tap()
+        tapHomeButton("home.plan.endSleep", app: app)
         let editor = app.navigationBars["Edit Night Sleep"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         let save = app.buttons["recording.save"]
         reveal(save, app: app)
         XCTAssertTrue(save.isEnabled); save.tap()
         dismissed(editor)
+        dismissSavedPlanUpdate(in: app)
         let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
         let morning = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Awake now"), object: summary)
         XCTAssertEqual(XCTWaiter.wait(for: [morning], timeout: 5), .completed)
         XCTAssertFalse(app.buttons["home.wake.open"].exists)
         let wake = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label CONTAINS[c] %@", "home.plan.event.record:", "wake")).firstMatch
-        reveal(wake, app: app)
+        TestScrollViewport.home(app).reveal(wake)
         XCTAssertTrue(wake.exists)
         XCTAssertFalse(app.staticTexts["Good morning! ☀️"].exists,
                        "Home still shows the standalone Wake Up card after recording the wake.")

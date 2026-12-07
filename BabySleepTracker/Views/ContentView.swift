@@ -39,6 +39,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             customTabBar
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
         .homePlanUpdate(selectedTab == .home && homePlanUpdate?.centered == true ? homePlanUpdate : nil,
                         onDismiss: { homePlanUpdate = nil }, onRetry: { refreshRequest = UUID() })

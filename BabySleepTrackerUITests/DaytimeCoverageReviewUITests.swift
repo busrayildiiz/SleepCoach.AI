@@ -133,9 +133,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
     }
 
     private func openFromToday(_ app: XCUIApplication) {
-        let records = app.buttons["home.overview.details"]
-        reveal(records, in: app)
-        records.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         openReviewLink(app, historical: false)
     }
 
@@ -384,9 +382,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
     func testMissingFollowingWakeBlocksBothAnswers() {
         let app = launch(scenario: "missingFollowing")
-        let records = app.buttons["home.overview.details"]
-        reveal(records, in: app)
-        records.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 5))
         let subtotal = app.descendants(matching: .any).matching(identifier: "history.day.summary").firstMatch
         XCTAssertTrue(subtotal.waitForExistence(timeout: 5))
@@ -427,9 +423,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         let app = launch(scenario: "withNaps", largeType: true)
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
         selectHomeSleepDay(yesterday, in: app)
-        let details = app.buttons["home.overview.details"]
-        reveal(details, in: app)
-        details.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 5))
         let selectedDay = app.staticTexts["history.day.date"].label
         captureReview("day-detail-historical-accessibility-overview")
@@ -482,9 +476,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         let app = launch(scenario: "withNaps")
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
         selectHomeSleepDay(yesterday, in: app)
-        let details = app.buttons["home.overview.details"]
-        reveal(details, in: app)
-        details.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 5))
 
         let day = app.staticTexts["history.day.date"].label
@@ -521,6 +513,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertTrue(saveNap.isEnabled)
         saveNap.tap()
         waitForDetail(after: editor, app: app)
+        dismissSavedPlanUpdate(in: app)
         reveal(first, in: app, screen: .dayDetail)
         XCTAssertEqual(app.staticTexts["history.day.date"].label, day)
         XCTAssertTrue(first.label.contains("9:05") && first.label.contains("9:50"), first.label)
@@ -560,6 +553,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         second.press(forDuration: 0.6)
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         delete.tap()
+        dismissSavedPlanUpdate(in: app)
         let removed = app.descendants(matching: .any).matching(identifier: unchangedID).firstMatch
         let deleted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: removed)
         XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 5), .completed)

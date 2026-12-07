@@ -77,6 +77,7 @@ struct DayDetailView: View {
         let displayed = snapshot.storageIsReadable ? displayedRecords(accounting) : []
         let breaks = displayed.filter { $0.kind == .break }
         let sleeps = displayed.filter { $0.kind != .break }
+        let visibleUpdate = recordingSheet == nil && wakeCorrection == nil && !showHistoricalWake ? planUpdate : nil
         return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -99,12 +100,8 @@ struct DayDetailView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 24)
             }
-            .overlay(alignment: .top) {
-                if let planUpdate, !planUpdate.centered, recordingSheet == nil && wakeCorrection == nil && !showHistoricalWake {
-                    HomePlanUpdatePanel(update: planUpdate, onDismiss: { self.planUpdate = nil }, onRetry: retryRefresh)
-                }
-            }
             .accessibilityIdentifier("history.day.scroll")
+            .homePlanUpdate(visibleUpdate, onDismiss: { planUpdate = nil }, onRetry: retryRefresh)
             .foregroundStyle(RecordingColor.ink)
             .background(RecordingColor.background.ignoresSafeArea())
             .toolbarBackground(RecordingColor.background, for: .navigationBar)
@@ -114,6 +111,7 @@ struct DayDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Done") { dismiss() }
+                        .disabled(visibleUpdate != nil)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showAddMenu = true } label: {
@@ -121,6 +119,7 @@ struct DayDetailView: View {
                     }
                     .accessibilityLabel("Add")
                     .accessibilityIdentifier("history.day.add")
+                    .disabled(visibleUpdate != nil)
                 }
             }
             .confirmationDialog("Add", isPresented: $showAddMenu, titleVisibility: .hidden) {
@@ -197,8 +196,6 @@ struct DayDetailView: View {
                 }
             }
         }
-        .homePlanUpdate(planUpdate?.centered == true && recordingSheet == nil && wakeCorrection == nil && !showHistoricalWake ? planUpdate : nil,
-                        onDismiss: { planUpdate = nil }, onRetry: retryRefresh)
         .tint(RecordingColor.accent)
     }
 

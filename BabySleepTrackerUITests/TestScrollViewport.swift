@@ -1,0 +1,91 @@
+import XCTest
+
+/// Scrolls within the foreground content, with gesture endpoints kept clear
+/// of row actions and the fixed navigation controls.
+@MainActor
+struct TestScrollViewport {
+    let app: XCUIApplication
+    let scroll: XCUIElement
+    var navigation: XCUIElement? = nil
+
+    static func home(_ app: XCUIApplication) -> Self {
+        Self(app: app, scroll: app.scrollViews["home.scroll"])
+    }
+
+    static func dayDetail(_ app: XCUIApplication) -> Self {
+        Self(app: app, scroll: app.scrollViews["history.day.scroll"], navigation: app.navigationBars["Day detail"])
+    }
+
+    @discardableResult
+    func reveal(_ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> CGRect {
+        guard scroll.waitForExistence(timeout: 5) else {
+            XCTFail("Missing scroll view for \(target)\n\(app.debugDescription)", file: file, line: line)
+            return .null
+        }
+        let window = app.windows.firstMatch
+        var viewport = CGRect.null
+        var previousY: CGFloat?
+        var stalledMoves = 0
+        let maximumMoves = 18
+
+        for move in 0...maximumMoves {
+            let screen = window.frame
+            let body = screen.intersection(scroll.frame)
+            let top = max(body.minY, navigation?.frame.maxY ?? screen.minY + 44)
+            viewport = CGRect(x: body.minX, y: top, width: body.width, height: max(0, body.maxY - top))
+                .insetBy(dx: 2, dy: 4)
+            guard !viewport.isEmpty else { break }
+
+            let frame = target.exists ? target.frame : .null
+            if !frame.isEmpty {
+                let fits = frame.width <= viewport.width && frame.height <= viewport.height
+                let visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
+                if visible && target.isHittable { return viewport }
+
+                if let previousY, abs(previousY - frame.midY) < 2 { stalledMoves += 1 }
+                else { stalledMoves = 0 }
+                previousY = frame.midY
+            }
+            guard move < maximumMoves, stalledMoves < 2 else { break }
+
+            let distance = frame.isEmpty ? viewport.height : frame.midY - viewport.midY
+            let towardBottom = distance >= 0
+            let travel = min(max(abs(distance), 36), viewport.height * 0.70)
+            let startY = viewport.minY + viewport.height * (towardBottom ? 0.86 : 0.14)
+            let start = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                dx: viewport.minX + 8 - screen.minX, dy: startY - screen.minY))
+            let end = start.withOffset(CGVector(dx: 0, dy: towardBottom ? -travel : travel))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.1)
+        }
+        XCTFail("Could not reveal \(target) inside \(viewport).\n\(app.debugDescription)", file: file, line: line)
+        return .null
+    }
+
+    func tap(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let viewport = reveal(button, file: file, line: line)
+        guard !viewport.isNull else { return }
+        let frame = button.frame
+        let visible = viewport.intersection(frame)
+        guard button.isHittable, visible.width >= 44, visible.height >= 44 else {
+            XCTFail("No visible 44-point tap target for \(button) inside \(viewport).", file: file, line: line)
+            return
+        }
+        button.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: visible.midX - frame.minX, dy: visible.midY - frame.minY)).tap()
+    }
+}
+
+@MainActor
+func dismissSavedPlanUpdate(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    let status = app.staticTexts["home.update.status"]
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Record updated"), object: status)
+    guard XCTWaiter.wait(for: [updated], timeout: 5) == .completed else {
+        XCTFail("Expected the confirmed save before continuing.\n\(app.debugDescription)", file: file, line: line)
+        return
+    }
+    let close = app.buttons["home.update.close"]
+    XCTAssertTrue(close.isHittable, "The save confirmation must be dismissible.", file: file, line: line)
+    close.tap()
+    let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: close)
+    XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, file: file, line: line)
+}
