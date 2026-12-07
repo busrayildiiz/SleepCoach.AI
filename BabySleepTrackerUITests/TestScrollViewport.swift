@@ -37,8 +37,8 @@ struct TestScrollViewport {
             guard !viewport.isEmpty else { break }
 
             let frame = target.exists ? target.frame : .null
+            let fits = !frame.isEmpty && frame.width <= viewport.width && frame.height <= viewport.height
             if !frame.isEmpty {
-                let fits = frame.width <= viewport.width && frame.height <= viewport.height
                 let visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
                 if visible && target.isHittable { return viewport }
 
@@ -48,14 +48,27 @@ struct TestScrollViewport {
             }
             guard move < maximumMoves, stalledMoves < 2 else { break }
 
-            let distance = frame.isEmpty ? viewport.height : frame.midY - viewport.midY
+            let distance: CGFloat
+            if frame.isEmpty {
+                distance = viewport.height
+            } else if fits && frame.maxY > viewport.maxY {
+                // Bring the clipped edge into view without flinging tall AX
+                // buttons past the opposite edge.
+                let inset = min(20, (viewport.height - frame.height) / 2)
+                distance = frame.maxY - viewport.maxY + inset
+            } else if fits && frame.minY < viewport.minY {
+                let inset = min(20, (viewport.height - frame.height) / 2)
+                distance = frame.minY - viewport.minY - inset
+            } else {
+                distance = frame.midY - viewport.midY
+            }
             let towardBottom = distance >= 0
-            let travel = min(max(abs(distance), 36), viewport.height * 0.70)
+            let travel = min(max(abs(distance), 24), viewport.height * 0.70)
             let startY = viewport.minY + viewport.height * (towardBottom ? 0.86 : 0.14)
             let start = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
                 dx: viewport.minX + 8 - screen.minX, dy: startY - screen.minY))
             let end = start.withOffset(CGVector(dx: 0, dy: towardBottom ? -travel : travel))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.1)
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTFail("Could not reveal \(target) inside \(viewport).\n\(app.debugDescription)", file: file, line: line)
         return .null
