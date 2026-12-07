@@ -363,8 +363,9 @@ struct HomePlanCopy {
     }
 
     func focus(_ selection: Selection) -> (title: String, value: FocusValue, detail: String) {
+        let unavailable = FocusValue.status(String(localized: "Unavailable"))
         if !plan.readable {
-            return (String(localized: "Sleep day"), .status(String(localized: "Unavailable")),
+            return (String(localized: "Sleep day"), unavailable,
                     String(localized: "Open the app with protected storage available to see your records."))
         }
         if plan.isMissingNightContext(selection), let event = plan.lastRecordedDaytimeEvent,
@@ -410,11 +411,11 @@ struct HomePlanCopy {
             let meta = [event.elapsed == nil ? String(localized: "Elapsed time unconfirmed") : String(localized: "Elapsed"), reference]
                 .compactMap { $0 }.joined(separator: " · ")
             return (String(localized: "\(title(event)) · Now \(format.time(plan.now))"),
-                    event.elapsed.map(FocusValue.duration) ?? .unconfirmedDuration, meta)
+                    event.elapsed.map(FocusValue.duration) ?? unavailable, meta)
         case .recorded where event.kind == .wake:
             return (title(event), .time(startTime(event)), state(event))
         case .recorded:
-            return (title(event), event.minutes.map(FocusValue.duration) ?? .unconfirmedDuration,
+            return (title(event), event.minutes.map(FocusValue.duration) ?? unavailable,
                     event.minutes == nil ? String(localized: "\(interval(event)) · Net sleep unconfirmed") :
                         String(localized: "\(interval(event)) · Net sleep"))
         case .review:
