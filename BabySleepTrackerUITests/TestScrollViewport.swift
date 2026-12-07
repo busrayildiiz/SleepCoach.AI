@@ -17,7 +17,8 @@ struct TestScrollViewport {
     }
 
     @discardableResult
-    func reveal(_ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> CGRect {
+    func reveal(_ target: XCUIElement, minimumTapSize: CGFloat? = nil,
+                file: StaticString = #filePath, line: UInt = #line) -> CGRect {
         guard scroll.waitForExistence(timeout: 5) else {
             XCTFail("Missing scroll view for \(target)\n\(app.debugDescription)", file: file, line: line)
             return .null
@@ -29,6 +30,10 @@ struct TestScrollViewport {
         let maximumMoves = 18
 
         for move in 0...maximumMoves {
+            guard scroll.exists, navigation?.exists != false else {
+                XCTFail("Left the expected screen while revealing \(target).\n\(app.debugDescription)", file: file, line: line)
+                return .null
+            }
             let screen = window.frame
             let body = screen.intersection(scroll.frame)
             let top = max(body.minY, navigation?.frame.maxY ?? screen.minY + 44)
@@ -39,7 +44,13 @@ struct TestScrollViewport {
             let frame = target.exists ? target.frame : .null
             let fits = !frame.isEmpty && frame.width <= viewport.width && frame.height <= viewport.height
             if !frame.isEmpty {
-                let visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
+                let visible: Bool
+                if let minimumTapSize {
+                    let intersection = viewport.intersection(frame)
+                    visible = intersection.width >= minimumTapSize && intersection.height >= minimumTapSize
+                } else {
+                    visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
+                }
                 if visible && target.isHittable { return viewport }
 
                 if let previousY, abs(previousY - frame.midY) < 2 { stalledMoves += 1 }
@@ -63,10 +74,10 @@ struct TestScrollViewport {
                 distance = frame.midY - viewport.midY
             }
             let towardBottom = distance >= 0
-            let travel = min(max(abs(distance), 24), viewport.height * 0.70)
+            let travel = min(max(abs(distance), 60), viewport.height * 0.70)
             let startY = viewport.minY + viewport.height * (towardBottom ? 0.86 : 0.14)
             let start = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
-                dx: viewport.minX + 8 - screen.minX, dy: startY - screen.minY))
+                dx: viewport.minX + 3 - screen.minX, dy: startY - screen.minY))
             let end = start.withOffset(CGVector(dx: 0, dy: towardBottom ? -travel : travel))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
@@ -75,7 +86,7 @@ struct TestScrollViewport {
     }
 
     func tap(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        let viewport = reveal(button, file: file, line: line)
+        let viewport = reveal(button, minimumTapSize: 44, file: file, line: line)
         guard !viewport.isNull else { return }
         let frame = button.frame
         let visible = viewport.intersection(frame)
