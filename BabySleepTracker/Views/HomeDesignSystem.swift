@@ -147,6 +147,7 @@ struct HomeCoachInvitation: View {
 
 struct HomeActionStyle: ButtonStyle {
     var primary = false
+    var minHeight: CGFloat = 44
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -155,7 +156,7 @@ struct HomeActionStyle: ButtonStyle {
             .foregroundStyle(primary ? HomeColor.primaryInk : HomeColor.ink)
             .padding(.horizontal, 8)
             .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: minHeight)
             .background(primary ? HomeColor.primary : HomeColor.card, in: RoundedRectangle(cornerRadius: 24))
             .overlay {
                 if !primary { RoundedRectangle(cornerRadius: 24).strokeBorder(HomeColor.line).allowsHitTesting(false) }

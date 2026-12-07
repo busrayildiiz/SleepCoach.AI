@@ -66,8 +66,10 @@ struct TestScrollViewport {
         guard !viewport.isNull else { return }
         let frame = button.frame
         let visible = viewport.intersection(frame)
-        guard button.isHittable, visible.width >= 44, visible.height >= 44 else {
-            XCTFail("No visible 44-point tap target for \(button) inside \(viewport).", file: file, line: line)
+        let hittable = button.isHittable
+        guard hittable, visible.width >= 44, visible.height >= 44 else {
+            XCTFail("No visible 44-point tap target for \(button). Frame \(frame), visible \(visible), " +
+                    "viewport \(viewport), hittable \(hittable).", file: file, line: line)
             return
         }
         button.coordinate(withNormalizedOffset: .zero)

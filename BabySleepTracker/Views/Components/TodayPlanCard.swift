@@ -184,7 +184,7 @@ struct TodayPlanCard: View {
                 Label(action.title, systemImage: action.symbol)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(HomeActionStyle(primary: index == 0))
+            .buttonStyle(HomeActionStyle(primary: index == 0, minHeight: 46))
             .accessibilityIdentifier(action.identifier)
         }
     }
