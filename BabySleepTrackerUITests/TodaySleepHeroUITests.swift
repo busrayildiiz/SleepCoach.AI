@@ -58,6 +58,25 @@ final class TodaySleepHeroUITests: XCTestCase {
     private func dismissed(_ navigation: XCUIElement) {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: navigation)], timeout: 5), .completed)
     }
+
+    private func roundTripThroughBackground(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCUIDevice.shared.press(.home)
+        let backgroundStates: [XCUIApplication.State] = [.runningBackground, .runningBackgroundSuspended]
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        var state = app.state
+        while !backgroundStates.contains(state) && ContinuousClock.now < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            state = app.state
+        }
+        guard backgroundStates.contains(state) else {
+            XCTFail("Expected the app in the background after pressing Home. State: \(state)", file: file, line: line)
+            return
+        }
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5), "Expected the app to return to the foreground.",
+                      file: file, line: line)
+    }
+
     private func assertUpdateFeedback(_ app: XCUIApplication, screenshot: String) {
         let status = app.staticTexts["home.update.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
@@ -183,9 +202,23 @@ final class TodaySleepHeroUITests: XCTestCase {
 
     func testBedtimeOngoingSaveAndForegroundPreserveConfirmedState() {
         let app = launch("bedtimeRoutine", live: true, large: true)
-        let record = app.buttons["home.plan.recordNight"]
-        XCUIDevice.shared.press(.home)
-        app.activate()
+        let home = app.scrollViews["home.scroll"]
+        let record = home.buttons["home.plan.recordNight"]
+        let status = home.staticTexts["home.plan.status"]
+        let endSleep = home.buttons["home.plan.endSleep"]
+        func assertActiveNight(_ phase: String, file: StaticString = #filePath, line: UInt = #line) {
+            let active = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND label CONTAINS %@", "Sleeping now · Night sleep"), object: status)
+            guard XCTWaiter.wait(for: [active], timeout: 10) == .completed else {
+                capture("bedtime-active-night-failure", app: app)
+                XCTFail("Expected an ongoing night \(phase).\n\(app.debugDescription)", file: file, line: line)
+                return
+            }
+            XCTAssertTrue(endSleep.exists, "Expected End Sleep \(phase).", file: file, line: line)
+            XCTAssertFalse(record.exists, "Record Night should be gone \(phase).", file: file, line: line)
+        }
+
+        roundTripThroughBackground(app)
         XCTAssertTrue(record.waitForExistence(timeout: 5), "Foreground refresh must retain the eligible routine cue.")
         TestScrollViewport.home(app).reveal(record)
         capture("bedtime-routine-large-type", app: app)
@@ -205,13 +238,9 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertTrue(save.isEnabled)
         save.tap()
         dismissed(app.navigationBars["Add Night Sleep"])
-        XCUIDevice.shared.press(.home)
-        app.activate()
-        let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
-        let active = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Sleeping now · Night sleep"), object: summary)
-        XCTAssertEqual(XCTWaiter.wait(for: [active], timeout: 5), .completed)
-        XCTAssertTrue(app.buttons["home.plan.endSleep"].exists)
-        XCTAssertFalse(record.exists)
+        assertActiveNight("after saving")
+        roundTripThroughBackground(app)
+        assertActiveNight("after returning to the foreground")
         capture("bedtime-confirmed-night-large-type", app: app)
     }
 }
