@@ -66,6 +66,43 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertNil(plan.coachEvent(for: .summary))
     }
 
+    func testCompactHistoryOnlyAppliesToAnEmptyPastSleepDay() {
+        let night = SleepRecord(date: at(7, 19), duration: 0, kind: .nightSleep, isOngoing: true)
+        let now = at(8, 4)
+        let emptyDay = at(6, 0)
+        let empty = plan(at: now, records: [night], wakes: [], day: emptyDay)
+        XCTAssertTrue(empty.isEmptyHistoricalDay)
+        XCTAssertEqual(empty.assessment.active?.record.id, night.id)
+        XCTAssertEqual(empty.actions(for: empty.defaultSelection), [.details(emptyDay)])
+        XCTAssertNil(empty.overview.recordedMinutes)
+
+        let overnight = plan(at: now, records: [night], wakes: [], day: at(7, 0))
+        XCTAssertFalse(overnight.isEmptyHistoricalDay)
+        XCTAssertEqual(overnight.bedtime.recordID, night.id)
+        let calendarToday = plan(at: now, records: [night], wakes: [], day: at(8, 0))
+        XCTAssertFalse(calendarToday.isEmptyHistoricalDay)
+
+        let unresolved = SleepRecord(date: at(6, 12), duration: 0, isOngoing: true)
+        let unmeasured = plan(at: now, records: [night, unresolved], wakes: [], day: emptyDay)
+        XCTAssertFalse(unmeasured.isEmptyHistoricalDay)
+        XCTAssertEqual(unmeasured.overview.napCount, 1)
+        XCTAssertNil(unmeasured.overview.recordedMinutes)
+
+        let morning = wake(on: 6)
+        var evidence = LearningEvidenceSnapshot(records: [night], wakeRecords: [morning])
+        evidence.wakes[0] = .init(record: morning, source: .verifiedObservation)
+        let wakeOnly = HomePlanPresentation(evidence: evidence, evaluation: .init(now: now, calendar: calendar),
+                                           selectedDay: emptyDay)
+        XCTAssertFalse(wakeOnly.isEmptyHistoricalDay)
+        XCTAssertTrue(wakeOnly.wake.verified)
+        XCTAssertTrue(wakeOnly.hasIncompleteNight)
+        XCTAssertNil(wakeOnly.overview.recordedMinutes)
+
+        let unreadable = HomePlanPresentation(evidence: .init(sleeps: [], wakes: [], storageIsReadable: false),
+                                              evaluation: .init(now: now, calendar: calendar), selectedDay: emptyDay)
+        XCTAssertFalse(unreadable.isEmptyHistoricalDay)
+    }
+
     func testOvernightOwnsItsStartDayAcrossDaylightSavingAndKeepsItsWakeBoundaries() {
         let night = SleepRecord(date: at(7, 19), duration: 0, kind: .nightSleep, isOngoing: true)
         let nap = SleepRecord(date: at(7, 10), duration: 45)
@@ -134,6 +171,7 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertEqual(plan.assessment.dayBoundary, .missingNight(day))
         XCTAssertEqual(plan.day, day)
         XCTAssertFalse(plan.isHistorical)
+        XCTAssertFalse(plan.isEmptyHistoricalDay)
         XCTAssertEqual(plan.wake.start, december(6, 7, 10))
         XCTAssertEqual(plan.lastRecordedDaytimeEvent?.recordID, secondNap.id)
         XCTAssertEqual(plan.lastRecordedDaytimeEvent?.end, december(6, 15, 20))

@@ -10,15 +10,13 @@ struct HomeSleepOverviewCard: View {
 
     private var format: HomeDateFormat { .init(calendar: plan.calendar, locale: locale) }
     private var metrics: HomeSleepOverview { plan.overview }
+    private var hasSleepRecords: Bool { metrics.napCount > 0 || metrics.hasNight }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             VStack(alignment: .leading, spacing: 4) {
-                Text(total)
-                    .homeFont(31, weight: .bold, relativeTo: .largeTitle)
-                    .tracking(-0.9)
-                    .monospacedDigit()
+                totalValue
                     .accessibilityIdentifier("home.overview.total")
                 Text(totalLabel)
                     .homeFont(12, relativeTo: .footnote)
@@ -34,44 +32,9 @@ struct HomeSleepOverviewCard: View {
                     .padding(.top, 16)
             }
 
-            Divider().overlay(HomeColor.line)
-                .padding(.top, 14)
-            VStack(alignment: .leading, spacing: 6) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        Text("Wake to next wake").foregroundStyle(HomeColor.muted).fixedSize()
-                        scopeLabel.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Wake to next wake").foregroundStyle(HomeColor.muted)
-                        scopeLabel
-                    }
-                }
-                Text(completeness).foregroundStyle(HomeColor.muted)
+            if !plan.isEmptyHistoricalDay {
+                footer
             }
-            .homeFont(11, relativeTo: .caption)
-            .padding(.top, 11)
-
-            Button(action: onDetails) {
-                HStack(spacing: 5) {
-                    Text("View day details")
-                    Image(systemName: "chevron.right")
-                        .homeFont(9, weight: .semibold, relativeTo: .caption)
-                        .accessibilityHidden(true)
-                }
-                .homeFont(13, weight: .semibold, relativeTo: .subheadline)
-                .foregroundStyle(HomeColor.accent)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 22))
-                .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(HomeColor.line).allowsHitTesting(false) }
-                .contentShape(RoundedRectangle(cornerRadius: 22))
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("home.overview.details")
-            .padding(.top, 12)
         }
         .foregroundStyle(HomeColor.ink)
         .padding(.horizontal, compact ? 12 : 16)
@@ -82,9 +45,9 @@ struct HomeSleepOverviewCard: View {
     }
 
     private var header: some View {
-        let title = HomeSectionLabel(title: "SLEEP OVERVIEW", art: .overview, tracking: 0.5)
+        let title = HomeSectionLabel(title: "SLEEP OVERVIEW", art: .overview)
         let day = Text(format.day(plan.day))
-            .homeFont(11, relativeTo: .caption)
+            .homeFont(12, relativeTo: .footnote)
             .foregroundStyle(HomeColor.muted)
             .accessibilityLabel(Text(format.fullDay(plan.day)))
             .accessibilityIdentifier("home.overview.date")
@@ -94,50 +57,135 @@ struct HomeSleepOverviewCard: View {
         }
     }
 
-    @ViewBuilder private var tiles: some View {
-        tile("Naps", value: plan.readable ? metrics.napCount.formatted() : "—",
-             note: metrics.ongoingNap ? String(localized: "1 in progress") :
-                    metrics.napCount == 0 ? String(localized: "None recorded") :
-                    plan.hasIncompleteNight ? String(localized: "Recorded naps") : String(localized: "Recorded"))
-        tile("Awake breaks", value: plan.readable ? metrics.breakCount.formatted() : "—",
-             note: metrics.breakMinutes.map(TimeFormat.minutes) ?? (metrics.breakCount > 0
-                    ? String(localized: "Time unconfirmed") : String(localized: "None recorded")), warm: true)
-        tile("Night sleep", value: metrics.nightMinutes.map(TimeFormat.minutes) ?? "—",
-             note: metrics.ongoingNight ? String(localized: "In progress") : metrics.hasNight
-                    ? (metrics.nightMinutes == nil ? String(localized: "Time unconfirmed") : String(localized: "Recorded"))
-                    : String(localized: "Not recorded"))
+    @ViewBuilder private var footer: some View {
+        Rectangle().fill(HomeColor.line).frame(height: 1)
+            .padding(.top, 14)
+            .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Text("Wake to next wake").foregroundStyle(HomeColor.muted).fixedSize()
+                    scopeLabel.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Wake to next wake").foregroundStyle(HomeColor.muted)
+                    scopeLabel
+                }
+            }
+            Text(completeness).foregroundStyle(HomeColor.muted)
+        }
+        .homeFont(12, relativeTo: .footnote)
+        .padding(.top, 11)
+
+        Button(action: onDetails) {
+            HStack(spacing: 5) {
+                Text("View day details")
+                Image(systemName: "chevron.right")
+                    .homeFont(9, weight: .medium, relativeTo: .caption)
+                    .accessibilityHidden(true)
+            }
+            .homeFont(14, weight: .medium, relativeTo: .subheadline)
+            .foregroundStyle(HomeColor.accent)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 22))
+            .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(HomeColor.line).allowsHitTesting(false) }
+            .contentShape(RoundedRectangle(cornerRadius: 22))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.overview.details")
+        .padding(.top, 12)
     }
 
-    private func tile(_ label: LocalizedStringKey, value: String, note: String, warm: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label).homeFont(11, relativeTo: .caption)
+    @ViewBuilder private var tiles: some View {
+        countTile("Naps", id: "naps", count: metrics.napCount, note: napNote)
+        countTile("Awake breaks", id: "breaks", count: metrics.breakCount, note: breakNote, warm: true)
+        tile("Night sleep", id: "night") {
+            if !plan.readable {
+                metricNote(String(localized: "Unavailable"), color: HomeColor.empty)
+            } else if let minutes = metrics.nightMinutes {
+                HomeDuration(TimeFormat.minutes(minutes), number: 19, unit: 12)
+                metricNote(metrics.ongoingNight ? String(localized: "In progress") : String(localized: "Recorded"))
+            } else {
+                metricNote(metrics.hasNight ? String(localized: "Time unconfirmed") : String(localized: "Not recorded"),
+                           color: HomeColor.empty)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    private func tile<Value: View>(_ label: LocalizedStringKey, id: String, warm: Bool = false,
+                                   @ViewBuilder value: () -> Value) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).homeFont(12, relativeTo: .footnote)
                 .foregroundStyle(warm ? HomeColor.warm : HomeColor.muted)
-            Text(value)
-                .homeFont(compact ? 17 : 18, weight: .semibold, relativeTo: .headline)
-                .tracking(-0.35)
-                .monospacedDigit()
-            Text(plan.readable ? note : String(localized: "Unavailable"))
-                .homeFont(11, relativeTo: .caption)
-                .foregroundStyle(HomeColor.muted)
+            value()
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 10)
         .padding(.horizontal, 9)
-        .frame(maxWidth: .infinity, minHeight: 80, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: plan.isEmptyHistoricalDay ? 72 : 80, alignment: .topLeading)
         .background(warm ? HomeColor.breakTile : HomeColor.metric, in: RoundedRectangle(cornerRadius: 13))
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("home.overview.\(id)")
+    }
+
+    private func countTile(_ label: LocalizedStringKey, id: String, count: Int, note: String, warm: Bool = false) -> some View {
+        tile(label, id: id, warm: warm) {
+            if plan.readable {
+                Text(count.formatted())
+                    .homeFont(19, weight: .medium, relativeTo: .headline)
+                    .monospacedDigit()
+                    .foregroundStyle(HomeColor.value)
+                metricNote(note)
+            } else {
+                metricNote(String(localized: "Unavailable"), color: HomeColor.empty)
+            }
+        }
+    }
+
+    private func metricNote(_ text: String, color: Color = HomeColor.muted) -> some View {
+        Text(text).homeFont(12, relativeTo: .footnote).foregroundStyle(color)
+    }
+
+    private var napNote: String {
+        if plan.isEmptyHistoricalDay { return String(localized: "Recorded") }
+        if metrics.ongoingNap { return String(localized: "1 in progress") }
+        if metrics.napCount == 0 { return String(localized: "None recorded") }
+        return plan.hasIncompleteNight ? String(localized: "Recorded naps") : String(localized: "Recorded")
+    }
+
+    private var breakNote: String {
+        if plan.isEmptyHistoricalDay { return String(localized: "Recorded") }
+        if let minutes = metrics.breakMinutes { return TimeFormat.minutes(minutes) }
+        return metrics.breakCount > 0 ? String(localized: "Time unconfirmed") : String(localized: "None recorded")
+    }
+
+    @ViewBuilder private var totalValue: some View {
+        if plan.readable, let minutes = metrics.recordedMinutes {
+            HomeDuration(total(minutes), number: 26, unit: 17)
+        } else if plan.readable && hasSleepRecords {
+            Text("—").homeFont(16).foregroundStyle(HomeColor.empty)
+                .accessibilityLabel(Text("Duration unconfirmed"))
+        } else {
+            Text(plan.readable ? "No sleep recorded" : "Unavailable")
+                .homeFont(19, weight: .medium, relativeTo: .headline)
+                .foregroundStyle(HomeColor.empty)
+        }
     }
 
     private var totalLabel: String {
         if !plan.readable { return String(localized: "Sleep records unavailable") }
+        if !hasSleepRecords { return String(localized: "A total will appear when a record is added.") }
         if metrics.recordedMinutes == nil { return String(localized: "No confirmed sleep duration") }
         if plan.hasIncompleteNight { return String(localized: "Recorded daytime sleep") }
         if !plan.isHistorical || metrics.includesElapsedSleep { return String(localized: "Recorded sleep so far") }
         return String(localized: "Recorded net sleep")
     }
 
-    private var total: String {
-        guard let minutes = metrics.recordedMinutes else { return "—" }
+    private func total(_ minutes: Int) -> String {
         if plan.hasIncompleteNight, minutes >= 60, (1...9).contains(minutes % 60) {
             let remainder = (minutes % 60).formatted(.number.precision(.integerLength(2)).locale(locale))
             return String(localized: "\(minutes / 60)h \(remainder)m")
@@ -151,7 +199,7 @@ struct HomeSleepOverviewCard: View {
         return "\(wake) → \(following)"
     }
 
-    private var scopeLabel: some View { Text(scope).foregroundStyle(HomeColor.ink).monospacedDigit() }
+    private var scopeLabel: some View { Text(scope).foregroundStyle(HomeColor.value).monospacedDigit() }
 
     private var completeness: String {
         guard plan.readable else { return String(localized: "Protected records could not be read.") }

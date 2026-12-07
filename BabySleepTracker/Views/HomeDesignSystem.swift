@@ -1,30 +1,33 @@
 import SwiftUI
 
 enum HomeColor {
-    static let stage = adaptive(0xF8F5F1, 0x18151D)
-    static let card = adaptive(0xFFFDFB, 0x25212D)
-    static let ink = adaptive(0x2B2434, 0xF9F6FC)
-    static let muted = adaptive(0x6B6275, 0xC4BBCE)
-    static let accent = adaptive(0x7650BE, 0xC8AAF3)
-    static let primary = adaptive(0x7B50C8, 0xC8AAF3)
-    static let primaryInk = adaptive(0xFFFFFF, 0x2B2039)
-    static let line = adaptive(0xE9E0DF, 0x453B48)
-    static let track = adaptive(0xE9E1E9, 0x4B4051)
-    static let ribbon = adaptive(0x9D7DE8, 0xB394EF)
-    static let inset = adaptive(0xF5EFFF, 0x32263F)
-    static let live = adaptive(0x226B4B, 0x8CDBAE)
-    static let liveBackground = adaptive(0xEAF6EF, 0x283D32)
-    static let warm = adaptive(0x93621E, 0xF2C874)
-    static let coach = adaptive(0xFFF4E2, 0x342B2D)
-    static let coachLine = adaptive(0xF0E1C8, 0x4B3D38)
-    static let breakTile = adaptive(0xFFF0D5, 0x3D332D)
-    static let metric = adaptive(0xF2EBF8, 0x342C43)
-    static let nav = adaptive(0xFFFEFD, 0x211B2C)
-    static let shadow = adaptive(0x795847, 0x000000, lightAlpha: 13.0 / 255, darkAlpha: 32.0 / 255)
-    static let panelShadow = adaptive(0x402256, 0x000000, lightAlpha: 31.0 / 255, darkAlpha: 56.0 / 255)
-    static let wash = adaptive(0xFFCC69, 0xFFC35C, lightAlpha: 0.20, darkAlpha: 0.085)
-    static let overviewStart = adaptive(0xFFFDF8, 0x25212D)
-    static let overviewEnd = adaptive(0xFAF5FB, 0x2C2633)
+    static let stage = adaptive(0xF8F5F1, 0x1C1920)
+    static let card = adaptive(0xFFFDFB, 0x29232F)
+    static let ink = adaptive(0x514A59, 0xE7DFEB)
+    static let heading = adaptive(0x4F4757, 0xECE5F0)
+    static let value = adaptive(0x5B5262, 0xD4C8DD)
+    static let muted = adaptive(0x716779, 0xB9ADBF)
+    static let empty = adaptive(0x716779, 0xAFA1B9)
+    static let accent = adaptive(0x7951B0, 0xC9ACEF)
+    static let primary = adaptive(0x8154BE, 0xC6ACED)
+    static let primaryInk = adaptive(0xFFFFFF, 0x332A3F)
+    static let line = adaptive(0xE9E0E5, 0x463C4E)
+    static let track = adaptive(0xE8E0EB, 0x4A4052)
+    static let ribbon = adaptive(0xAA89DE, 0xB69AE7)
+    static let inset = adaptive(0xF5EFFB, 0x382D44)
+    static let live = adaptive(0x23765D, 0xA0D7BA)
+    static let liveBackground = adaptive(0xE8F4EE, 0x2D4339)
+    static let warm = adaptive(0x906024, 0xE6BD79)
+    static let coach = adaptive(0xFFF4E2, 0x352C30)
+    static let coachLine = adaptive(0xF0DFC3, 0x504238)
+    static let breakTile = adaptive(0xFFF1D7, 0x3D3229)
+    static let metric = adaptive(0xF2EBF8, 0x352C41)
+    static let nav = adaptive(0xFFFDFB, 0x25202B)
+    static let shadow = adaptive(0x403148, 0x000000, lightAlpha: 0.16, darkAlpha: 0.30)
+    static let scrim = adaptive(0x302637, 0x0C0911, lightAlpha: 0.24, darkAlpha: 0.46)
+    static let wash = adaptive(0xFFCC69, 0xDCAA60, lightAlpha: 0.17, darkAlpha: 0.055)
+    static let overviewStart = adaptive(0xFFFCF8, 0x29232F)
+    static let overviewEnd = adaptive(0xFAF5FB, 0x2D2533)
 
     private static func adaptive(_ light: UInt32, _ dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
         Color(uiColor: UIColor { traits in
@@ -57,7 +60,6 @@ enum HomeArt: String {
 struct HomeSectionLabel: View {
     let title: LocalizedStringKey
     let art: HomeArt
-    var tracking: CGFloat = 1.15
 
     var body: some View {
         HStack(spacing: 7) {
@@ -65,8 +67,8 @@ struct HomeSectionLabel: View {
                 .overlay { art.image(size: 42).offset(x: -3) }
                 .accessibilityHidden(true)
             Text(title)
-                .tracking(tracking)
-                .homeFont(11, weight: .bold, relativeTo: .caption)
+                .tracking(1)
+                .homeFont(11, weight: .medium, relativeTo: .caption)
                 .foregroundStyle(HomeColor.accent)
                 .accessibilityAddTraits(.isHeader)
         }
@@ -120,7 +122,7 @@ struct HomeCoachInvitation: View {
                         .homeFont(13, weight: .semibold, relativeTo: .subheadline)
                         .foregroundStyle(HomeColor.ink)
                     Text(subtitle)
-                        .homeFont(11, relativeTo: .caption)
+                        .homeFont(12, relativeTo: .footnote)
                         .foregroundStyle(HomeColor.muted)
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -151,18 +153,52 @@ struct HomeActionStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .homeFont(13, weight: .semibold, relativeTo: .subheadline)
+            .homeFont(14, weight: .medium, relativeTo: .subheadline)
             .multilineTextAlignment(.center)
             .foregroundStyle(primary ? HomeColor.primaryInk : HomeColor.ink)
             .padding(.horizontal, 8)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, minHeight: minHeight)
-            .background(primary ? HomeColor.primary : HomeColor.card, in: RoundedRectangle(cornerRadius: 24))
+            .background(primary ? HomeColor.primary : HomeColor.card, in: RoundedRectangle(cornerRadius: 22))
             .overlay {
-                if !primary { RoundedRectangle(cornerRadius: 24).strokeBorder(HomeColor.line).allowsHitTesting(false) }
+                if !primary { RoundedRectangle(cornerRadius: 22).strokeBorder(HomeColor.line).allowsHitTesting(false) }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 24))
+            .contentShape(RoundedRectangle(cornerRadius: 22))
             .opacity(configuration.isPressed ? 0.78 : 1)
+    }
+}
+
+struct HomeDuration: View {
+    let value: String
+    @ScaledMetric private var numberSize: CGFloat
+    @ScaledMetric private var unitSize: CGFloat
+
+    init(_ value: String, number: CGFloat, unit: CGFloat) {
+        self.value = value
+        _numberSize = ScaledMetric(wrappedValue: number, relativeTo: .title)
+        _unitSize = ScaledMetric(wrappedValue: unit, relativeTo: .body)
+    }
+
+    var body: some View {
+        Text(styledDuration)
+            .foregroundStyle(HomeColor.value)
+            .accessibilityLabel(Text(value))
+    }
+
+    private var styledDuration: AttributedString {
+        let digits = Font.system(size: numberSize, weight: .medium, design: .rounded).monospacedDigit()
+        let units = Font.system(size: unitSize, weight: .regular, design: .rounded)
+        var result = AttributedString()
+        var start = value.startIndex
+        while start < value.endIndex {
+            let isDigit = value[start].isNumber
+            let end = value[start...].firstIndex { $0.isNumber != isDigit } ?? value.endIndex
+            var run = AttributedString(String(value[start..<end]))
+            run.font = isDigit ? digits : units
+            result.append(run)
+            start = end
+        }
+        return result
     }
 }
 

@@ -108,7 +108,8 @@ struct HomePlanArc: View {
         let scaled = plan.domain != nil
         ZStack {
             curve.path(from: 0, to: 1)
-                .stroke(HomeColor.track, style: StrokeStyle(lineWidth: 2, dash: scaled || usesEventOrder ? [] : [3, 5]))
+                .stroke(HomeColor.track, style: StrokeStyle(lineWidth: 2, lineCap: .round,
+                                                           dash: scaled || usesEventOrder ? [] : [3, 5]))
             if usesEventOrder {
                 ForEach(Array(orderedNaps.enumerated()), id: \.element.id) { index, _ in
                     let center = orderFraction(index)
@@ -173,7 +174,7 @@ struct HomePlanArc: View {
                 .overlay {
                     if event.recordID == nil {
                         Circle().strokeBorder(HomeColor.accent.opacity(selected ? 1 : 0.65),
-                                              style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                              style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [3, 3]))
                             .padding(1)
                     }
                 }
@@ -181,18 +182,19 @@ struct HomePlanArc: View {
     }
 
     private func endpointCaption(_ event: HomePlanPresentation.Event, alignment: HorizontalAlignment) -> some View {
-        Button { onSelect(event.id) } label: {
+        let time = copy.startTime(event)
+        let status = copy.state(event)
+        return Button { onSelect(event.id) } label: {
             VStack(alignment: alignment, spacing: 3) {
                 Text(copy.title(event))
                     .homeFont(11, relativeTo: .caption)
                     .foregroundStyle(event.kind == .wake ? HomeColor.warm : HomeColor.muted)
-                Text(copy.startTime(event))
-                    .homeFont(15, weight: .bold, relativeTo: .subheadline)
-                    .monospacedDigit()
-                    .foregroundStyle(selection == .event(event.id) ? HomeColor.accent : HomeColor.ink)
-                Text(copy.state(event))
-                    .homeFont(11, relativeTo: .caption)
-                    .foregroundStyle(HomeColor.muted)
+                eventTime(time, event: event)
+                if status != time {
+                    Text(status)
+                        .homeFont(12, relativeTo: .footnote)
+                        .foregroundStyle(HomeColor.muted)
+                }
             }
             .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
             .frame(minHeight: 44, alignment: .top)
@@ -219,10 +221,7 @@ struct HomePlanArc: View {
                 }
                 .homeFont(11, relativeTo: .caption)
                 .foregroundStyle(HomeColor.muted)
-                Text(copy.interval(event))
-                    .homeFont(12, weight: .semibold, relativeTo: .footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(selected ? HomeColor.accent : HomeColor.ink)
+                eventTime(copy.interval(event), event: event)
                 if event.state == .review || (event.state == .active && event.elapsed == nil) {
                     Text("End unconfirmed")
                         .homeFont(11, relativeTo: .caption)
@@ -256,7 +255,7 @@ struct HomePlanArc: View {
             .foregroundStyle(HomeColor.accent)
             .frame(width: 27, height: 27)
             .background(selected ? HomeColor.inset : HomeColor.card, in: Circle())
-            .overlay { Circle().strokeBorder(HomeColor.accent, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])) }
+            .overlay { Circle().strokeBorder(HomeColor.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 3])) }
             .opacity(selected ? 1 : 0.75)
     }
 
@@ -276,6 +275,8 @@ struct HomePlanArc: View {
 
     private func flowEvent(_ event: HomePlanPresentation.Event) -> some View {
         let selected = selection == .event(event.id)
+        let time = copy.interval(event)
+        let status = copy.state(event)
         return Button { onSelect(event.id) } label: {
             HStack(spacing: 9) {
                 switch event.kind {
@@ -293,9 +294,11 @@ struct HomePlanArc: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(copy.title(event)).homeFont(13, weight: .semibold, relativeTo: .subheadline)
-                    Text("\(copy.interval(event)) · \(copy.state(event))")
-                        .homeFont(12, relativeTo: .footnote)
-                        .foregroundStyle(HomeColor.muted)
+                    eventTime(time, event: event)
+                    if status != time {
+                        Text(status).homeFont(12, relativeTo: .footnote)
+                            .foregroundStyle(HomeColor.muted)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -308,6 +311,17 @@ struct HomePlanArc: View {
         }
         .buttonStyle(.plain)
         .modifier(eventAccessibility(event, interval: true))
+    }
+
+    private func eventTime(_ time: String, event: HomePlanPresentation.Event) -> some View {
+        let hasTime = event.start != nil
+        let isEndpointTime = hasTime && event.kind != .nap
+        let color = selection == .event(event.id) ? HomeColor.accent : HomeColor.value
+        return Text(time)
+            .homeFont(isEndpointTime ? 15 : 12, weight: hasTime ? .medium : .regular,
+                      relativeTo: isEndpointTime ? .subheadline : .footnote)
+            .monospacedDigit()
+            .foregroundStyle(hasTime ? color : HomeColor.empty)
     }
 
     private func eventAccessibility(_ event: HomePlanPresentation.Event, interval: Bool) -> HomeEventAccessibility {

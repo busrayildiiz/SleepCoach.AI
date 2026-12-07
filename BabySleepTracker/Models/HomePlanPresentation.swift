@@ -48,6 +48,7 @@ struct HomePlanPresentation {
     let overview: HomeSleepOverview
     let readable: Bool
     let hasWakeConflict: Bool
+    let isEmptyHistoricalDay: Bool
     let wake: Event
     let bedtime: Event
     let naps: [Event]
@@ -114,10 +115,10 @@ struct HomePlanPresentation {
         }
         self.forecast = dayForecast
         let observedWake = DailyWakeRecord.uniqueObservation(in: wakes, on: day, at: now, calendar: calendar)
-        let conflictingWake = wakes.filter {
+        let dayWakes = wakes.filter {
             $0.day.timeIntervalSinceReferenceDate.isFinite && calendar.isDate($0.day, inSameDayAs: day)
-        }.count > 1
-        hasWakeConflict = conflictingWake
+        }
+        hasWakeConflict = dayWakes.count > 1
         func verified(_ id: UUID, sources: [(UUID, LearningEvidenceSource)], otherIDs: [UUID]) -> Bool {
             let matches = sources.filter { $0.0 == id }
             return matches.count == 1 && matches.first?.1 == .verifiedObservation && !otherIDs.contains(id)
@@ -129,6 +130,8 @@ struct HomePlanPresentation {
                      recordID: observedWake?.id, start: observedWake?.wakeTime,
                      verified: observedWake.map { verified($0.id, sources: wakeSources, otherIDs: records.map(\.id)) } ?? false)
         let accounting = SleepAccounting(records: records, now: now, calendar: calendar)
+        isEmptyHistoricalDay = evidence.storageIsReadable && day != currentDay &&
+            day < calendar.startOfDay(for: now) && dayWakes.isEmpty && accounting.records(on: day).isEmpty
         let items = SleepTimelineCalculator(records: records, wakeRecord: observedWake, now: now,
                                             calendar: calendar, day: day, assessment: state).calculate()
         var recordedNaps: [Event] = []

@@ -23,7 +23,8 @@ struct HomeCoachSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text(destination.title)
-                        .homeFont(18, weight: .bold, relativeTo: .title3)
+                        .homeFont(20, weight: .semibold, relativeTo: .title3)
+                        .foregroundStyle(HomeColor.heading)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($titleFocused)
                     Spacer(minLength: 8)
@@ -140,7 +141,7 @@ extension View {
             .overlay {
                 if let update {
                     ZStack {
-                        Color.black.opacity(0.28).ignoresSafeArea().accessibilityHidden(true)
+                        HomeColor.scrim.ignoresSafeArea().accessibilityHidden(true)
                         HomePlanUpdatePanel(update: update, onDismiss: onDismiss, onRetry: onRetry)
                             .id(update.id)
                     }
@@ -184,7 +185,8 @@ struct HomePlanUpdatePanel: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(update.results == nil ? "Updating your plan" : (update.failed ? "Plan refresh unavailable" : "Record updated"))
-                    .homeFont(16, weight: .bold, relativeTo: .headline)
+                    .homeFont(20, weight: .semibold, relativeTo: .title3)
+                    .foregroundStyle(HomeColor.heading)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("home.update.status")
                     .accessibilityFocused($headerFocused)
@@ -234,6 +236,6 @@ struct HomePlanUpdatePanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 20))
         .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(HomeColor.line).allowsHitTesting(false) }
-        .shadow(color: HomeColor.panelShadow, radius: 12, y: 5)
+        .shadow(color: HomeColor.shadow, radius: 12, y: 5)
     }
 }

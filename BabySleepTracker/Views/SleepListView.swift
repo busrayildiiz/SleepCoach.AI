@@ -126,8 +126,7 @@ struct SleepListView: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: compact ? 11 : 12) {
                     #if DEBUG && targetEnvironment(simulator)
-                    if TodayPlanUITestFixture.enabled && TodayPlanUITestFixture.scenario != "missing-night" ||
-                        HeroUITestFixture.enabled || HomeCardTestFixture.enabled {
+                    if TodayPlanUITestFixture.showsTestBanner || HeroUITestFixture.enabled || HomeCardTestFixture.enabled {
                         Text("TEST FIXTURE — NOT A PREDICTION").font(.caption2).foregroundStyle(HomeColor.muted)
                     }
                     #endif
@@ -202,11 +201,10 @@ struct SleepListView: View {
     private var greeting: some View {
         let name = parentName.split(whereSeparator: \.isWhitespace).first.map(String.init)
             ?? String(localized: "there")
-        let text = HomeGreeting.text(name: name, at: clock, calendar: .autoupdatingCurrent)
+        let text = HomeGreeting.text(name: name, at: referenceNow(clock), calendar: calendar)
         return VStack(alignment: .leading, spacing: 5) {
             Text(text)
-                .homeFont(16, weight: .semibold, relativeTo: .headline)
-                .tracking(-0.25)
+                .homeFont(16, weight: .medium, relativeTo: .headline)
                 .foregroundStyle(HomeColor.ink)
                 .accessibilityIdentifier("home.greeting")
             Text("A little more in tune, every day.")
@@ -622,7 +620,8 @@ private struct HomeDatePicker: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Choose a sleep day")
-                        .homeFont(18, weight: .bold, relativeTo: .title3)
+                        .homeFont(20, weight: .semibold, relativeTo: .title3)
+                        .foregroundStyle(HomeColor.heading)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
                     Button("Close") { dismiss() }.frame(minHeight: 44)
