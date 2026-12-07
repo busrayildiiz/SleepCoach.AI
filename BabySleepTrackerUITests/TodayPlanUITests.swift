@@ -72,9 +72,14 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts["Wake to next wake"].exists)
             XCTAssertEqual(app.staticTexts["home.overview.total"].label, "No sleep recorded")
             let tiles = app.descendants(matching: .any)
-            XCTAssertTrue(tiles["home.overview.naps"].firstMatch.label.contains("0"))
-            XCTAssertTrue(tiles["home.overview.breaks"].firstMatch.label.contains("0"))
-            XCTAssertTrue(tiles["home.overview.night"].firstMatch.label.contains("Not recorded"))
+            let naps = tiles["home.overview.naps"].firstMatch
+            let breaks = tiles["home.overview.breaks"].firstMatch
+            let night = tiles["home.overview.night"].firstMatch
+            XCTAssertTrue(naps.label.contains("0"))
+            XCTAssertTrue(breaks.label.contains("0"))
+            XCTAssertTrue(night.label.contains("Not recorded"))
+            XCTAssertEqual(naps.frame.height, night.frame.height, accuracy: 1)
+            XCTAssertEqual(breaks.frame.height, night.frame.height, accuracy: 1)
             XCTAssertFalse(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].exists)
             let back = app.buttons["home.plan.backToToday"]
             XCTAssertTrue(back.label.contains("Sleeping now · Night sleep"), back.label)

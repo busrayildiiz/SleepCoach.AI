@@ -29,6 +29,7 @@ struct HomeSleepOverviewCard: View {
                     .padding(.top, 16)
             } else {
                 HStack(alignment: .top, spacing: compact ? 8 : 10) { tiles }
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 16)
             }
 
@@ -126,7 +127,8 @@ struct HomeSleepOverviewCard: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 10)
         .padding(.horizontal, 9)
-        .frame(maxWidth: .infinity, minHeight: plan.isEmptyHistoricalDay ? 72 : 80, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: plan.isEmptyHistoricalDay ? 72 : 80,
+               maxHeight: dynamicType.isAccessibilitySize ? nil : .infinity, alignment: .topLeading)
         .background(warm ? HomeColor.breakTile : HomeColor.metric, in: RoundedRectangle(cornerRadius: 13))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("home.overview.\(id)")

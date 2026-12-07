@@ -124,7 +124,7 @@ struct TodayPlanCard: View {
             .homeFont(12, relativeTo: .footnote)
             .padding(.horizontal, 13)
             .padding(.vertical, 6)
-            .frame(minHeight: 44)
+            .frame(minHeight: plan.isEmptyHistoricalDay ? 46 : 44)
             .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 14))
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
