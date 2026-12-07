@@ -47,6 +47,10 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         let scroll = screen.scrollID.map { app.scrollViews[$0] }
         if let scroll {
             XCTAssertTrue(scroll.waitForExistence(timeout: 5), "Missing \(screen.navigationTitle) scroll view.")
+            if towardTop {
+                XCTAssertTrue(element.waitForExistence(timeout: 5),
+                              "The scroll target must exist before scrolling toward the top.")
+            }
         }
 
         for move in 0...moveLimit {
@@ -78,6 +82,8 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
             let frame = element.exists ? element.frame : .null
             let hasFrame = !frame.isEmpty
+            // A downward swipe at the top of a sheet can dismiss the entire screen.
+            if scroll != nil && towardTop && !hasFrame { break }
             if hasFrame, !requireHittable || element.isHittable,
                viewport.contains(CGPoint(x: frame.midX, y: frame.midY)) {
                 return
@@ -145,17 +151,17 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["daytimeReview.day"].waitForExistence(timeout: 5))
             XCTAssertFalse(select.exists)
         } else {
-            XCTAssertTrue(select.waitForExistence(timeout: 5))
-            select.tap()
+            TestScrollViewport(app: app, scroll: app.scrollViews["daytimeReview.scroll"],
+                               navigation: app.navigationBars["Daytime review"]).tap(select)
+            XCTAssertTrue(app.staticTexts["daytimeReview.status"].waitForExistence(timeout: 10), app.debugDescription)
         }
     }
 
     private func expectStatus(_ label: String, app: XCUIApplication) {
         let status = app.staticTexts["daytimeReview.status"]
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 10), .completed, app.debugDescription)
         reveal(status, in: app, towardTop: true, screen: .review)
-        let predicate = NSPredicate(format: "label == %@", label)
-        expectation(for: predicate, evaluatedWith: status)
-        waitForExpectations(timeout: 5)
     }
 
     private func chooseAndSave(_ identifier: String, app: XCUIApplication) {
