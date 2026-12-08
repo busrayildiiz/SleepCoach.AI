@@ -9,7 +9,8 @@ final class TodayPlanUITests: XCTestCase {
     private let wakeID = "66666666-6666-6666-6666-666666666666"
 
     private func launch(_ scenario: String, dark: Bool = false, large: Bool = false,
-                        recordUpdateResumeNotification: String? = nil, arcReferenceNow: Date? = nil) -> XCUIApplication {
+                        recordUpdateResumeNotification: String? = nil, arcReferenceNow: Date? = nil,
+                        longCoachGuidance: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM agent.
@@ -19,10 +20,11 @@ final class TodayPlanUITests: XCTestCase {
         if let arcReferenceNow {
             app.launchEnvironment["TODAY_PLAN_ARC_REFERENCE_NOW"] = String(arcReferenceNow.timeIntervalSince1970)
         }
+        if longCoachGuidance { app.launchEnvironment["TODAY_PLAN_LONG_COACH_GUIDANCE"] = "1" }
         if dark { app.launchEnvironment["TODAY_PLAN_DARK"] = "1" }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
-        if !["empty", "missing-night", "historical-empty", "nap-without-bedtime"].contains(scenario) {
+        if !["empty", "missing-night", "historical-empty", "nap-without-bedtime", "coach-bedtime"].contains(scenario) {
             XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
         }
         XCTAssertTrue(app.staticTexts["home.plan.status"].waitForExistence(timeout: 5))
@@ -887,6 +889,7 @@ final class TodayPlanUITests: XCTestCase {
             coach.tap()
             XCTAssertTrue(app.staticTexts["About this nap"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["Your next step"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.descendants(matching: .any)["home.coach.estimate"].firstMatch.exists)
             capture("selected-nap-coach-\(theme)", app: app)
             app.buttons["home.coach.close"].tap()
 
@@ -902,6 +905,84 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["About this day"].waitForExistence(timeout: 5))
             capture("historical-day-coach-\(theme)", app: app)
             app.terminate()
+        }
+    }
+
+    func testContextualBedtimeCoachFitsContentAndKeepsControlsReachable() {
+        for (dark, large, long) in [(false, false, false), (true, false, false), (false, false, true), (true, true, false)] {
+            let app = launch("coach-bedtime", dark: dark, large: large, longCoachGuidance: long)
+            let date = app.buttons["home.plan.date"]
+            let selectedDay = date.label
+            let coach = app.buttons["home.plan.coach"]
+            let ready = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "enabled == true AND label CONTAINS %@", "See coach guidance for bedtime"),
+                object: coach)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+            TestScrollViewport.home(app).tap(coach)
+
+            let title = app.staticTexts["About this bedtime"]
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Expected bedtime · Today"].exists)
+            let estimate = app.staticTexts["home.coach.estimateTime"]
+            XCTAssertTrue(estimate.waitForExistence(timeout: 5))
+            XCTAssertEqual(estimate.label, "18:55–19:25")
+            XCTAssertEqual(app.staticTexts["home.coach.estimateSource"].label, "Age-based")
+            XCTAssertTrue(app.staticTexts["A gentle guide for this evening"].exists)
+            let nextStep = app.staticTexts["Your next step"]
+            XCTAssertTrue(nextStep.exists)
+
+            let done = app.buttons["home.coach.done"]
+            let close = app.buttons["home.coach.close"]
+            let snug = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in
+                    done.isHittable && app.windows.firstMatch.frame.maxY - done.frame.maxY <= 72
+                },
+                object: done
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [snug], timeout: 5), .completed, app.debugDescription)
+            XCTAssertTrue(close.isHittable)
+            XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(done.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(app.windows.firstMatch.frame.maxY - done.frame.maxY, 26)
+
+            let name = large ? "dark-large-text" : long ? "light-long" : dark ? "dark" : "light"
+            capture("bedtime-coach-\(name)", app: app)
+            let scroll = app.scrollViews["home.coach.scroll"]
+            if long || large {
+                XCTAssertTrue(scroll.isHittable)
+                let initialY = nextStep.frame.minY
+                scroll.swipeUp()
+                XCTAssertLessThan(nextStep.frame.minY, initialY)
+                XCTAssertTrue(close.isHittable && done.isHittable)
+                capture("bedtime-coach-\(name)-scrolled", app: app)
+            } else {
+                XCTAssertFalse(scroll.exists)
+            }
+            (large ? close : done).tap()
+            waitForDismissal(title)
+            XCTAssertEqual(date.label, selectedDay)
+            XCTAssertTrue(coach.label.contains("See coach guidance for bedtime"))
+            app.terminate()
+        }
+    }
+
+    func testRecordedWakeAndNightCoachKeepTheirOwnContextWithoutAnEstimate() {
+        let app = launch("completed-event-icons")
+        let date = app.buttons["home.plan.date"]
+        let selectedDay = date.label
+        let home = TestScrollViewport.home(app)
+        let selections = [(wakeID, "About this morning wake"), (completedNightID, "About this night")]
+        for (id, title) in selections {
+            home.tap(event("record:\(id)", app: app))
+            home.tap(app.buttons["home.plan.coach"])
+            let heading = app.staticTexts[title]
+            XCTAssertTrue(heading.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Your next step"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.descendants(matching: .any)["home.coach.estimate"].firstMatch.exists)
+            app.buttons["home.coach.done"].tap()
+            waitForDismissal(heading)
+            XCTAssertEqual(date.label, selectedDay)
+            XCTAssertTrue(event("record:\(id)", app: app).isSelected)
         }
     }
 

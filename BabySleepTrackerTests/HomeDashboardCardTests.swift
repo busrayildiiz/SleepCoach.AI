@@ -3,6 +3,17 @@ import XCTest
 @testable import BabySleepTracker
 
 final class HomeDashboardCardTests: XCTestCase {
+    func testCoachSheetFitsMeasuredContentAndCapsLongGuidance() throws {
+        let short = try XCTUnwrap(HomeCoachSheetMetrics.contentHeight(header: 48, details: 232, footer: 48))
+        XCTAssertEqual(short, 420)
+        XCTAssertEqual(HomeCoachSheetMetrics.detentHeight(content: short, maximum: 560), short)
+
+        let long = try XCTUnwrap(HomeCoachSheetMetrics.contentHeight(header: 110, details: 950, footer: 65))
+        XCTAssertEqual(HomeCoachSheetMetrics.detentHeight(content: long, maximum: 560), 560)
+        XCTAssertNil(HomeCoachSheetMetrics.contentHeight(header: 48, details: .infinity, footer: 48))
+        XCTAssertNil(HomeCoachSheetMetrics.contentHeight(header: 48, details: -1, footer: 48))
+    }
+
     func testTodaySleepArtworkIsBundled() {
         let names = [
             "TodaySleepReadyBed", "TodaySleepNapActive", "TodaySleepNapCompleted", "TodaySleepNightActive",

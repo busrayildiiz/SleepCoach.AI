@@ -42,6 +42,7 @@ enum HomeColor {
 enum HomeArt: String {
     case plan = "TodayPlanHeader"
     case morningWake = "TodayPlanWakeTime"
+    case nap = "TodaySleepZzzCloud"
     case bedtime = "TodayPlanBedtime"
     case bedtimePlanned = "TodayPlanBedtimePlanned"
     case coach = "HomeAICoach"

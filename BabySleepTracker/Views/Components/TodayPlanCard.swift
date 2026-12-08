@@ -641,7 +641,7 @@ enum TodayPlanUITestFixture {
     static var enabled: Bool { ProcessInfo.processInfo.environment["TODAY_PLAN_UI_TESTS"] == "1" }
     static var scenario: String { ProcessInfo.processInfo.environment["TODAY_PLAN_SCENARIO"] ?? "empty" }
     static var showsTestBanner: Bool {
-        enabled && !["empty", "missing-night", "historical-empty", "nap-without-bedtime"].contains(scenario)
+        enabled && !["empty", "missing-night", "historical-empty", "nap-without-bedtime", "coach-bedtime"].contains(scenario)
     }
     @MainActor private static let updateCaptureObserver = NSObject()
     @MainActor private static var refreshAfterUpdateCapture: (@MainActor () -> Void)?
@@ -686,7 +686,7 @@ enum TodayPlanUITestFixture {
         if scenario == "historical-empty" {
             return Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 13, minute: 47))!
         }
-        if scenario == "approved-bedtime" || scenario == "approved-wake-near-bedtime" { return atEvening }
+        if ["approved-bedtime", "approved-wake-near-bedtime", "coach-bedtime"].contains(scenario) { return atEvening }
         if scenario == "night-before-midnight" {
             return Calendar.current.date(bySettingHour: 20, minute: 31, second: 0, of: eveningSessionStart)!
         }
@@ -726,7 +726,7 @@ enum TodayPlanUITestFixture {
         SecureDataStore.shared.set(scenario == "historical-empty" ? "Büşra" : "Alex", forKey: "parentName")
         SecureDataStore.shared.set("Baby", forKey: "babyName")
         if scenario == "empty" { SecureDataStore.shared.set(7.0, forKey: "typicalWakeHour") }
-        if scenario.hasPrefix("approved-") {
+        if scenario.hasPrefix("approved-") || scenario == "coach-bedtime" {
             SecureDataStore.shared.set(Calendar.current.date(byAdding: .month, value: -11, to: now), forKey: "babyBirthDate")
         }
         defaults.set(ProcessInfo.processInfo.environment["TODAY_PLAN_DARK"] == "1" ? "dark" : "light", forKey: "appAppearance")
@@ -744,6 +744,9 @@ enum TodayPlanUITestFixture {
             wakes = [DailyWakeRecord(id: wakeID, day: Calendar.current.startOfDay(for: now), wakeTime: at(7, 15))]
         }
         switch scenario {
+        case "coach-bedtime":
+            wakes = [DailyWakeRecord(id: wakeID, day: Calendar.current.startOfDay(for: now), wakeTime: at(8, 30))]
+            records = [SleepRecord(id: parentID, date: at(12, 25), duration: 60, createdAt: at(13, 25), endDate: at(13, 25))]
         case "nap-without-bedtime":
             wakes = [DailyWakeRecord(id: wakeID, day: Calendar.current.startOfDay(for: now), wakeTime: at(8, 30))]
             records = [SleepRecord(id: parentID, date: at(12, 25), duration: 60, createdAt: at(13, 25), endDate: at(13, 25))]
@@ -856,10 +859,36 @@ enum TodayPlanUITestFixture {
         case "reference":
             return HomePlanForecast(nextNap: .init(time: at(14, 36), source: .ageGuidance),
                                     bedtime: .init(time: at(18), source: .ageGuidance))
+        case "coach-bedtime":
+            let start = at(18, 55)
+            return HomePlanForecast(bedtime: .init(time: start, window: start...at(19, 25), source: .ageGuidance),
+                                    nextIsBedtime: true)
         case "overnight-estimate":
             return HomePlanForecast(morningWake: .init(time: at(7, 15), source: .ageGuidance))
         default: return nil
         }
+    }
+
+    static func coachGuidance(_ result: ScopedSleepGuidance.Result,
+                              for request: ScopedSleepGuidance.Request) -> ScopedSleepGuidance.Result {
+        guard enabled, scenario == "coach-bedtime",
+              ProcessInfo.processInfo.environment["TODAY_PLAN_LONG_COACH_GUIDANCE"] == "1",
+              request.event?.kind == .night, request.event?.state == .expected,
+              case .guidance(let interpretation, let nextStep) = result else { return result }
+        let details = """
+        \(interpretation)
+
+        This sleep day has a recorded morning wake and a completed nap. Those observations help explain the spacing between sleeps. They do not establish when the next sleep starts. The evening window stays a planning reference until an actual bedtime is recorded.
+
+        Watch what changes between the last recorded nap and the evening. A calm stretch, a change in activity, or another sleep can affect how the rest of the day unfolds. The same window may feel more or less useful on days with different observations.
+
+        If an additional nap happens, record its actual start and end. A new record can affect the estimate and gives you a clearer way to review this day in Day Detail. Leave any uncertain time open until you have an observation to enter.
+
+        When reviewing the day later, keep the forecast separate from the recorded night. The forecast can explain what the app suggested at the time. The actual sleep and wake entries show what you observed. An incomplete evening entry leaves those two kinds of information separate.
+
+        Use the suggested window together with the cues you actually notice. It remains a general reference for this evening. The next step is to record the observed sleep when it begins and review the wake boundary once you know it.
+        """
+        return .guidance(interpretation: details, nextStep: nextStep)
     }
 }
 #endif

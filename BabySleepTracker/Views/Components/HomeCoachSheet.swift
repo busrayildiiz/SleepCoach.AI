@@ -13,64 +13,157 @@ struct HomeCoachSheet: View {
     let refresh: () -> ScopedSleepGuidance.Request?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AccessibilityFocusState private var titleFocused: Bool
     @State private var result: ScopedSleepGuidance.Result?
+    @State private var displayedRequest: ScopedSleepGuidance.Request?
+    @State private var fittedHeight: CGFloat?
     @State private var retry = 0
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(destination.title)
-                        .homeFont(20, weight: .semibold, relativeTo: .title3)
-                        .foregroundStyle(HomeColor.heading)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityFocused($titleFocused)
-                    Spacer(minLength: 8)
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .homeFont(14, weight: .semibold)
-                            .frame(width: 44, height: 44)
-                            .background(HomeColor.inset, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close")
-                    .accessibilityIdentifier("home.coach.close")
-                }
-                Text(destination.subtitle)
-                    .homeFont(12, relativeTo: .footnote)
-                    .foregroundStyle(HomeColor.muted)
-                content
-                Button("Done") { dismiss() }
-                    .buttonStyle(HomeActionStyle(primary: true))
-                    .padding(.top, 4)
+        ViewThatFits(in: .vertical) {
+            card { details }
+            card {
+                ScrollView { details }
+                    .frame(minHeight: 44, idealHeight: 44)
+                    .accessibilityIdentifier("home.coach.scroll")
             }
-            .foregroundStyle(HomeColor.ink)
-            .padding(16)
-            .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 20))
-            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(HomeColor.line).allowsHitTesting(false) }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 22)
+            ScrollView { card { details } }
+                .accessibilityIdentifier("home.coach.scroll")
         }
+        .padding(.horizontal, 12)
+        .padding(.top, HomeCoachSheetMetrics.grabberSpace)
+        .padding(.bottom, HomeCoachSheetMetrics.bottomGap)
         .background(HomeColor.stage.ignoresSafeArea())
-        .presentationDetents(dynamicType.isAccessibilitySize ? [.large] : [.medium, .large])
+        .background(alignment: .bottom) {
+            HomeCoachContentDetent(height: fittedHeight, reduceMotion: reduceMotion)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
         .presentationDragIndicator(.visible)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.coach.sheet")
+        .onPreferenceChange(CoachSheetHeightPreference.self) { heights in
+            guard let header = heights[.header], let details = heights[.details], let footer = heights[.footer],
+                  let height = HomeCoachSheetMetrics.contentHeight(header: header, details: details, footer: footer),
+                  fittedHeight != height else { return }
+            fittedHeight = height
+        }
         .onAppear { titleFocused = true }
-        .task(id: retry) { @MainActor in
-            result = nil
-            guard let request = retry == 0 ? destination.request : refresh(),
-                  request.key.profile == destination.request.key.profile,
-                  request.key.day == destination.request.key.day,
-                  request.key.scope == destination.request.key.scope else {
+        .task(id: retry) { await loadGuidance() }
+    }
+
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20)
+        return VStack(alignment: .leading, spacing: HomeCoachSheetMetrics.spacing) {
+            header.fixedSize(horizontal: false, vertical: true).coachSheetHeight(.header)
+            content()
+            Button("Done") { dismiss() }
+                .buttonStyle(HomeActionStyle(primary: true))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("home.coach.done")
+                .coachSheetHeight(.footer)
+        }
+        .foregroundStyle(HomeColor.ink)
+        .padding(HomeCoachSheetMetrics.cardPadding)
+        .background(HomeColor.card, in: shape)
+        .overlay { shape.strokeBorder(HomeColor.line).allowsHitTesting(false) }
+    }
+
+    private var art: HomeArt {
+        switch destination.request.event?.kind {
+        case .wake: return .morningWake
+        case .night: return .bedtime
+        case .nap: return .nap
+        case nil: return .coach
+        }
+    }
+
+    @ViewBuilder private var header: some View {
+        if dynamicType.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    art.image(size: 42)
+                    Spacer(minLength: 8)
+                    close
+                }
+                heading
+            }
+        } else {
+            HStack(spacing: 12) {
+                art.image(size: 42)
+                heading.frame(maxWidth: .infinity, alignment: .leading)
+                close
+            }
+        }
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(destination.title)
+                .homeFont(19, weight: .semibold, relativeTo: .title3)
+                .foregroundStyle(HomeColor.heading)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($titleFocused)
+            Text(destination.subtitle)
+                .homeFont(12, relativeTo: .footnote)
+                .foregroundStyle(HomeColor.muted)
+        }
+    }
+
+    private var close: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "xmark")
+                .homeFont(14, weight: .semibold)
+                .frame(width: 44, height: 44)
+                .background(HomeColor.inset, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close")
+        .accessibilityIdentifier("home.coach.close")
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let request = displayedRequest, let event = request.event, let estimate = event.estimate {
+                estimatePanel(estimate, event: event, calendar: request.key.calendar)
+            }
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .coachSheetHeight(.details)
+    }
+
+    @MainActor private func loadGuidance() async {
+        result = nil
+        displayedRequest = nil
+        let initialKey = destination.request.key
+        guard let request = retry == 0 ? destination.request : refresh(),
+              request.key.profile == initialKey.profile, request.key.day == initialKey.day,
+              request.key.calendar == initialKey.calendar, request.key.scope == initialKey.scope else {
+            result = .stale
+            return
+        }
+        let response = await orchestrator.scopedGuidance(for: request)
+        guard !Task.isCancelled else { return }
+        switch response {
+        case .guidance, .insufficient:
+            guard refresh()?.key == request.key else {
                 result = .stale
                 return
             }
-            let response = await orchestrator.scopedGuidance(for: request)
-            guard !Task.isCancelled else { return }
-            result = response
+            displayedRequest = request
+        case .unavailable, .stale: break
         }
+        #if DEBUG && targetEnvironment(simulator)
+        result = TodayPlanUITestFixture.coachGuidance(response, for: request)
+        #else
+        result = response
+        #endif
     }
 
     @ViewBuilder private var content: some View {
@@ -82,8 +175,17 @@ struct HomeCoachSheet: View {
             }
             .homeFont(13, relativeTo: .subheadline)
         case .guidance(let interpretation, let nextStep):
-            paragraph("What the records show", interpretation)
+            paragraph(interpretationTitle, interpretation)
             paragraph("Your next step", nextStep)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 16))
+                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("home.coach.nextStep")
+            if let source = displayedRequest?.event?.estimate?.source, let basis = basis(for: source) {
+                Text(basis).homeFont(12, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
+            }
         case .insufficient(let explanation):
             paragraph("More information needed", explanation)
         case .unavailable:
@@ -95,17 +197,186 @@ struct HomeCoachSheet: View {
         }
     }
 
+    private var interpretationTitle: LocalizedStringKey {
+        guard let event = displayedRequest?.event, event.estimate != nil else { return "What the records show" }
+        return event.kind == .night ? "A gentle guide for this evening" : "About this estimate"
+    }
+
+    private func estimatePanel(_ estimate: HomePlanForecast.Estimate, event: HomePlanPresentation.Event,
+                               calendar: Calendar) -> some View {
+        let format = HomeDateFormat(calendar: calendar, locale: locale)
+        let time = estimate.window.map {
+            "\(format.time($0.lowerBound))–\(format.end($0.upperBound, after: $0.lowerBound))"
+        } ?? format.time(estimate.time)
+        let label: LocalizedStringKey
+        switch event.kind {
+        case .night: label = estimate.window == nil ? "Suggested bedtime" : "Suggested bedtime window"
+        case .nap: label = estimate.window == nil ? "Suggested nap time" : "Suggested nap window"
+        case .wake: label = estimate.window == nil ? "Expected wake time" : "Expected wake window"
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                estimateTime(label, time).fixedSize()
+                Spacer(minLength: 0)
+                sourceBadge(estimate.source).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                estimateTime(label, time)
+                sourceBadge(estimate.source)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.coach.estimate")
+    }
+
+    private func estimateTime(_ label: LocalizedStringKey, _ time: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).homeFont(12, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
+            Text(time).homeFont(20, weight: .medium, relativeTo: .title3)
+                .monospacedDigit().foregroundStyle(HomeColor.value)
+                .accessibilityIdentifier("home.coach.estimateTime")
+        }
+    }
+
+    private func sourceBadge(_ source: SleepPlanningSource) -> some View {
+        let label: String
+        switch source {
+        case .ageGuidance: label = String(localized: "Age-based")
+        case .recordedEstimate: label = String(localized: "Age and records")
+        case .activityEstimate: label = String(localized: "Age and current sleep")
+        case .routine: label = String(localized: "Routine-based")
+        case .recorded, .currentActivity: label = String(localized: "Estimate")
+        }
+        return Text(label)
+            .homeFont(12, relativeTo: .footnote)
+            .foregroundStyle(HomeColor.accent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(HomeColor.card, in: Capsule())
+            .accessibilityIdentifier("home.coach.estimateSource")
+    }
+
+    private func basis(for source: SleepPlanningSource) -> LocalizedStringKey? {
+        switch source {
+        case .ageGuidance: return "Based on age guidance."
+        case .recordedEstimate: return "Based on age guidance and the recorded sleep or wake."
+        case .activityEstimate: return "Based on age guidance and the current sleep."
+        case .routine: return "Based on the saved sleep routine."
+        case .recorded, .currentActivity: return nil
+        }
+    }
+
     private func paragraph(_ heading: LocalizedStringKey, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(heading)
-                .homeFont(13, weight: .semibold, relativeTo: .subheadline)
+                .homeFont(14, weight: .medium, relativeTo: .subheadline)
                 .accessibilityAddTraits(.isHeader)
             Text(text)
-                .homeFont(13, relativeTo: .subheadline)
+                .homeFont(14, relativeTo: .body)
                 .foregroundStyle(HomeColor.muted)
                 .lineSpacing(4)
         }
         .accessibilityIdentifier("home.coach.paragraph")
+    }
+}
+
+struct HomeCoachSheetMetrics {
+    static let spacing: CGFloat = 12
+    static let cardPadding: CGFloat = 16
+    static let grabberSpace: CGFloat = 24
+    static let bottomGap: CGFloat = 12
+
+    static func contentHeight(header: CGFloat, details: CGFloat, footer: CGFloat) -> CGFloat? {
+        guard [header, details, footer].allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+        let height = header + details + footer + spacing * 2 + cardPadding * 2 + grabberSpace + bottomGap
+        return height.isFinite ? height.rounded(.up) : nil
+    }
+
+    static func detentHeight(content: CGFloat, maximum: CGFloat) -> CGFloat {
+        min(content, maximum)
+    }
+}
+
+private struct CoachSheetHeightPreference: PreferenceKey {
+    enum Part: Hashable { case header, details, footer }
+    static let defaultValue: [Part: CGFloat] = [:]
+
+    static func reduce(value: inout [Part: CGFloat], nextValue: () -> [Part: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: max)
+    }
+}
+
+private extension View {
+    func coachSheetHeight(_ part: CoachSheetHeightPreference.Part) -> some View {
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: CoachSheetHeightPreference.self, value: [part: geometry.size.height])
+            }
+        }
+    }
+}
+
+/// Use the system's maximum detent so the home indicator and other safe areas are accounted for once.
+private struct HomeCoachContentDetent: UIViewControllerRepresentable {
+    let height: CGFloat?
+    let reduceMotion: Bool
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.update(height: height, reduceMotion: reduceMotion)
+    }
+
+    final class Controller: UIViewController {
+        private let identifier = UISheetPresentationController.Detent.Identifier("home.coach.content")
+        private weak var configuredSheet: UISheetPresentationController?
+        private var preferredHeight: CGFloat?
+        private var appliedHeight: CGFloat?
+        private var reduceMotion = false
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            applyDetent()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            applyDetent()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            applyDetent()
+        }
+
+        func update(height: CGFloat?, reduceMotion: Bool) {
+            self.reduceMotion = reduceMotion
+            preferredHeight = height
+            applyDetent()
+        }
+
+        private func applyDetent() {
+            let ancestors = sequence(first: self as UIViewController, next: \.parent)
+            guard let height = preferredHeight,
+                  let presenter = ancestors.first(where: { $0.presentationController?.presentedViewController === $0 }),
+                  let sheet = presenter.presentationController as? UISheetPresentationController else { return }
+            let isConfigured = configuredSheet === sheet && sheet.detents.first?.identifier == identifier
+            guard !isConfigured || height != appliedHeight else { return }
+            configuredSheet = sheet
+            appliedHeight = height
+            let identifier = identifier
+            let setDetent = {
+                sheet.detents = [.custom(identifier: identifier) { context in
+                    HomeCoachSheetMetrics.detentHeight(content: height, maximum: context.maximumDetentValue)
+                }]
+                sheet.selectedDetentIdentifier = identifier
+            }
+            if isConfigured && !reduceMotion { sheet.animateChanges(setDetent) }
+            else { setDetent() }
+        }
     }
 }
 
