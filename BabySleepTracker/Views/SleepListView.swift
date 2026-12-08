@@ -49,12 +49,13 @@ struct SleepListView: View {
         case endSleep(parent: SleepRecord, review: Bool = false)
         case dayDetail(SelectedDay)
         case wakeTime(association: AssociatedHomeWake? = nil)
+        case historicalWake(SelectedDay)
         case wakeCorrection(MorningWakeCorrectionDraft)
 
         var isRecording: Bool {
             switch self {
             case .addSleep, .addNightSleep, .backfillNight, .addBreak, .endSleep: return true
-            case .finishNap, .dayDetail, .wakeTime, .wakeCorrection: return false
+            case .finishNap, .dayDetail, .wakeTime, .historicalWake, .wakeCorrection: return false
             }
         }
 
@@ -68,6 +69,7 @@ struct SleepListView: View {
             case .endSleep(let record, _): return "endSleep-\(record.id)"
             case .dayDetail(let day): return "dayDetail-\(day.id)"
             case .wakeTime(let association): return "wakeTime-\(association?.night.id.uuidString ?? "independent")"
+            case .historicalWake(let day): return "historicalWake-\(day.id)"
             case .wakeCorrection(let draft): return "wakeCorrection-\(draft.context.wake.id)"
             }
         }
@@ -103,9 +105,7 @@ struct SleepListView: View {
         let id: UUID
         let before: LearningEvidenceSnapshot
         let forecast: HomePlanForecast
-        let time: Date
-        let calendar: Calendar
-        let days: [Date]
+        let evaluation: SleepEvaluation
         let profile: ScopedSleepGuidance.Profile
         let revision: String
     }
@@ -149,11 +149,6 @@ struct SleepListView: View {
                 .accessibilityElement(children: .contain)
             }
             .accessibilityIdentifier("home.scroll")
-            .overlay(alignment: .top) {
-                if let update, !update.centered, activeSheet == nil {
-                    HomePlanUpdatePanel(update: update, onDismiss: { self.update = nil }, onRetry: retryRefresh)
-                }
-            }
             .accessibilityHidden(!isTabActive)
         }
         .background(HomeColor.stage.ignoresSafeArea())
@@ -278,7 +273,10 @@ struct SleepListView: View {
             return sheet
         }, set: { value in
             if let value { activeSheet = value }
-            else if activeSheet?.isRecording == recording { activeSheet = nil }
+            else if activeSheet?.isRecording == recording {
+                if case .dayDetail? = activeSheet, update?.surface == .dayDetail { update = nil }
+                activeSheet = nil
+            }
         })
     }
 
@@ -298,10 +296,11 @@ struct SleepListView: View {
         switch action {
         case .addNap: activeSheet = .addSleep(editing: nil, defaultDate: Date())
         case .recordNight:
-            activeSheet = plan.hasIncompleteNight ? .backfillNight(day: plan.day, calendar: plan.calendar) :
+            activeSheet = (plan.hasIncompleteNight || plan.isEmptyHistoricalDay) ? .backfillNight(day: plan.day, calendar: plan.calendar) :
                 .addNightSleep(defaultDate: Date())
         case .details(let day): openDetail(day, calendar: plan.calendar)
-        case .recordWake: activeSheet = .wakeTime()
+        case .recordWake:
+            activeSheet = plan.isEmptyHistoricalDay ? .historicalWake(.init(day: plan.day, calendar: plan.calendar)) : .wakeTime()
         case .stillAwake:
             let evaluation = sleepEvaluation(at: referenceNow(Date()), calendar: plan.calendar)
             guard let observation = RecordingSubmission.confirmStillAwake(on: plan.day, evaluation: evaluation,
@@ -381,25 +380,28 @@ struct SleepListView: View {
 
     // Keep the existing editors, their acknowledgement rules and their write paths.
     private func upsert(_ record: SleepRecord) -> Bool {
-        saveChange(accepted: { $0 }) { sleepPersistence.saveRecording(record) }
+        let parentDate = record.parentNapID.flatMap { id in evidence.sleeps.first { $0.record.id == id }?.record.date }
+        return saveChange(.sleep(record.kind), on: parentDate ?? record.date, accepted: { $0 }) {
+            sleepPersistence.saveRecording(record)
+        }
     }
 
     private func completeNight(_ record: SleepRecord) -> NightSleepCompletionResult {
-        saveChange(accepted: \.succeeded) {
+        saveChange(.sleep(.nightSleep), on: record.date, accepted: \.succeeded) {
             NightSleepCompletion(submitted: record, now: Date(), calendar: record.recordingCalendar ?? .current,
                                  sleepPersistence: sleepPersistence, wakePersistence: wakePersistence).execute()
         }
     }
 
     private func saveBackfilledNight(_ record: SleepRecord, linkMorningWake: Bool) -> NightSleepCompletionResult {
-        saveChange(accepted: \.succeeded, backfilledNight: true) {
+        saveChange(.sleep(.nightSleep), on: record.date, accepted: \.succeeded) {
             BackfilledNightRecording(submitted: record, now: Date(), sleepPersistence: sleepPersistence,
                                      wakePersistence: wakePersistence).execute(linkMorningWake: linkMorningWake)
         }
     }
 
     private func deleteRecords(_ ids: Set<UUID>) {
-        _ = saveChange(accepted: { $0 }) { sleepPersistence.delete(ids: ids) }
+        _ = saveChange(.deletion, accepted: { $0 }) { sleepPersistence.delete(ids: ids) }
     }
 
     private func saveWakeTime(_ time: Date, capture: WakeObservationCapture?,
@@ -409,7 +411,7 @@ struct SleepListView: View {
             return "Saving did not finish. Review your wake time and try again."
         }
         #endif
-        return saveChange(accepted: { $0 == nil }) {
+        return saveChange(.morningWake, on: time, accepted: { $0 == nil }) {
             let result = SleepWakeTimeWorkflow(selectedWakeTime: time, now: Date(), calendar: calendar,
                 wakeRecords: evidence.wakes.map(\.record), sleepRecords: evidence.sleeps.map(\.record),
                 wakePersistence: wakePersistence, sleepPersistence: sleepPersistence,
@@ -424,41 +426,64 @@ struct SleepListView: View {
 
     private func saveMorningWakeCorrection(_ draft: MorningWakeCorrectionDraft, time: Date,
                                             confirmation: MorningWakeCorrectionConfirmation?) -> MorningWakeCorrectionOutcome {
-        saveChange(accepted: { $0 == .saved }) {
+        saveChange(.morningWake, on: draft.context.day, accepted: { $0 == .saved }) {
             draft.submit(time, confirmation: confirmation, at: referenceNow(Date()), calendar: .current)
         }
     }
 
-    private func saveChange<Result>(accepted: (Result) -> Bool, backfilledNight: Bool = false, operation: () -> Result) -> Result {
+    private func saveChange<Result>(_ subject: HomePlanUpdate.Subject, on savedDate: Date? = nil,
+                                    accepted: (Result) -> Bool, operation: () -> Result) -> Result {
         let before = adapter.snapshot(calendar: calendar)
         let now = referenceNow(Date())
+        let evaluation = sleepEvaluation(at: now, calendar: calendar)
         let forecast = currentForecast(at: now)
         let result = operation()
         let after = adapter.snapshot(calendar: calendar)
-        if accepted(result) { presentUpdate(before: before, after: after, now: now, forecast: forecast, backfilledNight: backfilledNight) }
+        if accepted(result) {
+            presentUpdate(subject, on: savedDate, before: before, after: after, evaluation: evaluation, forecast: forecast)
+        }
         refreshObservations(after)
         return result
     }
 
-    private func refreshAfterHistoricalWake(_ before: LearningEvidenceSnapshot) {
+    private func refreshAfterHistoricalWake(_ before: LearningEvidenceSnapshot, on savedDay: Date) {
         let after = adapter.snapshot(calendar: calendar)
         let now = referenceNow(Date())
-        presentUpdate(before: before, after: after, now: now, forecast: currentForecast(at: now))
+        presentUpdate(.morningWake, on: savedDay, before: before, after: after, evaluation: sleepEvaluation(at: now, calendar: calendar),
+                      forecast: currentForecast(at: now))
         refreshObservations(after)
     }
 
-    private func presentUpdate(before: LearningEvidenceSnapshot, after: LearningEvidenceSnapshot, now: Date,
-                               forecast: HomePlanForecast, backfilledNight: Bool = false) {
-        let days = before.storageIsReadable && after.storageIsReadable
-            ? changedDays(before: before, after: after, calendar: calendar) : []
-        guard !days.isEmpty else { return }
-        let id = UUID()
-        pending = PendingUpdate(id: id, before: before, forecast: forecast, time: now,
-            calendar: calendar, days: days, profile: .init(SecureDataStore.shared),
-            revision: ScopedSleepGuidance.Request.revision(after))
-        let previousPlan = makePlan(before, at: now, calendar: calendar, day: nil, forecast: forecast)
-        let centered = backfilledNight || (previousPlan.needsNightRecord && days.contains(previousPlan.day))
-        update = HomePlanUpdate(id: id, days: days, calendar: calendar, centered: centered)
+    private func presentUpdate(_ subject: HomePlanUpdate.Subject, on savedDate: Date? = nil,
+                               before: LearningEvidenceSnapshot, after: LearningEvidenceSnapshot,
+                               evaluation: SleepEvaluation, forecast: HomePlanForecast) {
+        let surface: HomePlanUpdate.Surface
+        let activeDay: Date?
+        if case .dayDetail(let selected)? = activeSheet {
+            surface = .dayDetail
+            activeDay = selected.day
+        } else {
+            surface = .home
+            activeDay = selectedDay
+        }
+        let calendar = evaluation.calendar
+        let readable = before.storageIsReadable && after.storageIsReadable
+        let affectedDays = readable ? changedDays(before: before, after: after, calendar: calendar) : []
+        let fallbackDay = calendar.startOfDay(for: savedDate ?? activeDay ?? evaluation.now)
+        var transaction = HomePlanUpdate(id: UUID(), surface: surface, subject: subject,
+                                         days: affectedDays.isEmpty ? [fallbackDay] : affectedDays, calendar: calendar)
+        let revision = ScopedSleepGuidance.Request.revision(after)
+        if !readable {
+            transaction.result = .unavailable(canRetry: false)
+            pending = nil
+        } else if revision == ScopedSleepGuidance.Request.revision(before) {
+            transaction.result = .complete([], guidanceNeedsRefresh: false)
+            pending = nil
+        } else {
+            pending = PendingUpdate(id: transaction.id, before: before, forecast: forecast, evaluation: evaluation,
+                                    profile: .init(SecureDataStore.shared), revision: revision)
+        }
+        update = transaction
     }
 
     private func refreshObservations(_ observations: LearningEvidenceSnapshot? = nil, force: Bool = false) {
@@ -466,7 +491,10 @@ struct SleepListView: View {
         let revision = ScopedSleepGuidance.Request.revision(latest)
         let currentProfile = ScopedSleepGuidance.Profile(SecureDataStore.shared)
         let changedScope = profile != nil && profile != currentProfile
-        guard force || changedScope || revision != evidenceRevision else { return }
+        guard force || changedScope || revision != evidenceRevision else {
+            if !forecastsPending { finishRefresh() }
+            return
+        }
         if changedScope {
             pending = nil
             awakeObservation = nil
@@ -489,19 +517,27 @@ struct SleepListView: View {
         evidenceRevision = revision
         forecastsPending = true
         generationCoalescer.request {
-            orchestrator.generate(now: referenceNow(Date()), confirmation: sleepConfirmation)
-            forecastsPending = false
-            if let coach, let estimate = coach.request.event?.estimate,
-               refreshCoach(coach.request.key)?.event?.estimate != estimate {
-                self.coach = nil
-            }
-            finishRefresh()
+            #if DEBUG && targetEnvironment(simulator)
+            if let update, update.result == nil, pending?.id == update.id,
+               TodayPlanUITestFixture.holdRefreshForScreenshot(then: regenerateForecasts) { return }
+            #endif
+            regenerateForecasts()
         }
+    }
+
+    private func regenerateForecasts() {
+        orchestrator.generate(now: referenceNow(Date()), confirmation: sleepConfirmation)
+        forecastsPending = false
+        if let coach, let estimate = coach.request.event?.estimate,
+           refreshCoach(coach.request.key)?.event?.estimate != estimate {
+            self.coach = nil
+        }
+        finishRefresh()
     }
 
     private func retryRefresh() {
         guard var update, pending?.id == update.id else { return }
-        update.results = nil
+        update.result = nil
         self.update = update
         refreshObservations(force: true)
     }
@@ -509,9 +545,9 @@ struct SleepListView: View {
     private func finishRefresh() {
         guard let pending, pending.profile == profile else { return }
         guard var update, update.id == pending.id else { self.pending = nil; return }
+        guard update.result == nil else { return }
         guard evidence.storageIsReadable else {
-            update.results = [.init(title: String(localized: "Sleep records"), status: .failed,
-                                    detail: String(localized: "Protected records could not be read."))]
+            update.result = .unavailable(canRetry: true)
             self.update = update
             return
         }
@@ -521,48 +557,22 @@ struct SleepListView: View {
             return
         }
         let latestForecast = currentForecast(at: referenceNow(Date()))
-        let format = HomeDateFormat(calendar: pending.calendar, locale: locale)
-        update.results = pending.days.flatMap { day in
-            let before = makePlan(pending.before, at: pending.time, calendar: pending.calendar, day: day, forecast: pending.forecast)
-            let after = makePlan(evidence, at: pending.time, calendar: pending.calendar, day: day, forecast: latestForecast)
-            return planChanges(before: before, after: after, format: format)
+        var beforeEvaluation = pending.evaluation
+        beforeEvaluation.instant = .now
+        var afterEvaluation = beforeEvaluation
+        afterEvaluation.confirmation = sleepConfirmation
+        afterEvaluation.awakeObservation = awakeObservation
+        let changes = update.days.flatMap { day in
+            let before = HomePlanPresentation(evidence: pending.before, evaluation: beforeEvaluation,
+                                              selectedDay: day, forecast: pending.forecast)
+            let after = HomePlanPresentation(evidence: evidence, evaluation: afterEvaluation,
+                                             selectedDay: day, forecast: latestForecast)
+            return HomePlanChange.changes(from: before, to: after)
         }
+        // The save invalidated scoped guidance. The existing on-demand path owns its next result.
+        update.result = .complete(changes, guidanceNeedsRefresh: true)
         self.update = update
         self.pending = nil
-    }
-
-    private func planChanges(before: HomePlanPresentation, after: HomePlanPresentation,
-                             format: HomeDateFormat) -> [HomePlanUpdate.Item] {
-        let day = format.day(after.day)
-        var changes: [HomePlanUpdate.Item] = []
-        if before.overview != after.overview || before.hasIncompleteNight != after.hasIncompleteNight {
-            let total = after.overview.recordedMinutes.map(TimeFormat.minutes) ?? String(localized: "Sleep duration unconfirmed")
-            var details = [total]
-            if before.overview.wake != after.overview.wake || before.overview.followingWake != after.overview.followingWake {
-                details.append(String(localized: "Wake-to-wake scope updated"))
-            }
-            if before.overview.coverage != after.overview.coverage {
-                details.append(String(localized: "Daytime coverage updated"))
-            }
-            changes.append(.init(title: String(localized: "Sleep overview · \(day)"), status: .changed,
-                                 detail: details.joined(separator: " · ")))
-        }
-        let estimates: [(title: String, before: HomePlanForecast.Estimate?, after: HomePlanForecast.Estimate?)] = [
-            (String(localized: "Next nap"), before.nextNap?.estimate, after.nextNap?.estimate),
-            (String(localized: "Bedtime"), before.bedtime.estimate, after.bedtime.estimate),
-            (String(localized: "Expected morning wake"), before.forecast.morningWake, after.forecast.morningWake)
-        ]
-        let unavailable = String(localized: "Estimate no longer available")
-        changes += estimates.compactMap { estimate -> HomePlanUpdate.Item? in
-            guard estimate.before != estimate.after else { return nil }
-            let detail = estimate.after.map { "\(format.time($0.time)) · \($0.source.homeLabel)" } ?? unavailable
-            return .init(title: "\(estimate.title) · \(day)", status: .changed, detail: detail)
-        }
-        if before.forecast.napEnd != after.forecast.napEnd {
-            changes.append(.init(title: String(localized: "Estimated nap end · \(day)"), status: .changed,
-                                 detail: after.forecast.napEnd.map(format.time) ?? unavailable))
-        }
-        return changes
     }
 
     private func changedDays(before: LearningEvidenceSnapshot, after: LearningEvidenceSnapshot, calendar: Calendar) -> [Date] {
@@ -584,9 +594,10 @@ struct SleepListView: View {
             }
             return Set(sleep + wake)
         }
-        let changes = observations(before).symmetricDifference(observations(after))
-        let observedDays = Set(before.wakes.map { calendar.startOfDay(for: $0.record.day) } +
-                               after.wakes.map { calendar.startOfDay(for: $0.record.day) })
+        let priorRecords = observations(before)
+        let currentRecords = observations(after)
+        let changes = priorRecords.symmetricDifference(currentRecords)
+        let observedDays = Set(priorRecords.union(currentRecords).map(\.day))
         let precedingDays = changes.filter(\.wake).compactMap { change in
             calendar.date(byAdding: .day, value: -1, to: change.day).flatMap { observedDays.contains($0) ? $0 : nil }
         }

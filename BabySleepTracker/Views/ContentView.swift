@@ -41,7 +41,7 @@ struct ContentView: View {
             customTabBar
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        .homePlanUpdate(selectedTab == .home && homePlanUpdate?.centered == true ? homePlanUpdate : nil,
+        .homePlanUpdate(selectedTab == .home && homePlanUpdate?.surface == .home ? homePlanUpdate : nil,
                         onDismiss: { homePlanUpdate = nil }, onRetry: { refreshRequest = UUID() })
         .onReceive(NotificationCenter.default.publisher(for: .sleepStillSleepingConfirmed)) { event in
             if let confirmation = event.userInfo?["confirmation"] as? StillSleepingConfirmation {

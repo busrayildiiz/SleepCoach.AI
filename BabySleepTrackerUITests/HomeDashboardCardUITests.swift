@@ -109,6 +109,7 @@ final class HomeDashboardCardUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Confirm and Save"].exists,
                        "An explicitly edited wake time must not use the untouched-time confirmation.")
         disappears(app.navigationBars["Today's Wake-up"])
+        dismissSavedPlanUpdate(in: app)
         disappears(app.buttons["home.wake.open"])
         screenshot("wake-hidden-after-save", app: app)
         app.terminate()
@@ -128,6 +129,7 @@ final class HomeDashboardCardUITests: XCTestCase {
         app.buttons["home.wake.cancel"].tap()
         disappears(app.navigationBars["Today's Wake-up"])
         XCTAssertTrue(app.buttons["home.wake.open"].exists)
+        XCTAssertFalse(app.staticTexts["home.update.status"].exists)
     }
     func testConfirmedNapPreservesAddBreakNavigation() {
         let app = launch("confirmed-nap")

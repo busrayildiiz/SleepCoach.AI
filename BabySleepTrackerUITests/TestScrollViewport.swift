@@ -102,16 +102,41 @@ struct TestScrollViewport {
 }
 
 @MainActor
-func dismissSavedPlanUpdate(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+func dismissSavedPlanUpdate(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line,
+                            beforeDismiss: () -> Void = {}) {
     let status = app.staticTexts["home.update.status"]
-    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Record updated"), object: status)
-    guard XCTWaiter.wait(for: [updated], timeout: 5) == .completed else {
+    let titles = ["Changes saved", "Record saved", "Record deleted"] as NSArray
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label IN %@", titles), object: status)
+    let done = app.buttons["home.update.done"]
+    guard XCTWaiter.wait(for: [updated], timeout: 10) == .completed, done.waitForExistence(timeout: 5) else {
         XCTFail("Expected the confirmed save before continuing.\n\(app.debugDescription)", file: file, line: line)
         return
     }
-    let close = app.buttons["home.update.close"]
-    XCTAssertTrue(close.isHittable, "The save confirmation must be dismissible.", file: file, line: line)
-    close.tap()
-    let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: close)
+    XCTAssertFalse(app.descendants(matching: .any)["home.update.failure"].firstMatch.exists, file: file, line: line)
+    beforeDismiss()
+    if done.isHittable {
+        done.tap()
+    } else {
+        TestScrollViewport(app: app, scroll: app.scrollViews["home.update.scroll"]).tap(done, file: file, line: line)
+    }
+    let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: status)
     XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, file: file, line: line)
+}
+
+@MainActor
+func assertCenteredPlanUpdate(in app: XCUIApplication, blocking control: XCUIElement,
+                              file: StaticString = #filePath, line: UInt = #line) {
+    let modal = app.descendants(matching: .any)["home.update"].firstMatch
+    guard modal.exists else {
+        XCTFail("The record update modal is missing.\n\(app.debugDescription)", file: file, line: line)
+        return
+    }
+    let panel = modal.frame
+    let window = app.windows.firstMatch.frame
+    XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(panel), file: file, line: line)
+    XCTAssertLessThanOrEqual(panel.width, 381, file: file, line: line)
+    XCTAssertEqual(panel.midX, window.midX, accuracy: 4, file: file, line: line)
+    // The safe-area center can differ from the window center in a system sheet.
+    XCTAssertEqual(panel.midY, window.midY, accuracy: window.height * 0.08, file: file, line: line)
+    XCTAssertFalse(control.exists && control.isHittable, "The visible background must be blocked.", file: file, line: line)
 }

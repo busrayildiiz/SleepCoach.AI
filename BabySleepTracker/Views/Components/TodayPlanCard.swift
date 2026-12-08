@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG && targetEnvironment(simulator)
+import Darwin
+#endif
 
 struct TodayPlanCard: View {
     let plan: HomePlanPresentation
@@ -20,11 +23,7 @@ struct TodayPlanCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if plan.isEmptyHistoricalDay {
-                actions.padding(.top, 16).padding(.bottom, 12)
-            } else {
-                planContent
-            }
+            planContent
         }
         .padding(.horizontal, compact ? 12 : 16)
         .padding(.vertical, compact ? 14 : 16)
@@ -34,8 +33,8 @@ struct TodayPlanCard: View {
     }
 
     @ViewBuilder private var planContent: some View {
-        if plan.readable && (!plan.isEmpty || plan.nextNap != nil || plan.bedtime.estimate != nil) {
-            HomePlanArc(plan: plan, selection: selection, copy: copy) { onSelect($0) }
+        if plan.readable && (plan.isEmptyDay || !plan.isEmpty || plan.nextNap != nil || plan.bedtime.estimate != nil) {
+            HomePlanArc(plan: plan, selection: selection, copy: copy, onSelect: { onSelect($0) }, onAction: onAction)
                 .padding(.top, 11)
                 .padding(.horizontal, -2)
         } else {
@@ -57,16 +56,30 @@ struct TodayPlanCard: View {
             .accessibilityIdentifier("home.plan.resetSelection")
         }
         actions.padding(.top, 8)
-        HomeCoachInvitation(
-            title: copy.coachTitle(selection),
-            subtitle: copy.coachSubtitle(selection),
-            enabled: plan.coachEvent(for: selection) != nil,
-            action: onCoach
-        )
-        .accessibilityIdentifier("home.plan.coach")
-        .accessibilityFocused($coachFocused)
-        .onChange(of: restoreCoachFocus) { _ in coachFocused = true }
-        .padding(.top, 13)
+        if plan.isEmptyDay && plan.coachEvent(for: selection) == nil {
+            Label("Record a sleep to see coach guidance", systemImage: "info.circle")
+                .homeFont(12, relativeTo: .footnote)
+                .foregroundStyle(HomeColor.warm)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("home.plan.emptyCoachNote")
+                .padding(.top, 13)
+        } else {
+            HomeCoachInvitation(
+                title: copy.coachTitle(selection),
+                subtitle: copy.coachSubtitle(selection),
+                enabled: plan.coachEvent(for: selection) != nil,
+                action: onCoach
+            )
+            .accessibilityIdentifier("home.plan.coach")
+            .accessibilityFocused($coachFocused)
+            .onChange(of: restoreCoachFocus) { _ in coachFocused = true }
+            .padding(.top, 13)
+        }
     }
 
     private var header: some View {
@@ -329,6 +342,7 @@ struct HomePlanCopy {
             case .expected: return String(localized: "Expected bedtime")
             case .missing:
                 if plan.hasIncompleteNight { return String(localized: "Night sleep") }
+                if plan.isEmptyDay { return String(localized: "Bedtime") }
                 return plan.isHistorical ? String(localized: "Night start") : String(localized: "Bedtime")
             case .recorded, .active, .review: return String(localized: "Night sleep")
             }
@@ -342,6 +356,7 @@ struct HomePlanCopy {
         case .review: return String(localized: "End unconfirmed")
         case .expected: return event.estimate?.source.homeLabel ?? String(localized: "Estimate")
         case .missing:
+            if plan.isEmptyDay { return String(localized: "Not recorded") }
             if event.kind == .wake { return plan.hasWakeConflict ? String(localized: "Needs review") : String(localized: "Needs confirmation") }
             if plan.hasIncompleteNight { return String(localized: "Start time missing") }
             return plan.isHistorical ? String(localized: "Not recorded") : String(localized: "Pending")
@@ -515,7 +530,25 @@ private extension HomePlanPresentation.Action {
 enum TodayPlanUITestFixture {
     static var enabled: Bool { ProcessInfo.processInfo.environment["TODAY_PLAN_UI_TESTS"] == "1" }
     static var scenario: String { ProcessInfo.processInfo.environment["TODAY_PLAN_SCENARIO"] ?? "empty" }
-    static var showsTestBanner: Bool { enabled && !["missing-night", "historical-empty"].contains(scenario) }
+    static var showsTestBanner: Bool { enabled && !["empty", "missing-night", "historical-empty"].contains(scenario) }
+    @MainActor private static var waitingForUpdateCapture = false
+
+    /// Lets the screenshot test capture the accepted save before the real refresh runs.
+    @MainActor static func holdRefreshForScreenshot(then refresh: @escaping @MainActor () -> Void) -> Bool {
+        guard enabled, let signal = ProcessInfo.processInfo.environment["TODAY_PLAN_UPDATE_RESUME_NOTIFICATION"] else { return false }
+        if waitingForUpdateCapture { return true }
+        var token: Int32 = 0
+        let status = notify_register_dispatch(signal, &token, .main) { token in
+            notify_cancel(token)
+            Task { @MainActor in
+                waitingForUpdateCapture = false
+                refresh()
+            }
+        }
+        waitingForUpdateCapture = status == 0
+        return waitingForUpdateCapture
+    }
+
     private static let correctionReferenceTime = Calendar.current.date(bySettingHour: 12, minute: 7, second: 0, of: Date())!
     private static let missingNightReferenceTime = Calendar.current.date(bySettingHour: 0, minute: 18, second: 0, of: Date())!
     /// Only the correction fixtures use this clock in their editor and save callback.

@@ -78,12 +78,10 @@ final class TodaySleepHeroUITests: XCTestCase {
     }
 
     private func assertUpdateFeedback(_ app: XCUIApplication, screenshot: String) {
-        let status = app.staticTexts["home.update.status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        let finished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Record updated"), object: status)
-        XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 5), .completed)
-        capture(screenshot, app: app)
-        app.buttons["home.update.close"].tap()
+        dismissSavedPlanUpdate(in: app) {
+            assertCenteredPlanUpdate(in: app, blocking: app.buttons["recording.addSleep"])
+            capture(screenshot, app: app)
+        }
     }
 
     func testNapEndRequiresSaveAndBreakKeepsParentRoute() {
@@ -101,7 +99,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         app.buttons["home.nap.cancel"].tap()
         dismissed(app.navigationBars["Finish Nap"])
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch.label.contains("Sleeping now"))
-        XCTAssertFalse(app.buttons["home.update.close"].exists)
+        XCTAssertFalse(app.staticTexts["home.update.status"].exists)
         tapHomeButton("home.plan.addBreak", app: app)
         XCTAssertTrue(app.navigationBars["Add Awake Break"].waitForExistence(timeout: 5))
         app.buttons["recording.cancel"].tap()
@@ -115,11 +113,11 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertTrue(save.isEnabled)
         save.tap()
         dismissed(app.navigationBars["Finish Nap"])
+        assertUpdateFeedback(app, screenshot: "finish-nap-update-light")
         let completed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Awake now"),
             object: app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch)
         XCTAssertEqual(XCTWaiter.wait(for: [completed], timeout: 5), .completed)
         XCTAssertFalse(app.buttons["home.plan.finishNap"].exists)
-        assertUpdateFeedback(app, screenshot: "finish-nap-update-light")
         tapHomeButton("home.overview.details", app: app)
         let addBreak = app.buttons["sleep.addBreak.22222222-2222-2222-2222-222222222222"]
         XCTAssertTrue(addBreak.waitForExistence(timeout: 5))
@@ -152,11 +150,11 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(save.frame.height, 44)
         save.tap()
         dismissed(app.navigationBars["Finish Nap"])
+        assertUpdateFeedback(app, screenshot: "finish-nap-update-dark-accessibility")
         let completed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Awake now"),
             object: app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch)
         XCTAssertEqual(XCTWaiter.wait(for: [completed], timeout: 5), .completed)
         XCTAssertFalse(finish.exists)
-        assertUpdateFeedback(app, screenshot: "finish-nap-update-dark-accessibility")
     }
     func testMorningPromptAndAccessibleAddNapNavigation() {
         let app = launch("morningUnconfirmed", large: true)
@@ -193,6 +191,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertTrue(save.isEnabled)
         save.tap()
         dismissed(app.navigationBars["Add Night Sleep"])
+        dismissSavedPlanUpdate(in: app)
         let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
         let confirmed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Awake now"), object: summary)
         XCTAssertEqual(XCTWaiter.wait(for: [confirmed], timeout: 5), .completed)
@@ -238,6 +237,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertTrue(save.isEnabled)
         save.tap()
         dismissed(app.navigationBars["Add Night Sleep"])
+        dismissSavedPlanUpdate(in: app)
         assertActiveNight("after saving")
         roundTripThroughBackground(app)
         assertActiveNight("after returning to the foreground")
@@ -491,6 +491,7 @@ extension TodaySleepHeroUITests {
         XCTAssertTrue(save.isEnabled)
         save.tap()
         dismissed(editor)
+        dismissSavedPlanUpdate(in: app)
         dismissed(review)
 
         app.terminate()

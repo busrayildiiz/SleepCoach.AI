@@ -8,7 +8,8 @@ final class HomeDashboardCardTests: XCTestCase {
             "TodaySleepReadyBed", "TodaySleepNapActive", "TodaySleepNapCompleted", "TodaySleepNightActive",
             "TodaySleepMorningConfirmed", "TodaySleepMorningUnconfirmed", "TodaySleepLikelyNext",
             "TodaySleepBedtimeRoutine", "TodaySleepZzzCloud", "TodaySleepHeroCardBackground",
-            "TodayPlanHeader", "TodayPlanWakeTime", "TodayPlanBedtime", "HomeAICoach", "HomeSleepOverview"
+            "TodayPlanHeader", "TodayPlanWakeTime", "TodayPlanBedtime", "HomeAICoach",
+            "HomeSleepOverview", "HomeSleepOverviewSummary"
         ]
         for name in names {
             XCTAssertNotNil(UIImage(named: name), "The app's asset catalog is missing \(name).")

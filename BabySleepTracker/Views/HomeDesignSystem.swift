@@ -45,7 +45,7 @@ enum HomeArt: String {
     case bedtime = "TodayPlanBedtime"
     case bedtimePlanned = "TodayPlanBedtimePlanned"
     case coach = "HomeAICoach"
-    case overview = "HomeSleepOverview"
+    case overview = "HomeSleepOverviewSummary"
 
     func image(size: CGFloat) -> some View {
         Image(rawValue)
@@ -63,9 +63,7 @@ struct HomeSectionLabel: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Color.clear.frame(width: 30, height: 32)
-                .overlay { art.image(size: 42).offset(x: -3) }
-                .accessibilityHidden(true)
+            art.image(size: 42)
             Text(title)
                 .tracking(1)
                 .homeFont(11, weight: .medium, relativeTo: .caption)

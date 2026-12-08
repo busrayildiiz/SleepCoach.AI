@@ -16,7 +16,7 @@ struct DayDetailView: View {
     let onWakeCorrectionSave: (MorningWakeCorrectionDraft, Date, MorningWakeCorrectionConfirmation?) -> MorningWakeCorrectionOutcome
     @Binding private var planUpdate: HomePlanUpdate?
     private let retryRefresh: () -> Void
-    private let onHistoricalWakeSaved: ((LearningEvidenceSnapshot) -> Void)?
+    private let onHistoricalWakeSaved: ((LearningEvidenceSnapshot, Date) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -24,6 +24,7 @@ struct DayDetailView: View {
     @State private var wakeCorrection: WakeCorrectionDestination?
     @State private var wakeCorrectionUnavailable = false
     @State private var showAddMenu = false
+    @State private var showingDaytimeReview = false
     @State private var recordingSheet: RecordingSheet?
     @State private var contextNap: SleepRecord?
     @State private var showNapActions = false
@@ -37,7 +38,7 @@ struct DayDetailView: View {
          onRecordUpsert: @escaping (SleepRecord) -> Bool, onBreakSaved: @escaping (SleepRecord) -> Bool,
          onWakeCorrectionSave: @escaping (MorningWakeCorrectionDraft, Date, MorningWakeCorrectionConfirmation?) -> MorningWakeCorrectionOutcome,
          calendar: Calendar = .current, planUpdate: Binding<HomePlanUpdate?> = .constant(nil),
-         retryRefresh: @escaping () -> Void = {}, onHistoricalWakeSaved: ((LearningEvidenceSnapshot) -> Void)? = nil) {
+         retryRefresh: @escaping () -> Void = {}, onHistoricalWakeSaved: ((LearningEvidenceSnapshot, Date) -> Void)? = nil) {
         _day = State(initialValue: day)
         _records = State(initialValue: records)
         _cal = State(initialValue: calendar)
@@ -77,7 +78,9 @@ struct DayDetailView: View {
         let displayed = snapshot.storageIsReadable ? displayedRecords(accounting) : []
         let breaks = displayed.filter { $0.kind == .break }
         let sleeps = displayed.filter { $0.kind != .break }
-        let visibleUpdate = recordingSheet == nil && wakeCorrection == nil && !showHistoricalWake ? planUpdate : nil
+        let canShowUpdate = recordingSheet == nil && wakeCorrection == nil && !showHistoricalWake &&
+            !showingDaytimeReview && coach == nil
+        let visibleUpdate = canShowUpdate && planUpdate?.surface == .dayDetail ? planUpdate : nil
         return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -101,7 +104,6 @@ struct DayDetailView: View {
                 .padding(.bottom, 24)
             }
             .accessibilityIdentifier("history.day.scroll")
-            .homePlanUpdate(visibleUpdate, onDismiss: { planUpdate = nil }, onRetry: retryRefresh)
             .foregroundStyle(RecordingColor.ink)
             .background(RecordingColor.background.ignoresSafeArea())
             .toolbarBackground(RecordingColor.background, for: .navigationBar)
@@ -197,6 +199,8 @@ struct DayDetailView: View {
             }
         }
         .tint(RecordingColor.accent)
+        .homePlanUpdate(visibleUpdate, onDismiss: { planUpdate = nil }, onRetry: retryRefresh)
+        .interactiveDismissDisabled(visibleUpdate != nil)
     }
 
     private var observationChanges: some Publisher<Notification, Never> {
@@ -547,6 +551,8 @@ struct DayDetailView: View {
             Divider().overlay(RecordingColor.border)
             NavigationLink {
                 DaytimeCoverageReviewView(initialDay: isHistorical ? day : nil, initialCalendar: cal, onRecordSaved: onRecordUpsert)
+                    .onAppear { showingDaytimeReview = true }
+                    .onDisappear { showingDaytimeReview = false }
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: "checklist").accessibilityHidden(true)
@@ -575,11 +581,11 @@ struct HistoricalWakeEditor: View {
     @State private var confirmation: HistoricalWakeConfirmation?
     let fixedDay: Bool
     let onSaved: (Date, Calendar) -> Void
-    private let onAcceptedSave: ((LearningEvidenceSnapshot) -> Void)?
+    private let onAcceptedSave: ((LearningEvidenceSnapshot, Date) -> Void)?
     private let persistence = DailyWakeRecordPersistence()
 
     init(day: Date, calendar: Calendar, fixedDay: Bool = false,
-         onAcceptedSave: ((LearningEvidenceSnapshot) -> Void)? = nil, onSaved: @escaping (Date, Calendar) -> Void) {
+         onAcceptedSave: ((LearningEvidenceSnapshot, Date) -> Void)? = nil, onSaved: @escaping (Date, Calendar) -> Void) {
         self.fixedDay = fixedDay
         self.onSaved = onSaved
         self.onAcceptedSave = onAcceptedSave
@@ -685,7 +691,7 @@ struct HistoricalWakeEditor: View {
         let result = workflow.recoverHistoricalWake(draft, confirmation: capture)
         outcome = result
         if result == .saved {
-            if let before { onAcceptedSave?(before) }
+            if let before { onAcceptedSave?(before, draft.day) }
             onSaved(draft.day, draft.calendar)
             dismiss()
         } else {

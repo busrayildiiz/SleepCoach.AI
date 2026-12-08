@@ -5,10 +5,11 @@ struct HomePlanArc: View {
     let selection: HomePlanPresentation.Selection
     let copy: HomePlanCopy
     let onSelect: (String) -> Void
+    let onAction: (HomePlanPresentation.Action) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicType
 
-    private let arcHeight: CGFloat = 98
+    private var arcHeight: CGFloat { plan.isEmptyDay ? 54 : 98 }
     private let endpointRadius: CGFloat = 23
     private var usesEventOrder: Bool { plan.needsNightRecord }
     private var orderedNaps: [HomePlanPresentation.Event] { plan.naps.filter { $0.state == .recorded } }
@@ -37,7 +38,7 @@ struct HomePlanArc: View {
 
     var body: some View {
         Group {
-            if dynamicType.isAccessibilitySize {
+            if dynamicType.isAccessibilitySize && !plan.isEmptyDay {
                 accessibleEvents
             } else {
                 VStack(spacing: 0) {
@@ -49,7 +50,7 @@ struct HomePlanArc: View {
                     if let next = plan.nextNap, !plotNap { flowEvent(next) }
                     if usesEventOrder {
                         orderCaption
-                    } else if plan.domain == nil {
+                    } else if plan.domain == nil && !plan.isEmptyDay {
                         Text(plan.wake.start == nil ? "A recorded morning wake is needed for the time scale."
                              : "The time scale is pending a valid bedtime.")
                             .homeFont(11, relativeTo: .caption)
@@ -86,12 +87,14 @@ struct HomePlanArc: View {
             }
             .frame(height: arcHeight + 22)
 
-            HomePlanFocus(copy: copy, selection: selection)
-                .padding(.horizontal, 50)
-                .padding(.top, 44)
-                .padding(.bottom, 4)
-                .accessibilitySortPriority(-1)
-                .allowsHitTesting(false)
+            if !plan.isEmptyDay {
+                HomePlanFocus(copy: copy, selection: selection)
+                    .padding(.horizontal, 50)
+                    .padding(.top, 44)
+                    .padding(.bottom, 4)
+                    .accessibilitySortPriority(-1)
+                    .allowsHitTesting(false)
+            }
 
             HStack {
                 endpointIcon(plan.wake)
@@ -151,7 +154,7 @@ struct HomePlanArc: View {
     }
 
     private func endpointIcon(_ event: HomePlanPresentation.Event) -> some View {
-        Button { onSelect(event.id) } label: {
+        Button { openEndpoint(event) } label: {
             endpointArt(event).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -184,7 +187,7 @@ struct HomePlanArc: View {
     private func endpointCaption(_ event: HomePlanPresentation.Event, alignment: HorizontalAlignment) -> some View {
         let time = copy.startTime(event)
         let status = copy.state(event)
-        return Button { onSelect(event.id) } label: {
+        return Button { openEndpoint(event) } label: {
             VStack(alignment: alignment, spacing: 3) {
                 Text(copy.title(event))
                     .homeFont(11, relativeTo: .caption)
@@ -197,11 +200,17 @@ struct HomePlanArc: View {
                 }
             }
             .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(minHeight: 44, alignment: .top)
-            .frame(maxWidth: 116, alignment: alignment == .leading ? .leading : .trailing)
+            .frame(maxWidth: plan.isEmptyDay ? .infinity : 116, alignment: alignment == .leading ? .leading : .trailing)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func openEndpoint(_ event: HomePlanPresentation.Event) {
+        if let action = plan.emptyDayRecordingAction(for: event) { onAction(action) }
+        else { onSelect(event.id) }
     }
 
     private func napLabel(_ event: HomePlanPresentation.Event) -> some View {
@@ -327,9 +336,17 @@ struct HomePlanArc: View {
     private func eventAccessibility(_ event: HomePlanPresentation.Event, interval: Bool) -> HomeEventAccessibility {
         let priority = plan.events.firstIndex { $0.id == event.id }.map { Double(plan.events.count - $0) } ?? 0
         let time = interval ? copy.interval(event) : copy.startTime(event)
-        let label = String(localized: "\(copy.title(event)), \(time), \(copy.state(event))")
+        let status = copy.state(event)
+        let label = time == status ? String(localized: "\(copy.title(event)), \(time)")
+            : String(localized: "\(copy.title(event)), \(time), \(status)")
+        let hint: LocalizedStringKey?
+        switch plan.emptyDayRecordingAction(for: event) {
+        case .recordWake, .confirmWake: hint = "Opens the morning wake editor"
+        case .recordNight: hint = "Opens the night sleep editor"
+        default: hint = nil
+        }
         return HomeEventAccessibility(label: label, selected: selection == .event(event.id), priority: priority,
-                                      identifier: "home.plan.event.\(event.id)")
+                                      identifier: "home.plan.event.\(event.id)", hint: hint)
     }
 
     private func fraction(at date: Date) -> Double? {
@@ -347,10 +364,12 @@ private struct HomeEventAccessibility: ViewModifier {
     let selected: Bool
     let priority: Double
     let identifier: String
+    let hint: LocalizedStringKey?
 
     func body(content: Content) -> some View {
         content
             .accessibilityLabel(Text(label))
+            .accessibilityHint(Text(hint ?? ""))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilitySortPriority(priority)
             .accessibilityIdentifier(identifier)
