@@ -128,11 +128,18 @@ private struct HomeCoachSheet: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let request = displayedRequest, let event = request.event, let estimate = event.estimate {
-                estimatePanel(estimate, event: event, calendar: request.key.calendar)
+        let summary = displayedRequest?.summary
+        return VStack(alignment: .leading, spacing: HomeCoachSheetMetrics.spacing) {
+            if let request = displayedRequest, let summary {
+                summaryPanel(summary, calendar: request.key.calendar, isForecast: request.selectedEstimate != nil)
             }
             content
+            if let summary {
+                Text(summary.basis)
+                    .homeFont(12, relativeTo: .footnote)
+                    .foregroundStyle(HomeColor.muted)
+                    .accessibilityIdentifier("home.coach.basis")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -153,11 +160,11 @@ private struct HomeCoachSheet: View {
         guard !Task.isCancelled else { return }
         switch response {
         case .guidance, .insufficient:
-            guard refresh()?.key == request.key else {
+            guard let latest = refresh(), latest.key == request.key else {
                 result = .stale
                 return
             }
-            displayedRequest = request
+            displayedRequest = latest
         case .unavailable, .stale: break
         }
         #if DEBUG && targetEnvironment(simulator)
@@ -177,18 +184,10 @@ private struct HomeCoachSheet: View {
             .homeFont(13, relativeTo: .subheadline)
         case .guidance(let interpretation, let nextStep):
             paragraph(interpretationTitle, interpretation)
-            paragraph("Your next step", nextStep)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 16))
-                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("home.coach.nextStep")
-            if let source = displayedRequest?.event?.estimate?.source, let basis = basis(for: source) {
-                Text(basis).homeFont(12, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
-            }
+            nextStepPanel(nextStep)
         case .insufficient(let explanation):
             paragraph("More information needed", explanation)
+            nextStepPanel(String(localized: "Review the selected day in Day Detail and add any missing times you observed."))
         case .unavailable:
             paragraph("Guidance unavailable", String(localized: "The app couldn’t read the saved records. Try again when they are available."))
             Button("Try again") { retry += 1 }.buttonStyle(HomeActionStyle())
@@ -199,75 +198,92 @@ private struct HomeCoachSheet: View {
     }
 
     private var interpretationTitle: LocalizedStringKey {
-        guard let event = displayedRequest?.event, event.estimate != nil else { return "What the records show" }
-        return event.kind == .night ? "A gentle guide for this evening" : "About this estimate"
+        guard let request = displayedRequest, let event = request.event else { return "What the records show" }
+        if request.selectedEstimate != nil {
+            return event.kind == .night ? "A gentle guide for this evening" : "About this estimate"
+        }
+        switch event.state {
+        case .active:
+            return event.kind == .night ? "This night is in progress" : "This nap is in progress"
+        case .recorded:
+            switch event.kind {
+            case .nap: return "What this nap shows"
+            case .night: return "What this night shows"
+            case .wake: return "What this morning wake shows"
+            }
+        case .review: return "What still needs confirmation"
+        case .missing, .expected: return "What the records show"
+        }
     }
 
-    private func estimatePanel(_ estimate: HomePlanForecast.Estimate, event: HomePlanPresentation.Event,
-                               calendar: Calendar) -> some View {
+    private func summaryPanel(_ summary: ScopedSleepGuidance.Summary, calendar: Calendar, isForecast: Bool) -> some View {
         let format = HomeDateFormat(calendar: calendar, locale: locale)
-        let time = estimate.window.map {
-            "\(format.time($0.lowerBound))–\(format.end($0.upperBound, after: $0.lowerBound))"
-        } ?? format.time(estimate.time)
-        let label: LocalizedStringKey
-        switch event.kind {
-        case .night: label = estimate.window == nil ? "Suggested bedtime" : "Suggested bedtime window"
-        case .nap: label = estimate.window == nil ? "Suggested nap time" : "Suggested nap window"
-        case .wake: label = estimate.window == nil ? "Expected wake time" : "Expected wake window"
+        let value: String
+        switch summary.value {
+        case .time(let time): value = format.time(time)
+        case .interval(let start, let end): value = "\(format.time(start))–\(format.end(end, after: start))"
+        case .duration(let minutes): value = TimeFormat.minutes(minutes)
+        case .message(let message): value = message
         }
+        let numbers = summaryValues(summary, value: value, isForecast: isForecast)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
-                estimateTime(label, time).fixedSize()
-                Spacer(minLength: 0)
-                sourceBadge(estimate.source).fixedSize()
+                numbers.fixedSize()
+                if let badge = summary.badge {
+                    Spacer(minLength: 0)
+                    summaryBadge(badge, isForecast: isForecast).fixedSize()
+                }
             }
             VStack(alignment: .leading, spacing: 8) {
-                estimateTime(label, time)
-                sourceBadge(estimate.source)
+                numbers
+                if let badge = summary.badge {
+                    summaryBadge(badge, isForecast: isForecast)
+                }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("home.coach.estimate")
+        .accessibilityIdentifier(isForecast ? "home.coach.estimate" : "home.coach.summary")
     }
 
-    private func estimateTime(_ label: LocalizedStringKey, _ time: String) -> some View {
+    private func summaryValues(_ summary: ScopedSleepGuidance.Summary, value: String, isForecast: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label).homeFont(12, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
-            Text(time).homeFont(20, weight: .medium, relativeTo: .title3)
+            Text(summary.label)
+                .homeFont(12, relativeTo: .footnote)
+                .foregroundStyle(HomeColor.muted)
+                .accessibilityIdentifier("home.coach.summaryLabel")
+            Text(value).homeFont(20, weight: .medium, relativeTo: .title3)
                 .monospacedDigit().foregroundStyle(HomeColor.value)
-                .accessibilityIdentifier("home.coach.estimateTime")
+                .accessibilityIdentifier(isForecast ? "home.coach.estimateTime" : "home.coach.summaryValue")
+            if let detail = summary.detail {
+                Text(detail)
+                    .homeFont(12, weight: .medium, relativeTo: .footnote)
+                    .foregroundStyle(HomeColor.muted)
+                    .accessibilityIdentifier("home.coach.summaryDetail")
+            }
         }
     }
 
-    private func sourceBadge(_ source: SleepPlanningSource) -> some View {
-        let label: String
-        switch source {
-        case .ageGuidance: label = String(localized: "Age-based")
-        case .recordedEstimate: label = String(localized: "Age and records")
-        case .activityEstimate: label = String(localized: "Age and current sleep")
-        case .routine: label = String(localized: "Routine-based")
-        case .recorded, .currentActivity: label = String(localized: "Estimate")
-        }
-        return Text(label)
+    private func summaryBadge(_ badge: ScopedSleepGuidance.Summary.Badge, isForecast: Bool) -> some View {
+        Text(badge.label)
             .homeFont(12, relativeTo: .footnote)
             .foregroundStyle(HomeColor.accent)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(HomeColor.card, in: Capsule())
-            .accessibilityIdentifier("home.coach.estimateSource")
+            .accessibilityIdentifier(isForecast ? "home.coach.estimateSource" : "home.coach.summaryStatus")
     }
 
-    private func basis(for source: SleepPlanningSource) -> LocalizedStringKey? {
-        switch source {
-        case .ageGuidance: return "Based on age guidance."
-        case .recordedEstimate: return "Based on age guidance and the recorded sleep or wake."
-        case .activityEstimate: return "Based on age guidance and the current sleep."
-        case .routine: return "Based on the saved sleep routine."
-        case .recorded, .currentActivity: return nil
-        }
+    private func nextStepPanel(_ text: String) -> some View {
+        paragraph("Your next step", text)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("home.coach.nextStep")
     }
 
     private func paragraph(_ heading: LocalizedStringKey, _ text: String) -> some View {

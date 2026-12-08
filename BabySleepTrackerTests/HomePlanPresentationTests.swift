@@ -480,6 +480,105 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertNotEqual(first.key, refreshed.key)
     }
 
+    func testRecordedNapCoachSummaryUsesSelectedTimesAndMeasuredNetSleep() throws {
+        let start = at(8, 12, 25)
+        let end = at(8, 13, 25)
+        let nap = SleepRecord(date: start, duration: 60, endDate: end)
+        let wake = wake(on: 8)
+        let forecast = HomePlanForecast(bedtime: .init(time: at(8, 18, 55), source: .ageGuidance))
+        let evaluation = SleepEvaluation(now: at(8, 15), calendar: calendar)
+        let profile = ScopedSleepGuidance.Profile(TestPrivateDataStore())
+        var evidence = LearningEvidenceSnapshot(records: [nap], wakeRecords: [wake])
+
+        func summary() throws -> ScopedSleepGuidance.Summary {
+            let plan = HomePlanPresentation(evidence: evidence, evaluation: evaluation, selectedDay: nil, forecast: forecast)
+            let selected = try XCTUnwrap(plan.naps.first)
+            return ScopedSleepGuidance.Request(plan: plan, evidence: evidence, profile: profile, event: selected).summary
+        }
+
+        let original = try summary()
+        XCTAssertEqual(original.label, "Recorded nap")
+        XCTAssertEqual(original.value, .interval(start, end))
+        XCTAssertEqual(original.detail, "1h net sleep")
+        XCTAssertNil(original.badge)
+
+        evidence.sleeps[0] = .init(record: nap, source: .verifiedObservation)
+        let awakeBreak = SleepRecord(date: at(8, 12, 40), duration: 10, kind: .break, parentNapID: nap.id)
+        evidence.sleeps.append(.init(record: awakeBreak))
+        let verified = try summary()
+        XCTAssertEqual(verified.value, .interval(start, end))
+        XCTAssertEqual(verified.detail, "50m net sleep")
+        XCTAssertEqual(verified.badge, .verified)
+
+        let openBreak = SleepRecord(date: awakeBreak.date, duration: 0, kind: .break, parentNapID: nap.id, isOngoing: true)
+        evidence.sleeps[1] = .init(record: openBreak)
+        let unresolved = try summary()
+        XCTAssertEqual(unresolved.value, .interval(start, end))
+        XCTAssertEqual(unresolved.detail, "Net sleep unavailable")
+    }
+
+    func testBedtimeCoachSummaryUsesCurrentEstimateAndItsActualSource() {
+        let wake = wake(on: 8)
+        let evidence = LearningEvidenceSnapshot(records: [], wakeRecords: [wake])
+        let profile = ScopedSleepGuidance.Profile(TestPrivateDataStore())
+        let start = at(8, 18, 55)
+        let end = at(8, 19, 25)
+
+        func summary(source: SleepPlanningSource, at now: Date) -> ScopedSleepGuidance.Summary {
+            let forecast = HomePlanForecast(bedtime: .init(time: start, window: start...end, source: source))
+            let plan = HomePlanPresentation(evidence: evidence, evaluation: .init(now: now, calendar: calendar),
+                                            selectedDay: nil, forecast: forecast)
+            return ScopedSleepGuidance.Request(plan: plan, evidence: evidence, profile: profile, event: plan.bedtime).summary
+        }
+
+        let ageBased = summary(source: .ageGuidance, at: at(8, 17))
+        XCTAssertEqual(ageBased.label, "Suggested bedtime window")
+        XCTAssertEqual(ageBased.value, .interval(start, end))
+        XCTAssertEqual(ageBased.badge, .forecast(.ageGuidance))
+        XCTAssertEqual(ageBased.basis, "Based on age guidance.")
+        XCTAssertNil(ageBased.detail)
+
+        let recordBased = summary(source: .recordedEstimate, at: at(8, 19))
+        XCTAssertEqual(recordBased.value, .interval(start, end))
+        XCTAssertEqual(recordBased.badge, .forecast(.recordedEstimate))
+        XCTAssertEqual(recordBased.basis, "Based on age guidance and the recorded sleep or wake.")
+
+        let expired = summary(source: .ageGuidance, at: at(8, 20))
+        XCTAssertEqual(expired.value, .message("Estimate unavailable"))
+        XCTAssertNil(expired.badge)
+    }
+
+    func testOngoingNightCoachUsesElapsedTimeAndEndGuidance() {
+        let start = at(8, 19, 5)
+        let night = SleepRecord(date: start, duration: 0, kind: .nightSleep, isOngoing: true)
+        let wake = wake(on: 8)
+        let evidence = LearningEvidenceSnapshot(records: [night], wakeRecords: [wake])
+        let profile = ScopedSleepGuidance.Profile(TestPrivateDataStore())
+        let evaluation = SleepEvaluation(now: at(8, 20, 31), calendar: calendar)
+        let plan = HomePlanPresentation(evidence: evidence, evaluation: evaluation, selectedDay: nil)
+        var active = plan.bedtime
+        XCTAssertEqual(active.recordID, night.id)
+        XCTAssertEqual(active.state, .active)
+        active.estimate = .init(time: at(8, 21), source: .ageGuidance)
+
+        let request = ScopedSleepGuidance.Request(plan: plan, evidence: evidence, profile: profile, event: active)
+        XCTAssertNil(request.selectedEstimate)
+        XCTAssertEqual(request.summary.label, "Night sleep started")
+        XCTAssertEqual(request.summary.value, .time(start))
+        XCTAssertEqual(request.summary.detail, "1h 26m elapsed since start")
+        XCTAssertEqual(request.summary.badge, .inProgress)
+        guard case .guidance(_, let nextStep) = DefaultInsightAgent().scopedGuidance(for: request) else {
+            return XCTFail("Expected guidance for the ongoing night.")
+        }
+        XCTAssertTrue(nextStep.contains("record the end"))
+
+        active.elapsed = nil
+        let unconfirmedElapsed = ScopedSleepGuidance.Request(plan: plan, evidence: evidence, profile: profile, event: active)
+        XCTAssertNil(unconfirmedElapsed.summary.detail)
+        XCTAssertEqual(unconfirmedElapsed.summary.value, .time(start))
+        XCTAssertEqual(unconfirmedElapsed.summary.badge, .inProgress)
+    }
+
     func testGreetingBoundariesUseTheDeviceCalendarRatherThanThePlanDate() {
         XCTAssertEqual(HomeGreeting.dayPart(at: at(8, 4, 59), calendar: calendar), .evening)
         XCTAssertEqual(HomeGreeting.dayPart(at: at(8, 5), calendar: calendar), .morning)

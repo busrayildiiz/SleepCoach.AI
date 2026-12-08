@@ -72,6 +72,145 @@ struct ScopedSleepGuidance {
         case unavailable
         case stale
     }
+
+    struct Summary {
+        enum Value: Equatable {
+            case time(Date)
+            case interval(Date, Date)
+            case duration(Int)
+            case message(String)
+        }
+
+        enum Badge: Equatable {
+            case forecast(SleepPlanningSource)
+            case verified
+            case inProgress
+            case endUnconfirmed
+
+            var label: String {
+                switch self {
+                case .verified: return String(localized: "Verified")
+                case .inProgress: return String(localized: "In progress")
+                case .endUnconfirmed: return String(localized: "End unconfirmed")
+                case .forecast(let source):
+                    switch source {
+                    case .ageGuidance: return String(localized: "Age-based")
+                    case .recordedEstimate: return String(localized: "Age and records")
+                    case .activityEstimate: return String(localized: "Age and current sleep")
+                    case .routine: return String(localized: "Routine-based")
+                    case .recorded, .currentActivity: return String(localized: "Estimate")
+                    }
+                }
+            }
+        }
+
+        let label: String
+        let value: Value
+        var detail: String? = nil
+        var badge: Badge? = nil
+        let basis: String
+    }
+}
+
+extension ScopedSleepGuidance.Request {
+    private typealias Summary = ScopedSleepGuidance.Summary
+
+    var selectedEstimate: HomePlanForecast.Estimate? {
+        guard let event, event.state == .expected, event.recordID == nil, let estimate = event.estimate,
+              [.ageGuidance, .recordedEstimate, .activityEstimate, .routine].contains(estimate.source),
+              estimate.time.timeIntervalSinceReferenceDate.isFinite else { return nil }
+        if let window = estimate.window {
+            guard window.lowerBound.timeIntervalSinceReferenceDate.isFinite,
+                  window.upperBound.timeIntervalSinceReferenceDate.isFinite,
+                  window.upperBound >= plan.now else { return nil }
+        } else if estimate.time < plan.now {
+            return nil
+        }
+        return estimate
+    }
+
+    var summary: ScopedSleepGuidance.Summary {
+        guard let event else { return daySummary }
+        switch event.state {
+        case .expected:
+            return forecastSummary(for: event.kind)
+        case .missing:
+            let label = event.kind == .wake ? String(localized: "Morning wake") : String(localized: "Sleep record")
+            return Summary(label: label, value: .message(String(localized: "Not recorded")),
+                           basis: String(localized: "No observed time is available for this selection."))
+        case .active, .review:
+            let started = event.kind == .night ? String(localized: "Night sleep started") : String(localized: "Nap started")
+            let value = event.start.map(Summary.Value.time) ?? .message(String(localized: "Start time unavailable"))
+            let isActive = event.state == .active
+            let elapsed = isActive ? event.elapsed.map { String(localized: "\(TimeFormat.minutes($0)) elapsed since start") } : nil
+            return Summary(label: started, value: value, detail: elapsed,
+                           badge: isActive ? .inProgress : .endUnconfirmed,
+                           basis: String(localized: "Based on the recorded start time."))
+        case .recorded:
+            return recordedSummary(for: event)
+        }
+    }
+
+    private func recordedSummary(for event: HomePlanPresentation.Event) -> Summary {
+        let label: String
+        switch event.kind {
+        case .nap: label = String(localized: "Recorded nap")
+        case .night: label = String(localized: "Recorded night sleep")
+        case .wake: label = String(localized: "Recorded morning wake")
+        }
+        guard let start = event.start else {
+            return Summary(label: label, value: .message(String(localized: "Start time unavailable")),
+                           basis: String(localized: "No observed time is available for this selection."))
+        }
+        let verified: Summary.Badge? = event.verified ? .verified : nil
+        if event.kind == .wake {
+            return Summary(label: label, value: .time(start), badge: verified,
+                           basis: String(localized: "Based on the recorded morning wake."))
+        }
+        guard let end = event.end else {
+            return Summary(label: label, value: .time(start), badge: .endUnconfirmed,
+                           basis: String(localized: "Based on the recorded start time."))
+        }
+        let net = event.minutes.map { String(localized: "\(TimeFormat.minutes($0)) net sleep") }
+        let basis = net == nil ? String(localized: "Based on the recorded start and end times.") :
+            String(localized: "Based on recorded sleep times and any recorded awake breaks.")
+        return Summary(label: label, value: .interval(start, end),
+                       detail: net ?? String(localized: "Net sleep unavailable"), badge: verified, basis: basis)
+    }
+
+    private func forecastSummary(for kind: HomePlanPresentation.Kind) -> Summary {
+        let estimate = selectedEstimate
+        let label: String
+        switch kind {
+        case .night: label = estimate?.window == nil ? String(localized: "Suggested bedtime") : String(localized: "Suggested bedtime window")
+        case .nap: label = estimate?.window == nil ? String(localized: "Suggested nap time") : String(localized: "Suggested nap window")
+        case .wake: label = estimate?.window == nil ? String(localized: "Expected wake time") : String(localized: "Expected wake window")
+        }
+        guard let estimate else {
+            return Summary(label: label, value: .message(String(localized: "Estimate unavailable")),
+                           basis: String(localized: "No current estimate is available for this selection."))
+        }
+        let value = estimate.window.map { Summary.Value.interval($0.lowerBound, $0.upperBound) } ?? .time(estimate.time)
+        let basis: String
+        switch estimate.source {
+        case .ageGuidance: basis = String(localized: "Based on age guidance.")
+        case .recordedEstimate: basis = String(localized: "Based on age guidance and the recorded sleep or wake.")
+        case .activityEstimate: basis = String(localized: "Based on age guidance and the current sleep.")
+        case .routine: basis = String(localized: "Based on the saved sleep routine.")
+        case .recorded, .currentActivity: basis = String(localized: "Based on the current planning estimate.")
+        }
+        return Summary(label: label, value: value, badge: .forecast(estimate.source), basis: basis)
+    }
+
+    private var daySummary: Summary {
+        let overview = plan.overview
+        let label = overview.includesElapsedSleep ? String(localized: "Recorded sleep so far") : String(localized: "Recorded sleep")
+        let value = overview.recordedMinutes.map(Summary.Value.duration) ?? .message(String(localized: "Total unavailable"))
+        let hasObservations = overview.wake != nil || overview.napCount > 0 || overview.hasNight
+        return Summary(label: label, value: value, basis: hasObservations
+            ? String(localized: "Based on the observations recorded for this sleep day.")
+            : String(localized: "No sleep or wake observations are available for this day."))
+    }
 }
 
 extension InsightAgentProtocol {
@@ -81,7 +220,7 @@ extension InsightAgentProtocol {
         let plan = request.plan
         guard plan.readable else { return .unavailable }
         guard let event = request.event else { return dayGuidance(plan.overview) }
-        if plan.isMissingNightContext(.event(event.id)) {
+        if event.recordID == nil, plan.isMissingNightContext(.event(event.id)) {
             let context: String
             if let minutes = plan.overview.recordedMinutes {
                 let total = TimeFormat.minutes(minutes)
@@ -94,7 +233,7 @@ extension InsightAgentProtocol {
             return .guidance(interpretation: context,
                 nextStep: String(localized: "Record the night’s actual start if you observed it. If the night has ended, add the end you observed too."))
         }
-        if let estimate = event.estimate {
+        if let estimate = request.selectedEstimate {
             let context: String
             switch estimate.source {
             case .recordedEstimate:
@@ -165,7 +304,7 @@ extension InsightAgentProtocol {
         }
         return .guidance(
             interpretation: String(localized: "This nap contributed \(net) of recorded sleep. Its observed end anchors the following awake stretch within this day."),
-            nextStep: String(localized: "Use the end when reviewing what happened before the following sleep. Record the actual start as you observe it.")
+            nextStep: String(localized: "Use this nap’s recorded end to review the following awake stretch in Day Detail.")
         )
     }
 

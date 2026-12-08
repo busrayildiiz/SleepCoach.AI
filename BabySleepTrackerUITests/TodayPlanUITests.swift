@@ -927,11 +927,12 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Expected bedtime · Today"].exists)
             let estimate = app.staticTexts["home.coach.estimateTime"]
             XCTAssertTrue(estimate.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts["home.coach.summaryLabel"].label, "Suggested bedtime window")
             XCTAssertEqual(estimate.label, "18:55–19:25")
             XCTAssertEqual(app.staticTexts["home.coach.estimateSource"].label, "Age-based")
-            XCTAssertTrue(app.staticTexts["A gentle guide for this evening"].exists)
+            let interpretation = app.staticTexts["A gentle guide for this evening"]
             let nextStep = app.staticTexts["Your next step"]
-            XCTAssertTrue(nextStep.exists)
+            let basis = app.staticTexts["home.coach.basis"]
 
             assertCoachSheetDocked(in: app)
             let done = app.buttons["home.coach.done"]
@@ -940,17 +941,27 @@ final class TodayPlanUITests: XCTestCase {
             if long && app.windows.firstMatch.frame.height >= 750 {
                 XCTAssertLessThan(close.frame.minY, try XCTUnwrap(shortLightTop))
             }
+            if !long && !large {
+                let explanation = app.staticTexts.matching(
+                    NSPredicate(format: "label BEGINSWITH %@", "The estimated window is a planning reference")).firstMatch
+                assertCoachSectionOrder([title, estimate, interpretation, explanation, nextStep, basis, done])
+            }
 
             let name = large ? "dark-large-text" : long ? "light-long" : dark ? "dark" : "light"
             capture("bedtime-coach-\(name)", app: app)
             let scroll = app.scrollViews["home.coach.scroll"]
             if long || large {
                 XCTAssertTrue(scroll.isHittable)
-                let initialY = nextStep.frame.minY
+                let initialY = nextStep.exists ? nextStep.frame.minY : CGFloat.infinity
                 let closeY = close.frame.minY
                 let doneY = done.frame.maxY
                 scroll.swipeUp()
+                for _ in 0..<5 where !basis.exists || basis.frame.maxY > scroll.frame.maxY {
+                    scroll.swipeUp()
+                }
+                XCTAssertTrue(nextStep.exists)
                 XCTAssertLessThan(nextStep.frame.minY, initialY)
+                XCTAssertLessThanOrEqual(basis.frame.maxY, scroll.frame.maxY + 2)
                 XCTAssertTrue(close.isHittable && done.isHittable)
                 XCTAssertEqual(close.frame.minY, closeY, accuracy: 2)
                 XCTAssertEqual(done.frame.maxY, doneY, accuracy: 2)
@@ -958,11 +969,82 @@ final class TodayPlanUITests: XCTestCase {
             } else {
                 XCTAssertFalse(scroll.exists)
             }
+            XCTAssertEqual(basis.label, "Based on age guidance.")
             (large ? close : done).tap()
             waitForDismissal(title)
             XCTAssertEqual(date.label, selectedDay)
             XCTAssertTrue(coach.label.contains("See coach guidance for bedtime"))
             app.terminate()
+        }
+    }
+
+    func testRecordedNapCoachShowsSelectedTimesAndNetSleepInBothAppearances() {
+        for dark in [false, true] {
+            let app = launch("coach-bedtime", dark: dark)
+            let date = app.buttons["home.plan.date"]
+            let selectedDay = date.label
+            let nap = event("record:\(parentID)", app: app)
+            let home = TestScrollViewport.home(app)
+            home.tap(nap)
+            home.tap(app.buttons["home.plan.coach"])
+
+            let title = app.staticTexts["About this nap"]
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Nap 1 · Today"].exists)
+            let interval = app.staticTexts["home.coach.summaryValue"]
+            XCTAssertTrue(interval.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts["home.coach.summaryLabel"].label, "Recorded nap")
+            XCTAssertEqual(interval.label, "12:25–13:25")
+            XCTAssertEqual(app.staticTexts["home.coach.summaryDetail"].label, "1h net sleep")
+            XCTAssertFalse(app.staticTexts["home.coach.summaryStatus"].exists)
+            XCTAssertFalse(app.staticTexts["home.coach.estimateSource"].exists)
+            XCTAssertFalse(app.staticTexts["home.coach.estimateTime"].exists)
+
+            let interpretation = app.staticTexts["What this nap shows"]
+            let explanation = app.staticTexts.matching(
+                NSPredicate(format: "label BEGINSWITH %@", "This nap contributed 1h of recorded sleep.")).firstMatch
+            let nextStep = app.staticTexts["Your next step"]
+            let basis = app.staticTexts["home.coach.basis"]
+            XCTAssertEqual(basis.label, "Based on recorded sleep times and any recorded awake breaks.")
+            let done = app.buttons["home.coach.done"]
+            assertCoachSheetDocked(in: app)
+            assertCoachSectionOrder([title, interval, interpretation, explanation, nextStep, basis, done])
+            capture(dark ? "recorded-nap-coach-dark" : "recorded-nap-coach-light", app: app)
+            done.tap()
+            waitForDismissal(title)
+            XCTAssertEqual(date.label, selectedDay)
+            XCTAssertTrue(nap.isSelected)
+            app.terminate()
+        }
+    }
+
+    func testOngoingNightCoachShowsElapsedAndGuidesRecordingTheEnd() {
+        let app = launch("night-before-midnight")
+        let status = app.staticTexts["home.plan.status"]
+        let active = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Sleeping now · Night sleep"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [active], timeout: 5), .completed)
+        TestScrollViewport.home(app).tap(app.buttons["home.plan.coach"])
+        XCTAssertTrue(app.staticTexts["About this night"].waitForExistence(timeout: 5))
+        let time = app.staticTexts["home.coach.summaryValue"]
+        XCTAssertTrue(time.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["home.coach.summaryLabel"].label, "Night sleep started")
+        XCTAssertEqual(time.label, "19:05")
+        XCTAssertEqual(app.staticTexts["home.coach.summaryDetail"].label, "1h 26m elapsed since start")
+        XCTAssertEqual(app.staticTexts["home.coach.summaryStatus"].label, "In progress")
+        XCTAssertFalse(app.staticTexts["home.coach.estimateSource"].exists)
+        XCTAssertTrue(app.staticTexts["This night is in progress"].exists)
+        XCTAssertTrue(app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "record the end when your baby wakes")).firstMatch.exists)
+        XCTAssertEqual(app.staticTexts["home.coach.basis"].label, "Based on the recorded start time.")
+    }
+
+    private func assertCoachSectionOrder(_ elements: [XCUIElement], file: StaticString = #filePath, line: UInt = #line) {
+        for element in elements {
+            XCTAssertTrue(element.exists, element.debugDescription, file: file, line: line)
+        }
+        for (above, below) in zip(elements, elements.dropFirst()) {
+            XCTAssertLessThan(above.frame.minY, below.frame.minY, file: file, line: line)
         }
     }
 
