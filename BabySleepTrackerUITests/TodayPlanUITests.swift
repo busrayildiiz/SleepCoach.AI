@@ -9,17 +9,20 @@ final class TodayPlanUITests: XCTestCase {
     private let wakeID = "66666666-6666-6666-6666-666666666666"
 
     private func launch(_ scenario: String, dark: Bool = false, large: Bool = false,
-                        recordUpdateResumeNotification: String? = nil) -> XCUIApplication {
+                        recordUpdateResumeNotification: String? = nil, arcReferenceNow: Date? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM agent.
         app.launchEnvironment["TODAY_PLAN_UI_TESTS"] = "1"
         app.launchEnvironment["TODAY_PLAN_SCENARIO"] = scenario
         app.launchEnvironment["TODAY_PLAN_UPDATE_RESUME_NOTIFICATION"] = recordUpdateResumeNotification
+        if let arcReferenceNow {
+            app.launchEnvironment["TODAY_PLAN_ARC_REFERENCE_NOW"] = String(arcReferenceNow.timeIntervalSince1970)
+        }
         if dark { app.launchEnvironment["TODAY_PLAN_DARK"] = "1" }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
-        if !["empty", "missing-night", "historical-empty"].contains(scenario) {
+        if !["empty", "missing-night", "historical-empty", "nap-without-bedtime"].contains(scenario) {
             XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
         }
         XCTAssertTrue(app.staticTexts["home.plan.status"].waitForExistence(timeout: 5))
@@ -238,7 +241,7 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Needs a check"].waitForExistence(timeout: 5))
             XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Night sleep not recorded")
             XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "15:20")
-            XCTAssertTrue(app.staticTexts["Events in order · night start unknown"].exists)
+            XCTAssertEqual(app.staticTexts["home.plan.arc.order"].label, "Events in order · night start unknown · not to scale")
             XCTAssertFalse(app.buttons["home.wake.open"].exists)
             XCTAssertFalse(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].exists)
             let planDate = app.buttons["home.plan.date"].label
@@ -253,6 +256,125 @@ final class TodayPlanUITests: XCTestCase {
             capture("missing-night-\(theme)-overview", app: app)
             app.terminate()
         }
+    }
+
+    func testNapArcSurvivesAddingDeletingAndReaddingNightInBothAppearances() throws {
+        let calendar = Calendar.current
+        // Keep the scenario in the past for the real recording editor on any CI run.
+        let day = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: Date()))
+        let now = try XCTUnwrap(calendar.date(bySettingHour: 20, minute: 21, second: 0, of: day))
+        for dark in [false, true] {
+            let app = launch("nap-without-bedtime", dark: dark, arcReferenceNow: now)
+            let theme = dark ? "dark" : "light"
+            let planDate = app.buttons["home.plan.date"].label
+            assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
+            capture("nap-arc-no-night-\(theme)", app: app)
+
+            let nightID = addNight(to: day, in: app)
+            capture("nap-arc-night-added-\(theme)", app: app)
+            deleteNight(nightID, in: app)
+            assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
+            capture("nap-arc-night-deleted-\(theme)", app: app)
+
+            let home = TestScrollViewport.home(app)
+            home.tap(event("record:\(parentID)", app: app))
+            home.tap(app.buttons["home.plan.editNap"])
+            let napEditor = app.navigationBars["Edit Nap"]
+            XCTAssertTrue(napEditor.waitForExistence(timeout: 5))
+            app.buttons["recording.cancel"].tap()
+            waitForDismissal(napEditor)
+            home.tap(app.buttons["home.plan.coach"])
+            let napCoach = app.staticTexts["About this nap"]
+            XCTAssertTrue(napCoach.waitForExistence(timeout: 5))
+            app.buttons["home.coach.close"].tap()
+            waitForDismissal(napCoach)
+
+            app.launchEnvironment["TODAY_PLAN_RESET"] = "0"
+            app.terminate()
+            app.launch()
+            assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
+            capture("nap-arc-night-deleted-relaunch-\(theme)", app: app)
+
+            let replacement = addNight(to: day, in: app)
+            XCTAssertNotEqual(replacement, nightID)
+            XCTAssertEqual(app.buttons["home.plan.date"].label, planDate)
+            capture("nap-arc-night-readded-\(theme)", app: app)
+            app.terminate()
+        }
+    }
+
+    private func assertNapArcWithoutBedtime(in app: XCUIApplication, dateLabel: String) {
+        let nap = event("record:\(parentID)", app: app)
+        XCTAssertTrue(nap.waitForExistence(timeout: 5))
+        let date = app.buttons["home.plan.date"]
+        reveal(date, app: app)
+        XCTAssertEqual(date.label, dateLabel)
+        XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Awake now")
+        XCTAssertEqual(app.staticTexts["home.plan.arc.order"].label, "Events in order · not to scale")
+        XCTAssertTrue(nap.label.contains("Nap 1, 12:25–13:25"), nap.label)
+        XCTAssertEqual(nap.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 3)
+        XCTAssertTrue(event("record:\(wakeID)", app: app).label.contains("08:30"))
+        let bedtime = event("bedtime", app: app)
+        XCTAssertTrue(bedtime.exists && bedtime.isHittable && bedtime.isEnabled)
+        XCTAssertTrue(bedtime.label.contains("Not recorded, Tap to add"), bedtime.label)
+        XCTAssertTrue(app.buttons["home.plan.addNap"].exists)
+    }
+
+    private func addNight(to day: Date, in app: XCUIApplication) -> String {
+        TestScrollViewport.home(app).tap(event("bedtime", app: app))
+        let editor = app.navigationBars["Record Night Sleep"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        let formatter = DateFormatter()
+        formatter.dateFormat = "d MMM yyyy"
+        let recordDate = app.buttons["recording.date.edit"].value as? String
+        XCTAssertEqual(recordDate, formatter.string(from: day))
+
+        for (endpoint, hour) in [("start", 19), ("end", 20)] {
+            app.buttons["recording.\(endpoint).edit"].tap()
+            let picker = app.datePickers["recording.\(endpoint).time"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            let wheels = picker.pickerWheels
+            let isTwelveHour = wheels.count == 3
+            wheels.element(boundBy: 0).adjust(toPickerWheelValue: String(isTwelveHour ? hour - 12 : hour))
+            wheels.element(boundBy: 1).adjust(toPickerWheelValue: "00")
+            if isTwelveHour { wheels.element(boundBy: 2).adjust(toPickerWheelValue: "PM") }
+            app.buttons["recording.time.done"].tap()
+            waitForDismissal(picker)
+        }
+        let confirmation = app.buttons["recording.backfill.confirm"]
+        if !confirmation.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(confirmation.isEnabled)
+        confirmation.tap()
+        app.buttons["recording.save"].tap()
+        waitForDismissal(editor)
+        dismissSavedPlanUpdate(in: app)
+
+        reveal(app.buttons["home.plan.date"], app: app)
+        let prefix = "home.plan.event.record:"
+        let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                     prefix, "Night sleep, 19:00–20:00")).firstMatch
+        XCTAssertTrue(saved.exists)
+        XCTAssertFalse(event("bedtime", app: app).exists)
+        XCTAssertFalse(app.staticTexts["home.plan.arc.order"].exists)
+        let nap = event("record:\(parentID)", app: app)
+        XCTAssertTrue(nap.label.contains("Nap 1, 12:25–13:25"), nap.label)
+        return String(saved.identifier.dropFirst(prefix.count))
+    }
+
+    private func deleteNight(_ recordID: String, in app: XCUIApplication) {
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
+        let detail = app.navigationBars["Day detail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        let record = app.descendants(matching: .any)["history.sleep.record.\(recordID)"].firstMatch
+        TestScrollViewport.dayDetail(app).reveal(record)
+        record.press(forDuration: 0.6)
+        let delete = app.buttons["Delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        dismissSavedPlanUpdate(in: app)
+        waitForDismissal(record)
+        detail.buttons["Done"].tap()
+        waitForDismissal(detail)
     }
 
     func testMissingNightAccessibilityKeepsItsActionsAndRecordedEventsReachable() {

@@ -12,41 +12,20 @@ struct HomePlanArc: View {
     private var usesShortArc: Bool { plan.isEmptyDay && dynamicType.isAccessibilitySize }
     private var arcHeight: CGFloat { usesShortArc ? 54 : 98 }
     private let endpointRadius: CGFloat = 23
-    private var usesEventOrder: Bool { plan.needsNightRecord }
-    private var orderedNaps: [HomePlanPresentation.Event] { plan.naps.filter { $0.state == .recorded } }
-
-    private func orderFraction(_ index: Int) -> Double {
-        0.06 + 0.88 * (Double(index) + 0.5) / Double(orderedNaps.count)
-    }
-
-    private var labels: [HomePlanPresentation.Event] { plan.naps + plan.otherNights }
-
-    private var labelPositions: [Double?] {
-        if usesEventOrder {
-            return labels.map { event in orderedNaps.firstIndex { $0.id == event.id }.map(orderFraction) }
-        }
-        return labels.map { event in
-            guard let start = event.start else { return nil }
-            let end = displayEnd(event) ?? start
-            return fraction(at: start.addingTimeInterval(end.timeIntervalSince(start) / 2))
-        }
-    }
-
-    private var plotNap: Bool {
-        guard let next = plan.nextNap?.start, let fraction = fraction(at: next) else { return false }
-        return (0.08...0.92).contains(fraction)
-    }
 
     var body: some View {
+        let layout = HomePlanArcLayout(plan: plan)
+        let prediction = (plan.nextNap?.start).flatMap { layout.fraction(at: $0) }
+            .flatMap { (0.08...0.92).contains($0) ? $0 : nil }
         Group {
             if dynamicType.isAccessibilitySize && !plan.isEmptyDay {
-                accessibleEvents
+                accessibleEvents(layout, prediction: prediction)
             } else {
                 VStack(spacing: 0) {
-                    HomeArcLabels(times: labelPositions) {
-                        ForEach(labels) { event in napLabel(event) }
+                    HomeArcLabels(times: layout.markers.map(\.center)) {
+                        ForEach(layout.markers, id: \.event.id) { marker in napLabel(marker.event) }
                     }
-                    orbit
+                    orbit(layout, prediction: prediction)
                     endpointCaptions
                     if usesShortArc {
                         HomePlanFocus(copy: copy, selection: selection).padding(.top, 8)
@@ -58,10 +37,10 @@ struct HomePlanArc: View {
                             .multilineTextAlignment(.center)
                             .padding(.top, 6)
                     }
-                    if let next = plan.nextNap, !plotNap { flowEvent(next) }
-                    if usesEventOrder {
+                    if let next = plan.nextNap, prediction == nil { flowEvent(next) }
+                    if layout.usesEventOrder {
                         orderCaption
-                    } else if plan.domain == nil && !plan.isEmptyDay {
+                    } else if layout.domain == nil && !plan.isEmptyDay {
                         Text(plan.wake.start == nil ? "A recorded morning wake is needed for the time scale."
                              : "The time scale is pending a valid bedtime.")
                             .homeFont(11, relativeTo: .caption)
@@ -77,23 +56,25 @@ struct HomePlanArc: View {
     }
 
     private var orderCaption: some View {
-        Text("Events in order · night start unknown")
+        Text(plan.needsNightRecord && plan.bedtime.start == nil ? "Events in order · night start unknown · not to scale"
+             : "Events in order · not to scale")
             .homeFont(11, relativeTo: .caption)
             .foregroundStyle(HomeColor.muted)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.top, 4)
             .accessibilitySortPriority(-2)
+            .accessibilityIdentifier("home.plan.arc.order")
     }
 
-    private var orbit: some View {
+    private func orbit(_ layout: HomePlanArcLayout, prediction: Double?) -> some View {
         ZStack(alignment: .top) {
             GeometryReader { geometry in
                 let curve = HomeArcCurve(width: geometry.size.width, endpointInset: endpointRadius, height: arcHeight)
-                track(curve)
-                if plotNap, let next = plan.nextNap, let start = next.start, let fraction = fraction(at: start) {
+                track(curve, layout: layout, prediction: prediction)
+                if let next = plan.nextNap, let prediction {
                     forecastMarker(next)
-                        .position(curve.point(at: fraction))
+                        .position(curve.point(at: prediction))
                 }
             }
             .frame(height: arcHeight + 22)
@@ -118,36 +99,25 @@ struct HomePlanArc: View {
     }
 
     @ViewBuilder
-    private func track(_ curve: HomeArcCurve) -> some View {
-        let scaled = plan.domain != nil
+    private func track(_ curve: HomeArcCurve, layout: HomePlanArcLayout, prediction: Double?) -> some View {
+        let solid = layout.domain != nil || layout.usesEventOrder || plan.isEmptyHistoricalDay
         ZStack {
             curve.path(from: 0, to: 1)
-                .stroke(HomeColor.track, style: StrokeStyle(lineWidth: 2, lineCap: .round,
-                                                           dash: scaled || usesEventOrder || plan.isEmptyHistoricalDay ? [] : [3, 5]))
-            if usesEventOrder {
-                ForEach(Array(orderedNaps.enumerated()), id: \.element.id) { index, _ in
-                    let center = orderFraction(index)
-                    let halfWidth = min(0.055, 0.20 / Double(orderedNaps.count))
-                    curve.path(from: center - halfWidth, to: center + halfWidth)
+                .stroke(HomeColor.track, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: solid ? [] : [3, 5]))
+            ForEach(layout.markers, id: \.event.id) { marker in
+                if let segment = marker.segment {
+                    curve.path(from: segment.lowerBound, to: segment.upperBound)
                         .stroke(HomeColor.ribbon, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                 }
-            } else if scaled {
-                ForEach(plan.naps) { event in
-                    if let start = event.start, let end = displayEnd(event),
-                       let from = fraction(at: start), let to = fraction(at: end), to > from {
-                        curve.path(from: from, to: to)
-                            .stroke(HomeColor.ribbon, style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                    }
-                }
-                if !plan.isHistorical, plan.assessment.active == nil, plan.assessment.anchor != nil,
-                   let now = fraction(at: plan.now), (0.04...0.96).contains(now),
-                   !plotNap || plan.nextNap?.start.flatMap(fraction(at:)).map({ abs($0 - now) > 0.06 }) == true {
-                    Circle()
-                        .fill(HomeColor.accent)
-                        .overlay { Circle().strokeBorder(HomeColor.card, lineWidth: 2) }
-                        .frame(width: 10, height: 10)
-                        .position(curve.point(at: now))
-                }
+            }
+            if !plan.isHistorical, plan.assessment.active == nil, plan.assessment.anchor != nil,
+               let now = layout.fraction(at: plan.now), (0.04...0.96).contains(now),
+               prediction.map({ abs($0 - now) > 0.06 }) ?? true {
+                Circle()
+                    .fill(HomeColor.accent)
+                    .overlay { Circle().strokeBorder(HomeColor.card, lineWidth: 2) }
+                    .frame(width: 10, height: 10)
+                    .position(curve.point(at: now))
             }
         }
         .accessibilityHidden(true)
@@ -182,6 +152,8 @@ struct HomePlanArc: View {
             HomeArt.bedtimePlanned.image(size: 44)
                 .mask { HomeArt.bedtime.image(size: 44) }
                 .opacity(0.58)
+        } else if event.state == .missing {
+            HomeArt.bedtime.image(size: 44).opacity(0.55)
         } else {
             HomeArt.bedtime.image(size: 44)
                 .opacity(event.recordID == nil && !selected ? (event.state == .expected ? 0.72 : 0.55) : 1)
@@ -207,7 +179,7 @@ struct HomePlanArc: View {
                 if status != time {
                     Text(status)
                         .homeFont(12, relativeTo: .footnote)
-                        .foregroundStyle(plan.isEmptyHistoricalDay ? HomeColor.accent : HomeColor.muted)
+                        .foregroundStyle(status == String(localized: "Tap to add") ? HomeColor.accent : HomeColor.muted)
                 }
             }
             .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
@@ -220,7 +192,7 @@ struct HomePlanArc: View {
     }
 
     private func openEndpoint(_ event: HomePlanPresentation.Event) {
-        if let action = plan.emptyDayRecordingAction(for: event) { onAction(action) }
+        if let action = plan.recordingAction(forEndpoint: event) { onAction(action) }
         else { onSelect(event.id) }
     }
 
@@ -279,17 +251,18 @@ struct HomePlanArc: View {
             .opacity(selected ? 1 : 0.75)
     }
 
-    private var accessibleEvents: some View {
+    private func accessibleEvents(_ layout: HomePlanArcLayout, prediction: Double?) -> some View {
         VStack(spacing: 6) {
-            if plan.domain != nil || usesEventOrder {
+            if layout.domain != nil || layout.usesEventOrder {
                 GeometryReader { geometry in
-                    track(HomeArcCurve(width: geometry.size.width, endpointInset: endpointRadius, height: 50))
+                    track(HomeArcCurve(width: geometry.size.width, endpointInset: endpointRadius, height: 50),
+                          layout: layout, prediction: prediction)
                 }
                 .frame(height: 56)
             }
             ForEach(plan.events) { event in flowEvent(event) }
             HomePlanFocus(copy: copy, selection: selection).padding(.top, 8)
-            if usesEventOrder { orderCaption }
+            if layout.usesEventOrder { orderCaption }
         }
     }
 
@@ -297,7 +270,7 @@ struct HomePlanArc: View {
         let selected = selection == .event(event.id)
         let time = copy.interval(event)
         let status = copy.state(event)
-        return Button { onSelect(event.id) } label: {
+        return Button { openEndpoint(event) } label: {
             HStack(spacing: 9) {
                 switch event.kind {
                 case .wake, .night: endpointArt(event)
@@ -351,22 +324,13 @@ struct HomePlanArc: View {
         let label = time == status ? String(localized: "\(copy.title(event)), \(time)")
             : String(localized: "\(copy.title(event)), \(time), \(status)")
         let hint: LocalizedStringKey?
-        switch plan.emptyDayRecordingAction(for: event) {
+        switch plan.recordingAction(forEndpoint: event) {
         case .recordWake, .confirmWake: hint = "Opens the morning wake editor"
         case .recordNight: hint = "Opens the night sleep editor"
         default: hint = nil
         }
         return HomeEventAccessibility(label: label, selected: selection == .event(event.id), priority: priority,
                                       identifier: "home.plan.event.\(event.id)", hint: hint)
-    }
-
-    private func fraction(at date: Date) -> Double? {
-        guard let domain = plan.domain else { return nil }
-        return date.timeIntervalSince(domain.lowerBound) / domain.upperBound.timeIntervalSince(domain.lowerBound)
-    }
-
-    private func displayEnd(_ event: HomePlanPresentation.Event) -> Date? {
-        event.end ?? (event.state == .active && event.elapsed != nil ? plan.now : nil)
     }
 }
 

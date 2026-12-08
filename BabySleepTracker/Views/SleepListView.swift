@@ -299,7 +299,9 @@ struct SleepListView: View {
         case .addNap: activeSheet = .addSleep(editing: nil, defaultDate: Date())
         case .addHistoricalSleep: activeSheet = .addHistoricalSleep(.init(day: plan.day, calendar: plan.calendar))
         case .recordNight:
-            activeSheet = (plan.hasIncompleteNight || plan.isEmptyHistoricalDay) ? .backfillNight(day: plan.day, calendar: plan.calendar) :
+            let needsDatedEditor = plan.hasIncompleteNight || plan.isEmptyHistoricalDay ||
+                (!plan.isEmptyDay && plan.bedtime.state == .missing)
+            activeSheet = needsDatedEditor ? .backfillNight(day: plan.day, calendar: plan.calendar) :
                 .addNightSleep(defaultDate: Date())
         case .details(let day): openDetail(day, calendar: plan.calendar)
         case .recordWake:

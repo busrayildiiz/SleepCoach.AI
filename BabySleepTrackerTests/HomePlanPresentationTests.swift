@@ -102,6 +102,126 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertEqual(plan.bedtime.state, .expected)
     }
 
+    func testRecordedNapArcSurvivesAddingDeletingReloadingAndReaddingNight() throws {
+        let day = at(8, 0)
+        let now = at(8, 20, 21)
+        let wake = DailyWakeRecord(day: day, wakeTime: at(8, 8, 30))
+        let nap = SleepRecord(date: at(8, 12, 25), duration: 60, endDate: at(8, 13, 25))
+        let store = TestPrivateDataStore()
+        let sleeps = SleepRecordPersistence(defaults: store)
+        let wakes = DailyWakeRecordPersistence(defaults: store)
+        XCTAssertTrue(sleeps.save([nap]))
+        XCTAssertTrue(wakes.save([wake]))
+
+        func reload(forecast: HomePlanForecast = .init()) -> HomePlanPresentation {
+            let evidence = TrustedObservationAdapter(defaults: store).snapshot(calendar: calendar)
+            return .init(evidence: evidence, evaluation: .init(now: now, calendar: calendar),
+                         selectedDay: nil, forecast: forecast)
+        }
+
+        func addNight() throws -> UUID {
+            var draft = SleepRecordingDraft(defaultDate: day, now: now, backfillCalendar: calendar)
+            draft.start = at(8, 19)
+            draft.end = at(8, 20)
+            draft.confirmBackfilledNightTimes(now: now)
+            var submission = RecordingSubmission()
+            var savedID: UUID?
+            submission.submit(draft: draft, kind: .nightSleep, now: now, save: { record in
+                let result = BackfilledNightRecording(submitted: record, now: now, sleepPersistence: sleeps,
+                                                       wakePersistence: wakes).execute(linkMorningWake: false)
+                if result.succeeded { savedID = record.id }
+                return result.succeeded
+            }, dismiss: {})
+            return try XCTUnwrap(savedID)
+        }
+
+        func assertNap(in plan: HomePlanPresentation) throws -> ClosedRange<Double> {
+            let layout = HomePlanArcLayout(plan: plan)
+            XCTAssertEqual(layout.markers.count, 1)
+            let marker = try XCTUnwrap(layout.markers.first)
+            XCTAssertEqual(marker.event.recordID, nap.id)
+            XCTAssertEqual(marker.event.number, 1)
+            XCTAssertEqual(marker.event.start, nap.date)
+            XCTAssertEqual(marker.event.end, nap.endDate)
+            XCTAssertEqual(marker.event.minutes, 60)
+            let segment = try XCTUnwrap(marker.segment)
+            XCTAssertLessThan(segment.lowerBound, segment.upperBound)
+            XCTAssertEqual(try XCTUnwrap(marker.center), (segment.lowerBound + segment.upperBound) / 2, accuracy: 0.001)
+            let selection = HomePlanPresentation.Selection.event(marker.event.id)
+            XCTAssertEqual(plan.actions(for: selection), [.editNap(nap.id), .details(day)])
+            XCTAssertEqual(plan.coachEvent(for: selection)?.recordID, nap.id)
+            return segment
+        }
+
+        func assertMissingNight(in plan: HomePlanPresentation) throws -> ClosedRange<Double> {
+            XCTAssertFalse(plan.needsNightRecord, "Reproduce the ordinary awake plan without the special missing-night reminder.")
+            XCTAssertEqual(plan.bedtime.state, .missing)
+            XCTAssertNil(plan.bedtime.start)
+            XCTAssertEqual(plan.recordingAction(forEndpoint: plan.bedtime), .recordNight)
+            XCTAssertEqual(plan.actions(for: plan.defaultSelection), [.addNap])
+            let layout = HomePlanArcLayout(plan: plan)
+            XCTAssertNil(layout.domain)
+            XCTAssertTrue(layout.usesEventOrder)
+            XCTAssertEqual(try XCTUnwrap(layout.markers.first?.center), 0.5, accuracy: 0.001)
+            return try assertNap(in: plan)
+        }
+
+        let initial = try assertMissingNight(in: reload())
+        let firstNight = try addNight()
+        let added = reload()
+        XCTAssertEqual(added.bedtime.recordID, firstNight)
+        XCTAssertEqual(HomePlanArcLayout(plan: added).domain, wake.wakeTime...at(8, 19))
+        let scaled = try assertNap(in: added)
+        XCTAssertEqual(scaled.lowerBound, 235.0 / 630, accuracy: 0.001)
+        XCTAssertEqual(scaled.upperBound, 295.0 / 630, accuracy: 0.001)
+
+        XCTAssertTrue(sleeps.delete(ids: [firstNight]))
+        XCTAssertEqual(SleepRecordPersistence(defaults: store).load()?.map(\.id), [nap.id])
+        XCTAssertEqual(try assertMissingNight(in: reload()), initial)
+
+        let estimate = HomePlanForecast.Estimate(time: at(8, 21), window: at(8, 21)...at(8, 21, 30), source: .ageGuidance)
+        let estimated = reload(forecast: .init(bedtime: estimate))
+        XCTAssertEqual(estimated.bedtime.state, .expected)
+        XCTAssertEqual(estimated.bedtime.estimate, estimate)
+        XCTAssertNil(estimated.bedtime.recordID)
+        XCTAssertEqual(HomePlanArcLayout(plan: estimated).domain, wake.wakeTime...estimate.time)
+        _ = try assertNap(in: estimated)
+
+        let readded = try addNight()
+        XCTAssertNotEqual(readded, firstNight)
+        let restored = reload()
+        XCTAssertEqual(restored.bedtime.recordID, readded)
+        XCTAssertEqual(try assertNap(in: restored), scaled)
+    }
+
+    func testArcUsesEventOrderWhenBedtimeBoundaryWouldCutOffObservedSleep() throws {
+        let morning = wake(on: 8)
+        let earlierNight = SleepRecord(date: at(8, 12), duration: 60, kind: .nightSleep)
+        let nap = SleepRecord(date: at(8, 14), duration: 60)
+        let plan = plan(at: at(8, 17), records: [nap, earlierNight], wakes: [morning])
+        XCTAssertEqual(plan.bedtime.state, .recorded)
+        XCTAssertNotNil(plan.domain)
+        let layout = HomePlanArcLayout(plan: plan)
+        XCTAssertNil(layout.domain)
+        XCTAssertTrue(layout.usesEventOrder)
+        let marker = try XCTUnwrap(layout.markers.first)
+        XCTAssertEqual(marker.event.recordID, nap.id)
+        XCTAssertEqual(marker.event.end, at(8, 15))
+        XCTAssertNotNil(marker.segment)
+        XCTAssertEqual(try XCTUnwrap(marker.center), 0.5, accuracy: 0.001)
+    }
+
+    func testRoutineClockAloneDoesNotReplaceAddNapWithRecordNight() {
+        let morning = wake(on: 8)
+        let nap = SleepRecord(date: at(8, 18, 30), duration: 60)
+        let evaluation = SleepEvaluation(now: at(8, 20), calendar: calendar, routine: .init(wakeHour: 7, bedHour: 19))
+        let plan = HomePlanPresentation(evidence: .init(records: [nap], wakeRecords: [morning]),
+                                        evaluation: evaluation, selectedDay: nil)
+        XCTAssertFalse(plan.needsNightRecord)
+        XCTAssertEqual(plan.actions(for: plan.defaultSelection), [.addNap])
+        XCTAssertEqual(plan.recordingAction(forEndpoint: plan.bedtime), .recordNight)
+    }
+
     func testHistoryUsesItsOwnObservationsAndNeverInheritsTodaysForecast() {
         let historical = SleepRecord(date: at(7, 11), duration: 50)
         let active = SleepRecord(date: at(8, 11, 30), duration: 0, isOngoing: true)
@@ -127,15 +247,15 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertTrue(empty.isEmptyHistoricalDay)
         XCTAssertEqual(empty.assessment.active?.record.id, night.id)
         XCTAssertEqual(empty.actions(for: empty.defaultSelection), [.recordWake, .addHistoricalSleep])
-        XCTAssertEqual(empty.emptyDayRecordingAction(for: empty.wake), .recordWake)
-        XCTAssertEqual(empty.emptyDayRecordingAction(for: empty.bedtime), .recordNight)
+        XCTAssertEqual(empty.recordingAction(forEndpoint: empty.wake), .recordWake)
+        XCTAssertEqual(empty.recordingAction(forEndpoint: empty.bedtime), .recordNight)
         XCTAssertNil(empty.domain)
         XCTAssertNil(empty.overview.recordedMinutes)
 
         let overnight = plan(at: now, records: [night], wakes: [], day: at(7, 0))
         XCTAssertFalse(overnight.isEmptyHistoricalDay)
         XCTAssertEqual(overnight.bedtime.recordID, night.id)
-        XCTAssertNil(overnight.emptyDayRecordingAction(for: overnight.bedtime))
+        XCTAssertNil(overnight.recordingAction(forEndpoint: overnight.bedtime))
         let calendarToday = plan(at: now, records: [night], wakes: [], day: at(8, 0))
         XCTAssertFalse(calendarToday.isEmptyDay)
 
@@ -158,7 +278,7 @@ final class HomePlanPresentationTests: XCTestCase {
         let unreadable = HomePlanPresentation(evidence: .init(sleeps: [], wakes: [], storageIsReadable: false),
                                               evaluation: .init(now: now, calendar: calendar), selectedDay: emptyDay)
         XCTAssertFalse(unreadable.isEmptyDay)
-        XCTAssertNil(unreadable.emptyDayRecordingAction(for: unreadable.wake))
+        XCTAssertNil(unreadable.recordingAction(forEndpoint: unreadable.wake))
     }
 
     func testOvernightOwnsItsStartDayAcrossDaylightSavingAndKeepsItsWakeBoundaries() {
@@ -210,6 +330,9 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertEqual(plan.naps[0].state, .review)
         XCTAssertFalse(plan.overview.ongoingNap)
         XCTAssertNil(plan.overview.recordedMinutes)
+        let layout = HomePlanArcLayout(plan: plan)
+        XCTAssertTrue(layout.usesEventOrder)
+        XCTAssertNil(layout.markers.first?.segment)
     }
 
     func testMissingNightUsesObservedSleepDayAndKeepsActionsAndGuidanceScoped() throws {
@@ -244,6 +367,10 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertEqual(plan.defaultSelection, .now)
         XCTAssertEqual(plan.actions(for: .now), [.recordNight, .stillAwake])
         XCTAssertEqual(plan.actions(for: .event(plan.wake.id)), [.editWake(wake.id)])
+        let layout = HomePlanArcLayout(plan: plan)
+        XCTAssertTrue(layout.usesEventOrder)
+        XCTAssertEqual(layout.markers.map(\.event.recordID), [firstNap.id, secondNap.id])
+        XCTAssertEqual(layout.markers.compactMap(\.segment).count, 2)
 
         let nap = try XCTUnwrap(plan.naps.last)
         let selectedNap = HomePlanPresentation.Selection.event(nap.id)
@@ -285,6 +412,14 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertEqual(evening.assessment.dayBoundary, .missingNight(day))
         XCTAssertNil(evening.domain)
 
+        let currentEstimate = HomePlanForecast.Estimate(time: at(8, 20, 50), window: at(8, 20, 50)...at(8, 21, 20),
+                                                       source: .ageGuidance)
+        let estimatedEvening = HomePlanPresentation(evidence: evidence, evaluation: evening.evaluation, selectedDay: nil,
+                                                    forecast: .init(bedtime: currentEstimate))
+        XCTAssertEqual(estimatedEvening.bedtime.state, .expected)
+        XCTAssertEqual(estimatedEvening.bedtime.estimate, currentEstimate)
+        XCTAssertEqual(HomePlanArcLayout(plan: estimatedEvening).domain, observedWake.wakeTime...currentEstimate.time)
+
         let empty = HomePlanPresentation(evidence: .init(records: [], wakeRecords: []),
                                          evaluation: .init(now: at(9, 0, 18), calendar: calendar, routine: routine), selectedDay: nil)
         XCTAssertTrue(empty.isEmpty)
@@ -292,8 +427,8 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertEqual(empty.assessment.dayBoundary, .none)
         XCTAssertEqual(empty.defaultSelection, .event(empty.wake.id))
         XCTAssertEqual(empty.actions(for: empty.defaultSelection), [.recordWake, .addNap])
-        XCTAssertEqual(empty.emptyDayRecordingAction(for: empty.wake), .recordWake)
-        XCTAssertEqual(empty.emptyDayRecordingAction(for: empty.bedtime), .recordNight)
+        XCTAssertEqual(empty.recordingAction(forEndpoint: empty.wake), .recordWake)
+        XCTAssertEqual(empty.recordingAction(forEndpoint: empty.bedtime), .recordNight)
         XCTAssertEqual(empty.wake.state, .missing)
         XCTAssertEqual(empty.bedtime.state, .missing)
         XCTAssertNil(empty.domain)

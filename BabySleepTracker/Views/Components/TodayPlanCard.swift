@@ -415,6 +415,7 @@ struct HomePlanCopy {
             if plan.isEmptyHistoricalDay { return String(localized: "Tap to add") }
             if event.kind == .wake { return plan.hasWakeConflict ? String(localized: "Needs review") : String(localized: "Needs confirmation") }
             if plan.isEmptyToday { return String(localized: "Needs actual wake") }
+            if plan.recordingAction(forEndpoint: event) == .recordNight { return String(localized: "Tap to add") }
             if plan.hasIncompleteNight { return String(localized: "Start time missing") }
             return plan.isHistorical ? String(localized: "Not recorded") : String(localized: "Pending")
         }
@@ -601,7 +602,9 @@ private extension HomePlanPresentation.Action {
 enum TodayPlanUITestFixture {
     static var enabled: Bool { ProcessInfo.processInfo.environment["TODAY_PLAN_UI_TESTS"] == "1" }
     static var scenario: String { ProcessInfo.processInfo.environment["TODAY_PLAN_SCENARIO"] ?? "empty" }
-    static var showsTestBanner: Bool { enabled && !["empty", "missing-night", "historical-empty"].contains(scenario) }
+    static var showsTestBanner: Bool {
+        enabled && !["empty", "missing-night", "historical-empty", "nap-without-bedtime"].contains(scenario)
+    }
     @MainActor private static let updateCaptureObserver = NSObject()
     @MainActor private static var refreshAfterUpdateCapture: (@MainActor () -> Void)?
 
@@ -637,6 +640,11 @@ enum TodayPlanUITestFixture {
     static var now: Date {
         if scenario == "missing-night" { return missingNightReferenceTime }
         if let correctionNow = morningWakeCorrectionNow { return correctionNow }
+        if scenario == "nap-without-bedtime",
+           let reference = ProcessInfo.processInfo.environment["TODAY_PLAN_ARC_REFERENCE_NOW"],
+           let seconds = TimeInterval(reference) {
+            return Date(timeIntervalSince1970: seconds)
+        }
         if scenario == "historical-empty" {
             return Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 13, minute: 47))!
         }
@@ -669,6 +677,7 @@ enum TodayPlanUITestFixture {
         Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: now)!
     }
     static func prepare() {
+        guard ProcessInfo.processInfo.environment["TODAY_PLAN_RESET"] != "0" else { return }
         let defaults = UserDefaults.standard
         do { try SecureDataStore.shared.eraseAll() }
         catch { return }
@@ -697,6 +706,9 @@ enum TodayPlanUITestFixture {
             wakes = [DailyWakeRecord(id: wakeID, day: Calendar.current.startOfDay(for: now), wakeTime: at(7, 15))]
         }
         switch scenario {
+        case "nap-without-bedtime":
+            wakes = [DailyWakeRecord(id: wakeID, day: Calendar.current.startOfDay(for: now), wakeTime: at(8, 30))]
+            records = [SleepRecord(id: parentID, date: at(12, 25), duration: 60, createdAt: at(13, 25), endDate: at(13, 25))]
         case "approved-active", "approved-awake", "approved-bedtime", "approved-wake-near-bedtime":
             let firstNap = SleepRecord(id: historicalNapID, date: at(8, 35), duration: 64, createdAt: at(8, 35))
             let nextStart = scenario == "approved-active" ? at(11, 43) : at(14, 10)

@@ -79,7 +79,8 @@ struct HomePlanPresentation {
         }
     }
     var domain: ClosedRange<Date>? {
-        guard let start = wake.start, let end = bedtime.start, start < end else { return nil }
+        guard let start = wake.start, let end = bedtime.start, start < end,
+              end.timeIntervalSince(start).isFinite else { return nil }
         return start...end
     }
 
@@ -109,10 +110,14 @@ struct HomePlanPresentation {
         self.day = day
         today = currentDay
         let carriesCurrentNight = current?.kind == .nightSleep && state.active != nil
-        let showsCurrentForecast = day == currentDay && state.dayBoundary != .missingNight(day) &&
-            (calendar.isDate(day, inSameDayAs: now) || carriesCurrentNight)
-        var dayForecast = showsCurrentForecast ? forecast : .init()
-        if showsCurrentForecast, dayForecast.routineBedtime == nil, let routine = evaluation.routine {
+        let showsCurrentForecast = day == currentDay && (calendar.isDate(day, inSameDayAs: now) || carriesCurrentNight)
+        let missingNight = state.dayBoundary == .missingNight(day)
+        var dayForecast = showsCurrentForecast && !missingNight ? forecast : .init()
+        if showsCurrentForecast, missingNight, let estimate = forecast.bedtime,
+           estimate.time >= now || estimate.window.map({ $0.upperBound >= now }) == true {
+            dayForecast.bedtime = estimate
+        }
+        if showsCurrentForecast, !missingNight, dayForecast.routineBedtime == nil, let routine = evaluation.routine {
             dayForecast.routineBedtime = routine.bedtime(on: day, calendar: calendar)
         }
         self.forecast = dayForecast
@@ -198,8 +203,7 @@ struct HomePlanPresentation {
             defaultSelection = .now
         } else if isEmptyDay || state.dayBoundary == .morningWake {
             defaultSelection = .event(wake.id)
-        } else if (dayForecast.nextIsBedtime && bedtimeEstimate != nil) ||
-                    evaluation.routine?.bedtimeWindow(at: now, calendar: calendar) != nil {
+        } else if dayForecast.nextIsBedtime && bedtimeEstimate != nil {
             defaultSelection = .event(night.id)
         } else {
             defaultSelection = .now
@@ -228,12 +232,15 @@ struct HomePlanPresentation {
         return selection == .now ? nextNap : nil
     }
 
-    func emptyDayRecordingAction(for event: Event) -> Action? {
-        guard isEmptyDay else { return nil }
-        if event.id == wake.id {
+    func recordingAction(forEndpoint event: Event) -> Action? {
+        guard readable else { return nil }
+        if isEmptyDay, event.id == wake.id {
             return !isHistorical && assessment.dayBoundary == .morningWake ? .confirmWake : .recordWake
         }
-        return event.id == bedtime.id ? .recordNight : nil
+        guard event.id == bedtime.id else { return nil }
+        if isEmptyDay { return .recordNight }
+        guard event.state == .missing, actions(for: .event(event.id)).contains(.recordNight) else { return nil }
+        return .recordNight
     }
 
     func actions(for selection: Selection) -> [Action] {
@@ -277,6 +284,61 @@ struct HomePlanPresentation {
                   assessment.dayBoundary != .morningWake, !hasWakeConflict else { return [details] }
             return [.recordNight]
         }
+    }
+}
+
+/// Projects the same observed interval into both its ribbon and its label's anchor.
+struct HomePlanArcLayout {
+    struct Marker {
+        let event: HomePlanPresentation.Event
+        let center: Double?
+        let segment: ClosedRange<Double>?
+    }
+
+    let domain: ClosedRange<Date>?
+    let usesEventOrder: Bool
+    let markers: [Marker]
+
+    init(plan: HomePlanPresentation) {
+        let events = (plan.naps + plan.otherNights).sorted {
+            ($0.start ?? .distantFuture, $0.id) < ($1.start ?? .distantFuture, $1.id)
+        }
+        let intervals = events.map { event -> ClosedRange<Date>? in
+            let end = event.end ?? (event.state == .active && event.elapsed != nil ? plan.now : nil)
+            guard event.kind == .nap, let start = event.start, let end, end > start,
+                  end.timeIntervalSince(start).isFinite else { return nil }
+            return start...end
+        }
+        // If a boundary can't contain the observed naps, showing them in order keeps all observations visible.
+        let scale: ClosedRange<Date>? = plan.domain.flatMap { bounds in
+            intervals.compactMap { $0 }.allSatisfy { bounds.contains($0.lowerBound) && bounds.contains($0.upperBound) }
+                ? bounds : nil
+        }
+        domain = scale
+        usesEventOrder = scale == nil && (!events.isEmpty || plan.needsNightRecord)
+        markers = zip(events, intervals).enumerated().map { index, item in
+            let (event, interval) = item
+            if let scale {
+                let segment = interval.map { Self.fraction($0.lowerBound, in: scale)...Self.fraction($0.upperBound, in: scale) }
+                let center = segment.map { ($0.lowerBound + $0.upperBound) / 2 } ?? event.start.map {
+                    let end = event.end ?? (event.state == .active && event.elapsed != nil ? plan.now : $0)
+                    return Self.fraction($0.addingTimeInterval(end.timeIntervalSince($0) / 2), in: scale)
+                }
+                return Marker(event: event, center: center, segment: segment)
+            }
+
+            let step = 0.88 / Double(events.count)
+            let center = 0.06 + step * (Double(index) + 0.5)
+            let halfWidth = min(0.055, 0.20 / Double(events.count))
+            let segment = interval.map { _ in (center - halfWidth)...(center + halfWidth) }
+            return Marker(event: event, center: center, segment: segment)
+        }
+    }
+
+    func fraction(at date: Date) -> Double? { domain.map { Self.fraction(date, in: $0) } }
+
+    private static func fraction(_ date: Date, in domain: ClosedRange<Date>) -> Double {
+        date.timeIntervalSince(domain.lowerBound) / domain.upperBound.timeIntervalSince(domain.lowerBound)
     }
 }
 
