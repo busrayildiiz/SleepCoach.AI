@@ -1,4 +1,4 @@
-import Darwin
+import CoreFoundation
 import XCTest
 
 @MainActor
@@ -519,7 +519,10 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     private func captureRecordUpdateLoading(_ app: XCUIApplication, resumeNotification: String) {
-        defer { XCTAssertEqual(notify_post(resumeNotification), 0) }
+        defer {
+            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                                 CFNotificationName(rawValue: resumeNotification as CFString), nil, nil, true)
+        }
         waitForDismissal(app.navigationBars["Edit Morning Wake"])
         let progress = app.descendants(matching: .any)["home.update.progress"].firstMatch
         XCTAssertTrue(progress.waitForExistence(timeout: 5), app.debugDescription)

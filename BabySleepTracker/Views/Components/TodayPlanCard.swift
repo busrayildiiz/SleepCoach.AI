@@ -1,6 +1,6 @@
 import SwiftUI
 #if DEBUG && targetEnvironment(simulator)
-import Darwin
+import CoreFoundation
 #endif
 
 struct TodayPlanCard: View {
@@ -559,22 +559,25 @@ enum TodayPlanUITestFixture {
     static var enabled: Bool { ProcessInfo.processInfo.environment["TODAY_PLAN_UI_TESTS"] == "1" }
     static var scenario: String { ProcessInfo.processInfo.environment["TODAY_PLAN_SCENARIO"] ?? "empty" }
     static var showsTestBanner: Bool { enabled && !["empty", "missing-night", "historical-empty"].contains(scenario) }
-    @MainActor private static var waitingForUpdateCapture = false
+    @MainActor private static let updateCaptureObserver = NSObject()
+    @MainActor private static var refreshAfterUpdateCapture: (@MainActor () -> Void)?
 
     /// Lets the screenshot test capture the accepted save before the real refresh runs.
     @MainActor static func holdRefreshForScreenshot(then refresh: @escaping @MainActor () -> Void) -> Bool {
         guard enabled, let signal = ProcessInfo.processInfo.environment["TODAY_PLAN_UPDATE_RESUME_NOTIFICATION"] else { return false }
-        if waitingForUpdateCapture { return true }
-        var token: Int32 = 0
-        let status = notify_register_dispatch(signal, &token, .main) { token in
-            notify_cancel(token)
+        if refreshAfterUpdateCapture != nil { return true }
+        refreshAfterUpdateCapture = refresh
+        let observer = Unmanaged.passUnretained(updateCaptureObserver).toOpaque()
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), observer, { _, _, _, _, _ in
             Task { @MainActor in
-                waitingForUpdateCapture = false
-                refresh()
+                let observer = Unmanaged.passUnretained(updateCaptureObserver).toOpaque()
+                CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(), observer)
+                let refresh = refreshAfterUpdateCapture
+                refreshAfterUpdateCapture = nil
+                refresh?()
             }
-        }
-        waitingForUpdateCapture = status == 0
-        return waitingForUpdateCapture
+        }, signal as CFString, nil, .deliverImmediately)
+        return true
     }
 
     private static let correctionReferenceTime = Calendar.current.date(bySettingHour: 12, minute: 7, second: 0, of: Date())!
