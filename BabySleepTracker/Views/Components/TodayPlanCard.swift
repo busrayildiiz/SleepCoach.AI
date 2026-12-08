@@ -570,14 +570,18 @@ enum TodayPlanUITestFixture {
         let observer = Unmanaged.passUnretained(updateCaptureObserver).toOpaque()
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), observer, { _, _, _, _, _ in
             Task { @MainActor in
-                let observer = Unmanaged.passUnretained(updateCaptureObserver).toOpaque()
-                CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(), observer)
-                let refresh = refreshAfterUpdateCapture
-                refreshAfterUpdateCapture = nil
-                refresh?()
+                TodayPlanUITestFixture.finishUpdateCapture()
             }
         }, signal as CFString, nil, .deliverImmediately)
         return true
+    }
+
+    @MainActor private static func finishUpdateCapture() {
+        let observer = Unmanaged.passUnretained(updateCaptureObserver).toOpaque()
+        CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(), observer)
+        let refresh = refreshAfterUpdateCapture
+        refreshAfterUpdateCapture = nil
+        refresh?()
     }
 
     private static let correctionReferenceTime = Calendar.current.date(bySettingHour: 12, minute: 7, second: 0, of: Date())!
