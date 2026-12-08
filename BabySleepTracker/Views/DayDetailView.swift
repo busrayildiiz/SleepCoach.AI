@@ -163,10 +163,8 @@ struct DayDetailView: View {
                 // refresh this day, but cannot replace an active editor's retry state.
                 WakeTimeEditorView(correction: destination.draft, onSave: onWakeCorrectionSave)
             }
-            .sheet(item: $coach, onDismiss: { coachFocused = true }) { destination in
-                HomeCoachSheet(destination: destination, orchestrator: orchestrator) {
-                    coachRequest(day: destination.request.key.day, calendar: destination.request.key.calendar)
-                }
+            .homeCoachSheet(item: $coach, orchestrator: orchestrator, onDismiss: { coachFocused = true }) { key in
+                coachRequest(day: key.day, calendar: key.calendar)
             }
             .alert("Could not open morning wake", isPresented: $wakeCorrectionUnavailable) {
                 Button("OK", role: .cancel) { }

@@ -890,6 +890,7 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["About this nap"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["Your next step"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.descendants(matching: .any)["home.coach.estimate"].firstMatch.exists)
+            assertCoachSheetDocked(in: app)
             capture("selected-nap-coach-\(theme)", app: app)
             app.buttons["home.coach.close"].tap()
 
@@ -908,7 +909,8 @@ final class TodayPlanUITests: XCTestCase {
         }
     }
 
-    func testContextualBedtimeCoachFitsContentAndKeepsControlsReachable() {
+    func testContextualBedtimeCoachFitsContentAndKeepsControlsReachable() throws {
+        var shortLightTop: CGFloat?
         for (dark, large, long) in [(false, false, false), (true, false, false), (false, false, true), (true, true, false)] {
             let app = launch("coach-bedtime", dark: dark, large: large, longCoachGuidance: long)
             let date = app.buttons["home.plan.date"]
@@ -931,19 +933,13 @@ final class TodayPlanUITests: XCTestCase {
             let nextStep = app.staticTexts["Your next step"]
             XCTAssertTrue(nextStep.exists)
 
+            assertCoachSheetDocked(in: app)
             let done = app.buttons["home.coach.done"]
             let close = app.buttons["home.coach.close"]
-            let snug = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in
-                    done.isHittable && app.windows.firstMatch.frame.maxY - done.frame.maxY <= 72
-                },
-                object: done
-            )
-            XCTAssertEqual(XCTWaiter.wait(for: [snug], timeout: 5), .completed, app.debugDescription)
-            XCTAssertTrue(close.isHittable)
-            XCTAssertGreaterThanOrEqual(close.frame.height, 44)
-            XCTAssertGreaterThanOrEqual(done.frame.height, 44)
-            XCTAssertGreaterThanOrEqual(app.windows.firstMatch.frame.maxY - done.frame.maxY, 26)
+            if !dark && !long { shortLightTop = close.frame.minY }
+            if long && app.windows.firstMatch.frame.height >= 750 {
+                XCTAssertLessThan(close.frame.minY, try XCTUnwrap(shortLightTop))
+            }
 
             let name = large ? "dark-large-text" : long ? "light-long" : dark ? "dark" : "light"
             capture("bedtime-coach-\(name)", app: app)
@@ -951,9 +947,13 @@ final class TodayPlanUITests: XCTestCase {
             if long || large {
                 XCTAssertTrue(scroll.isHittable)
                 let initialY = nextStep.frame.minY
+                let closeY = close.frame.minY
+                let doneY = done.frame.maxY
                 scroll.swipeUp()
                 XCTAssertLessThan(nextStep.frame.minY, initialY)
                 XCTAssertTrue(close.isHittable && done.isHittable)
+                XCTAssertEqual(close.frame.minY, closeY, accuracy: 2)
+                XCTAssertEqual(done.frame.maxY, doneY, accuracy: 2)
                 capture("bedtime-coach-\(name)-scrolled", app: app)
             } else {
                 XCTAssertFalse(scroll.exists)
@@ -967,23 +967,52 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     func testRecordedWakeAndNightCoachKeepTheirOwnContextWithoutAnEstimate() {
-        let app = launch("completed-event-icons")
-        let date = app.buttons["home.plan.date"]
-        let selectedDay = date.label
-        let home = TestScrollViewport.home(app)
-        let selections = [(wakeID, "About this morning wake"), (completedNightID, "About this night")]
-        for (id, title) in selections {
-            home.tap(event("record:\(id)", app: app))
-            home.tap(app.buttons["home.plan.coach"])
-            let heading = app.staticTexts[title]
-            XCTAssertTrue(heading.waitForExistence(timeout: 5))
-            XCTAssertTrue(app.staticTexts["Your next step"].waitForExistence(timeout: 5))
-            XCTAssertFalse(app.descendants(matching: .any)["home.coach.estimate"].firstMatch.exists)
-            app.buttons["home.coach.done"].tap()
-            waitForDismissal(heading)
-            XCTAssertEqual(date.label, selectedDay)
-            XCTAssertTrue(event("record:\(id)", app: app).isSelected)
+        for dark in [false, true] {
+            let app = launch("completed-event-icons", dark: dark)
+            let date = app.buttons["home.plan.date"]
+            let selectedDay = date.label
+            let home = TestScrollViewport.home(app)
+            let selections = [(wakeID, "About this morning wake"), (completedNightID, "About this night")]
+            for (id, title) in selections {
+                home.tap(event("record:\(id)", app: app))
+                home.tap(app.buttons["home.plan.coach"])
+                let heading = app.staticTexts[title]
+                XCTAssertTrue(heading.waitForExistence(timeout: 5))
+                XCTAssertTrue(app.staticTexts["Your next step"].waitForExistence(timeout: 5))
+                XCTAssertFalse(app.descendants(matching: .any)["home.coach.estimate"].firstMatch.exists)
+                assertCoachSheetDocked(in: app)
+                if id == completedNightID {
+                    capture(dark ? "night-coach-docked-dark" : "night-coach-docked-light", app: app)
+                }
+                app.buttons["home.coach.done"].tap()
+                waitForDismissal(heading)
+                XCTAssertEqual(date.label, selectedDay)
+                XCTAssertTrue(event("record:\(id)", app: app).isSelected)
+            }
+            app.terminate()
         }
+    }
+
+    private func assertCoachSheetDocked(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch.frame
+        let sheet = app.descendants(matching: .any)["home.coach.sheet"].firstMatch
+        let close = app.buttons["home.coach.close"]
+        let done = app.buttons["home.coach.done"]
+        let fitted = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                guard sheet.exists, close.isHittable, done.isHittable else { return false }
+                let exposedHeight = sheet.frame.minY - window.minY
+                let topGap = close.frame.minY - sheet.frame.minY
+                let bottomGap = window.maxY - done.frame.maxY
+                return exposedHeight >= window.height * 0.16 && topGap <= 72 && (26...72).contains(bottomGap)
+            },
+            object: sheet
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [fitted], timeout: 5), .completed, app.debugDescription, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(close.frame.height, 44, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(done.frame.height, 44, file: file, line: line)
+        let homeDate = app.buttons["home.plan.date"]
+        XCTAssertFalse(homeDate.exists && homeDate.isHittable, file: file, line: line)
     }
 
     func testRecordedWakeNearBedtimeKeepsWakeActionsInBothAppearances() {

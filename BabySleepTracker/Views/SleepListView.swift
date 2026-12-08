@@ -161,10 +161,8 @@ struct SleepListView: View {
                 .environment(\.calendar, destination.calendar)
                 .environment(\.timeZone, destination.calendar.timeZone)
         }
-        .sheet(item: $coach, onDismiss: { restoreCoachFocus += 1 }) { destination in
-            HomeCoachSheet(destination: destination, orchestrator: orchestrator) {
-                refreshCoach(destination.request.key)
-            }
+        .homeCoachSheet(item: $coach, orchestrator: orchestrator, onDismiss: { restoreCoachFocus += 1 }) { key in
+            refreshCoach(key)
         }
         .alert("Record unavailable", isPresented: $unavailable) {
             Button("OK", role: .cancel) {}

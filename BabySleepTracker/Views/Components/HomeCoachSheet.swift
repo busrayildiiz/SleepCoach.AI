@@ -7,15 +7,15 @@ struct HomeCoachDestination: Identifiable {
     let subtitle: String
 }
 
-struct HomeCoachSheet: View {
+private struct HomeCoachSheet: View {
     let destination: HomeCoachDestination
     @ObservedObject var orchestrator: SleepCoachOrchestrator
+    @Binding var viewportHeight: CGFloat
     let refresh: () -> ScopedSleepGuidance.Request?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicType
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AccessibilityFocusState private var titleFocused: Bool
     @State private var result: ScopedSleepGuidance.Result?
     @State private var displayedRequest: ScopedSleepGuidance.Request?
@@ -37,13 +37,9 @@ struct HomeCoachSheet: View {
         .padding(.top, HomeCoachSheetMetrics.grabberSpace)
         .padding(.bottom, HomeCoachSheetMetrics.bottomGap)
         .background(HomeColor.stage.ignoresSafeArea())
-        .background(alignment: .bottom) {
-            HomeCoachContentDetent(height: fittedHeight, reduceMotion: reduceMotion)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
-        }
+        .presentationDetents([contentDetent])
         .presentationDragIndicator(.visible)
+        .coachSheetModalInteraction()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.coach.sheet")
         .onPreferenceChange(CoachSheetHeightPreference.self) { heights in
@@ -54,6 +50,11 @@ struct HomeCoachSheet: View {
         }
         .onAppear { titleFocused = true }
         .task(id: retry) { await loadGuidance() }
+    }
+
+    private var contentDetent: PresentationDetent {
+        guard let fittedHeight, viewportHeight.isFinite, viewportHeight > 0 else { return .fraction(0.4) }
+        return .height(HomeCoachSheetMetrics.detentHeight(content: fittedHeight, viewportHeight: viewportHeight))
     }
 
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -295,8 +296,10 @@ struct HomeCoachSheetMetrics {
         return height.isFinite ? height.rounded(.up) : nil
     }
 
-    static func detentHeight(content: CGFloat, maximum: CGFloat) -> CGFloat {
-        min(content, maximum)
+    static func detentHeight(content: CGFloat, viewportHeight: CGFloat) -> CGFloat {
+        // Leave the top of the presenting screen visible. The native detent adds the bottom safe area.
+        let maximum = max(1, (viewportHeight * 0.85).rounded(.down))
+        return min(content, maximum)
     }
 }
 
@@ -310,6 +313,17 @@ private struct CoachSheetHeightPreference: PreferenceKey {
 }
 
 private extension View {
+    @ViewBuilder
+    func coachSheetModalInteraction() -> some View {
+        if #available(iOS 16.4, *) {
+            presentationCompactAdaptation(.sheet)
+                .presentationContentInteraction(.scrolls)
+                .presentationBackgroundInteraction(.disabled)
+        } else {
+            self
+        }
+    }
+
     func coachSheetHeight(_ part: CoachSheetHeightPreference.Part) -> some View {
         background {
             GeometryReader { geometry in
@@ -319,68 +333,40 @@ private extension View {
     }
 }
 
-/// Use the system's maximum detent so the home indicator and other safe areas are accounted for once.
-private struct HomeCoachContentDetent: UIViewControllerRepresentable {
-    let height: CGFloat?
-    let reduceMotion: Bool
+private struct HomeCoachSheetPresentation: ViewModifier {
+    @Binding var item: HomeCoachDestination?
+    let orchestrator: SleepCoachOrchestrator
+    let onDismiss: () -> Void
+    let refresh: (ScopedSleepGuidance.Key) -> ScopedSleepGuidance.Request?
 
-    func makeUIViewController(context: Context) -> Controller { Controller() }
+    @State private var viewportHeight: CGFloat = 0
 
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.update(height: height, reduceMotion: reduceMotion)
-    }
-
-    final class Controller: UIViewController {
-        private let identifier = UISheetPresentationController.Detent.Identifier("home.coach.content")
-        private weak var configuredSheet: UISheetPresentationController?
-        private var preferredHeight: CGFloat?
-        private var appliedHeight: CGFloat?
-        private var reduceMotion = false
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            applyDetent()
-        }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            applyDetent()
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            applyDetent()
-        }
-
-        func update(height: CGFloat?, reduceMotion: Bool) {
-            self.reduceMotion = reduceMotion
-            preferredHeight = height
-            applyDetent()
-        }
-
-        private func applyDetent() {
-            let ancestors = sequence(first: self as UIViewController, next: \.parent)
-            guard let height = preferredHeight,
-                  let presenter = ancestors.first(where: { $0.presentationController?.presentedViewController === $0 }),
-                  let sheet = presenter.presentationController as? UISheetPresentationController else { return }
-            let isConfigured = configuredSheet === sheet && sheet.detents.first?.identifier == identifier
-            guard !isConfigured || height != appliedHeight else { return }
-            configuredSheet = sheet
-            appliedHeight = height
-            let identifier = identifier
-            let setDetent = {
-                sheet.detents = [.custom(identifier: identifier) { context in
-                    HomeCoachSheetMetrics.detentHeight(content: height, maximum: context.maximumDetentValue)
-                }]
-                sheet.selectedDetentIdentifier = identifier
+    func body(content: Content) -> some View {
+        content
+            .background {
+                GeometryReader { viewport in
+                    Color.clear
+                        .onAppear { viewportHeight = viewport.size.height }
+                        .onChange(of: viewport.size.height) { viewportHeight = $0 }
+                }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
             }
-            if isConfigured && !reduceMotion { sheet.animateChanges(setDetent) }
-            else { setDetent() }
-        }
+            .sheet(item: $item, onDismiss: onDismiss) { destination in
+                HomeCoachSheet(destination: destination, orchestrator: orchestrator, viewportHeight: $viewportHeight) {
+                    refresh(destination.request.key)
+                }
+            }
     }
 }
 
 extension View {
+    func homeCoachSheet(item: Binding<HomeCoachDestination?>, orchestrator: SleepCoachOrchestrator,
+                        onDismiss: @escaping () -> Void,
+                        refresh: @escaping (ScopedSleepGuidance.Key) -> ScopedSleepGuidance.Request?) -> some View {
+        modifier(HomeCoachSheetPresentation(item: item, orchestrator: orchestrator, onDismiss: onDismiss, refresh: refresh))
+    }
+
     func homePlanUpdate(_ update: HomePlanUpdate?, onDismiss: @escaping () -> Void,
                         onRetry: @escaping () -> Void) -> some View {
         allowsHitTesting(update == nil)

@@ -6,10 +6,16 @@ final class HomeDashboardCardTests: XCTestCase {
     func testCoachSheetFitsMeasuredContentAndCapsLongGuidance() throws {
         let short = try XCTUnwrap(HomeCoachSheetMetrics.contentHeight(header: 48, details: 232, footer: 48))
         XCTAssertEqual(short, 420)
-        XCTAssertEqual(HomeCoachSheetMetrics.detentHeight(content: short, maximum: 560), short)
+        XCTAssertEqual(HomeCoachSheetMetrics.detentHeight(content: short, viewportHeight: 700), short)
 
         let long = try XCTUnwrap(HomeCoachSheetMetrics.contentHeight(header: 110, details: 950, footer: 65))
-        XCTAssertEqual(HomeCoachSheetMetrics.detentHeight(content: long, maximum: 560), 560)
+        XCTAssertEqual(HomeCoachSheetMetrics.detentHeight(content: long, viewportHeight: 700), 595)
+        XCTAssertEqual(HomeCoachSheetMetrics.detentHeight(content: long, viewportHeight: 540), 459)
+
+        let reflowed = try XCTUnwrap(HomeCoachSheetMetrics.contentHeight(header: 75, details: 320, footer: 48))
+        XCTAssertEqual(reflowed, 535)
+        XCTAssertEqual(HomeCoachSheetMetrics.detentHeight(content: reflowed, viewportHeight: 700), reflowed)
+        XCTAssertEqual(HomeCoachSheetMetrics.detentHeight(content: reflowed, viewportHeight: 540), 459)
         XCTAssertNil(HomeCoachSheetMetrics.contentHeight(header: 48, details: .infinity, footer: 48))
         XCTAssertNil(HomeCoachSheetMetrics.contentHeight(header: 48, details: -1, footer: 48))
     }
