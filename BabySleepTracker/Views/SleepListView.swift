@@ -42,6 +42,7 @@ struct SleepListView: View {
 
     enum ActiveSheet: Identifiable {
         case addSleep(editing: SleepRecord?, defaultDate: Date)
+        case addHistoricalSleep(SelectedDay)
         case addNightSleep(defaultDate: Date)
         case backfillNight(day: Date, calendar: Calendar)
         case addBreak(parentID: UUID)
@@ -54,7 +55,7 @@ struct SleepListView: View {
 
         var isRecording: Bool {
             switch self {
-            case .addSleep, .addNightSleep, .backfillNight, .addBreak, .endSleep: return true
+            case .addSleep, .addHistoricalSleep, .addNightSleep, .backfillNight, .addBreak, .endSleep: return true
             case .finishNap, .dayDetail, .wakeTime, .historicalWake, .wakeCorrection: return false
             }
         }
@@ -62,6 +63,7 @@ struct SleepListView: View {
         var id: String {
             switch self {
             case .addSleep(let record, let date): return "sleep-\(record?.id.uuidString ?? "new")-\(date.timeIntervalSince1970)"
+            case .addHistoricalSleep(let day): return "historicalSleep-\(day.id)"
             case .addNightSleep(let date): return "night-\(date.timeIntervalSince1970)"
             case .backfillNight(let day, _): return "backfill-night-\(day.timeIntervalSince1970)"
             case .addBreak(let id): return "break-\(id)"
@@ -295,6 +297,7 @@ struct SleepListView: View {
     private func perform(_ action: HomePlanPresentation.Action, in plan: HomePlanPresentation) {
         switch action {
         case .addNap: activeSheet = .addSleep(editing: nil, defaultDate: Date())
+        case .addHistoricalSleep: activeSheet = .addHistoricalSleep(.init(day: plan.day, calendar: plan.calendar))
         case .recordNight:
             activeSheet = (plan.hasIncompleteNight || plan.isEmptyHistoricalDay) ? .backfillNight(day: plan.day, calendar: plan.calendar) :
                 .addNightSleep(defaultDate: Date())

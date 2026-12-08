@@ -126,7 +126,7 @@ final class HomePlanPresentationTests: XCTestCase {
         let empty = plan(at: now, records: [night], wakes: [], day: emptyDay)
         XCTAssertTrue(empty.isEmptyHistoricalDay)
         XCTAssertEqual(empty.assessment.active?.record.id, night.id)
-        XCTAssertEqual(empty.actions(for: empty.defaultSelection), [.details(emptyDay)])
+        XCTAssertEqual(empty.actions(for: empty.defaultSelection), [.recordWake, .addHistoricalSleep])
         XCTAssertEqual(empty.emptyDayRecordingAction(for: empty.wake), .recordWake)
         XCTAssertEqual(empty.emptyDayRecordingAction(for: empty.bedtime), .recordNight)
         XCTAssertNil(empty.domain)

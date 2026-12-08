@@ -117,7 +117,7 @@ func dismissSavedPlanUpdate(in app: XCUIApplication, file: StaticString = #fileP
     if done.isHittable {
         done.tap()
     } else {
-        TestScrollViewport(app: app, scroll: app.scrollViews["home.update.scroll"]).tap(done, file: file, line: line)
+        TestScrollViewport(app: app, scroll: app.scrollViews["home.update"]).tap(done, file: file, line: line)
     }
     let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: status)
     XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, file: file, line: line)

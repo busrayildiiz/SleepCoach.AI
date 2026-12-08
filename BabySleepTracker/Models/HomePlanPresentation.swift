@@ -22,7 +22,7 @@ struct HomePlanPresentation {
     enum State: Equatable { case recorded, active, review, expected, missing }
     enum Selection: Equatable { case summary, now, event(String) }
     enum Action: Equatable {
-        case addNap, recordNight, finishNap(UUID), addBreak(UUID), endNight(UUID, review: Bool)
+        case addNap, addHistoricalSleep, recordNight, finishNap(UUID), addBreak(UUID), endNight(UUID, review: Bool)
         case editNap(UUID), editWake(UUID), confirmWake, recordWake, stillAwake, details(Date)
     }
 
@@ -239,6 +239,7 @@ struct HomePlanPresentation {
     func actions(for selection: Selection) -> [Action] {
         let details: Action = .details(day)
         guard readable else { return [details] }
+        if isEmptyHistoricalDay { return [.recordWake, .addHistoricalSleep] }
         if isMissingNightContext(selection) { return [.recordNight, .stillAwake] }
         switch selection {
         case .summary:

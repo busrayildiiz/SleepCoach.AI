@@ -34,8 +34,9 @@ struct HomeSleepOverviewCard: View {
             }
 
             if !plan.isEmptyHistoricalDay {
-                footer
+                wakeScope
             }
+            detailsButton
         }
         .foregroundStyle(HomeColor.ink)
         .padding(.horizontal, compact ? 12 : 16)
@@ -58,7 +59,7 @@ struct HomeSleepOverviewCard: View {
         }
     }
 
-    @ViewBuilder private var footer: some View {
+    @ViewBuilder private var wakeScope: some View {
         Rectangle().fill(HomeColor.line).frame(height: 1)
             .padding(.top, 14)
             .accessibilityHidden(true)
@@ -77,16 +78,17 @@ struct HomeSleepOverviewCard: View {
         }
         .homeFont(12, relativeTo: .footnote)
         .padding(.top, 11)
+    }
 
+    private var detailsButton: some View {
         Button(action: onDetails) {
             HStack(spacing: 5) {
+                if plan.isEmptyHistoricalDay { detailsChevron }
                 Text("View day details")
-                Image(systemName: "chevron.right")
-                    .homeFont(9, weight: .medium, relativeTo: .caption)
-                    .accessibilityHidden(true)
+                if !plan.isEmptyHistoricalDay { detailsChevron }
             }
             .homeFont(14, weight: .medium, relativeTo: .subheadline)
-            .foregroundStyle(HomeColor.accent)
+            .foregroundStyle(plan.isEmptyHistoricalDay ? HomeColor.ink : HomeColor.accent)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -97,7 +99,13 @@ struct HomeSleepOverviewCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("home.overview.details")
-        .padding(.top, 12)
+        .padding(.top, plan.isEmptyHistoricalDay ? 16 : 12)
+    }
+
+    private var detailsChevron: some View {
+        Image(systemName: "chevron.right")
+            .homeFont(9, weight: .medium, relativeTo: .caption)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var tiles: some View {
@@ -153,14 +161,13 @@ struct HomeSleepOverviewCard: View {
     }
 
     private var napNote: String {
-        if plan.isEmptyHistoricalDay { return String(localized: "Recorded") }
         if metrics.ongoingNap { return String(localized: "1 in progress") }
         if metrics.napCount == 0 { return String(localized: "None recorded") }
         return plan.hasIncompleteNight ? String(localized: "Recorded naps") : String(localized: "Recorded")
     }
 
     private var breakNote: String {
-        if plan.isEmptyHistoricalDay { return String(localized: "Recorded") }
+        if plan.isEmptyHistoricalDay { return String(localized: "None recorded") }
         if let minutes = metrics.breakMinutes { return TimeFormat.minutes(minutes) }
         return metrics.breakCount > 0 ? String(localized: "Time unconfirmed") : String(localized: "None recorded")
     }

@@ -61,8 +61,14 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertFalse(event("nextNap", app: app).exists)
         XCTAssertFalse(app.buttons["home.plan.coach"].exists)
         let note = app.descendants(matching: .any)["home.plan.emptyCoachNote"].firstMatch
-        XCTAssertTrue(note.exists && note.label.contains("Record a sleep to see coach guidance"))
-        if !historical {
+        if historical {
+            XCTAssertTrue(wake.label.contains("Tap to add") && bedtime.label.contains("Tap to add"))
+            XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "Start with a record")
+            XCTAssertTrue(note.exists && note.label.contains("Complete sleep and wake records can help improve estimates."))
+            XCTAssertEqual(app.buttons["home.wake.open"].label, "Record wake time")
+            XCTAssertTrue(app.buttons["home.plan.addSleep"].isEnabled)
+        } else {
+            XCTAssertTrue(note.exists && note.label.contains("Record a sleep to see coach guidance"))
             XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Wake time to confirm")
             XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "Time to confirm")
             XCTAssertEqual(app.buttons["home.wake.open"].label, "Confirm wake time")
@@ -93,46 +99,53 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["home.overview.total"].label, "No sleep recorded")
     }
 
-    func testHistoricalEmptyDayIsCompactInBothAppearancesAndKeepsDayNavigation() {
+    func testHistoricalEmptyDayKeepsRecordingAndDetailsOnTheSelectedDate() {
         let calendar = Calendar.current
         let expectedDay = calendar.date(from: DateComponents(year: 2026, month: 12, day: 2))!
         let detailFormat = Date.FormatStyle(date: .omitted, time: .omitted, locale: .current,
                                            calendar: calendar, timeZone: calendar.timeZone)
             .day().month(.abbreviated).weekday(.abbreviated).year()
+        let shortDate = Date.FormatStyle(date: .omitted, time: .omitted, locale: .current,
+                                         calendar: calendar, timeZone: calendar.timeZone).day().month(.abbreviated)
+        let recordingDateFormat = DateFormatter()
+        recordingDateFormat.calendar = calendar
+        recordingDateFormat.dateFormat = "d MMM yyyy"
         for dark in [false, true] {
             let app = launch("historical-empty", dark: dark)
             let status = app.staticTexts["home.plan.status"]
             let date = app.buttons["home.plan.date"]
             let liveDate = date.label
-            XCTAssertEqual(status.label, "Sleeping now · Night sleep")
+            XCTAssertEqual(status.label, "Awake now")
             selectYesterday(app)
 
-            let details = app.buttons["home.plan.details"]
+            let home = TestScrollViewport.home(app)
+            let details = app.buttons["home.overview.details"]
             XCTAssertTrue(status.waitForExistence(timeout: 5))
             XCTAssertEqual(status.label, "No sleep records for this day")
             XCTAssertNotEqual(date.label, liveDate)
-            XCTAssertFalse(app.descendants(matching: .any)["home.plan.focus"].firstMatch.exists)
+            let historicalDate = date.label
             assertEmptyDayArc(app, historical: true)
             XCTAssertFalse(app.buttons["home.plan.endSleep"].exists)
-            XCTAssertFalse(app.buttons["home.overview.details"].exists)
+            XCTAssertFalse(app.buttons["home.plan.details"].exists)
             XCTAssertFalse(app.staticTexts["Wake to next wake"].exists)
             XCTAssertEqual(app.staticTexts["home.overview.total"].label, "No sleep recorded")
+            let note = app.descendants(matching: .any)["home.plan.emptyCoachNote"].firstMatch
+            XCTAssertTrue(note.label.contains("No sleep records for \(expectedDay.formatted(shortDate))"))
             let tiles = app.descendants(matching: .any)
             let naps = tiles["home.overview.naps"].firstMatch
             let breaks = tiles["home.overview.breaks"].firstMatch
             let night = tiles["home.overview.night"].firstMatch
-            XCTAssertTrue(naps.label.contains("0"))
-            XCTAssertTrue(breaks.label.contains("0"))
+            XCTAssertTrue(naps.label.contains("0") && naps.label.contains("None recorded"))
+            XCTAssertTrue(breaks.label.contains("0") && breaks.label.contains("None recorded"))
             XCTAssertTrue(night.label.contains("Not recorded"))
             XCTAssertEqual(naps.frame.height, night.frame.height, accuracy: 1)
             XCTAssertEqual(breaks.frame.height, night.frame.height, accuracy: 1)
             XCTAssertFalse(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].exists)
             let back = app.buttons["home.plan.backToToday"]
-            XCTAssertTrue(back.label.contains("Sleeping now · Night sleep"), back.label)
+            XCTAssertTrue(back.label.contains("Today · Awake now"), back.label)
             capture(dark ? "historical-empty-dark" : "historical-empty-light", app: app)
 
             if !dark {
-                let home = TestScrollViewport.home(app)
                 home.tap(event("morningWake", app: app))
                 let historicalWake = app.navigationBars["Historical Morning Wake"]
                 XCTAssertTrue(historicalWake.waitForExistence(timeout: 5))
@@ -145,25 +158,52 @@ final class TodayPlanUITests: XCTestCase {
                 let historicalNight = app.navigationBars["Record Night Sleep"]
                 XCTAssertTrue(historicalNight.waitForExistence(timeout: 5))
                 let recordingDate = app.buttons["recording.date.edit"].value as? String
-                let dateFormat = DateFormatter()
-                dateFormat.calendar = calendar
-                dateFormat.dateFormat = "d MMM yyyy"
-                XCTAssertTrue(recordingDate?.contains(dateFormat.string(from: expectedDay)) == true)
+                XCTAssertTrue(recordingDate?.contains(recordingDateFormat.string(from: expectedDay)) == true)
                 XCTAssertFalse(app.buttons["recording.save"].isEnabled)
                 app.buttons["recording.cancel"].tap()
                 waitForDismissal(historicalNight)
+
+                home.tap(app.buttons["home.plan.addSleep"])
+                let sleepEditor = app.navigationBars["Add Nap"]
+                XCTAssertTrue(sleepEditor.waitForExistence(timeout: 5))
+                let sleepDate = app.buttons["recording.date.edit"].value as? String
+                XCTAssertTrue(sleepDate?.contains(recordingDateFormat.string(from: expectedDay)) == true)
+                app.buttons["recording.cancel"].tap()
+                waitForDismissal(sleepEditor)
+                XCTAssertEqual(status.label, "No sleep records for this day")
             }
 
-            TestScrollViewport.home(app).tap(details)
+            home.reveal(details)
+            capture(dark ? "historical-empty-overview-dark" : "historical-empty-overview-light", app: app)
+            home.tap(details)
             let detail = app.navigationBars["Day detail"]
             XCTAssertTrue(detail.waitForExistence(timeout: 5))
             XCTAssertEqual(app.staticTexts["history.day.date"].label, expectedDay.formatted(detailFormat))
             detail.buttons["Done"].tap()
+            waitForDismissal(detail)
+            if !dark {
+                home.tap(app.buttons["home.wake.open"])
+                let historicalWake = app.navigationBars["Historical Morning Wake"]
+                XCTAssertTrue(historicalWake.waitForExistence(timeout: 5))
+                let confirmation = app.switches["history.wake.confirmation"]
+                let save = app.buttons["history.wake.save"]
+                XCTAssertFalse(save.isEnabled)
+                let switchControl = confirmation.switches.firstMatch
+                (switchControl.exists ? switchControl : confirmation).tap()
+                let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
+                XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+                save.tap()
+                waitForDismissal(historicalWake)
+                dismissSavedPlanUpdate(in: app)
+                XCTAssertEqual(date.label, historicalDate)
+                XCTAssertNotEqual(status.label, "No sleep records for this day")
+                XCTAssertEqual(app.staticTexts["home.overview.total"].label, "No sleep recorded")
+                XCTAssertFalse(note.exists)
+            }
             XCTAssertTrue(back.waitForExistence(timeout: 5))
-            TestScrollViewport.home(app).tap(back)
+            home.tap(back)
             XCTAssertEqual(date.label, liveDate)
-            XCTAssertEqual(status.label, "Sleeping now · Night sleep")
-            XCTAssertTrue(app.buttons["home.plan.endSleep"].exists)
+            XCTAssertEqual(status.label, "Awake now")
             app.terminate()
         }
     }
@@ -171,19 +211,24 @@ final class TodayPlanUITests: XCTestCase {
     func testHistoricalEmptyDayActionsRemainReachableAtAccessibilitySize() {
         let app = launch("historical-empty", dark: true, large: true)
         selectYesterday(app)
-        let details = app.buttons["home.plan.details"]
+        let details = app.buttons["home.overview.details"]
         let home = TestScrollViewport.home(app)
         assertEmptyDayArc(app, historical: true)
+        for button in [app.buttons["home.wake.open"], app.buttons["home.plan.addSleep"]] {
+            home.reveal(button)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            XCTAssertTrue(button.isHittable)
+        }
         home.reveal(details)
         XCTAssertGreaterThanOrEqual(details.frame.height, 44)
-        XCTAssertFalse(app.buttons["home.overview.details"].exists)
+        XCTAssertFalse(app.buttons["home.plan.details"].exists)
         capture("historical-empty-dark-accessibility", app: app)
         home.tap(details)
         let detail = app.navigationBars["Day detail"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         detail.buttons["Done"].tap()
         home.tap(app.buttons["home.plan.backToToday"])
-        XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Sleeping now · Night sleep")
+        XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Awake now")
     }
 
     func testMissingNightLightAndDarkUseObservedPlanAndOverview() {

@@ -177,7 +177,6 @@ private struct HomePlanUpdatePanel: View {
         ViewThatFits(in: .vertical) {
             content.fixedSize(horizontal: false, vertical: true)
             ScrollView { content }
-                .accessibilityIdentifier("home.update.scroll")
         }
         .background(HomeColor.card, in: shape)
         .clipShape(shape)

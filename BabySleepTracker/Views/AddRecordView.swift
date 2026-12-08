@@ -5,6 +5,7 @@ struct AddRecordView: View {
     let editingRecord: SleepRecord?
     let reviewUnconfirmed: Bool
     private let napOnly: Bool
+    private let recordingCalendar: Calendar?
     let onSave: (SleepRecord) -> Bool
     let onNightCompletion: ((SleepRecord) -> NightSleepCompletionResult)?
     let onBackfilledNight: ((SleepRecord, Bool) -> NightSleepCompletionResult)?
@@ -28,11 +29,13 @@ struct AddRecordView: View {
          napOnly: Bool = false,
          onNightCompletion: ((SleepRecord) -> NightSleepCompletionResult)? = nil,
          backfillCalendar: Calendar? = nil, onBackfilledNight: ((SleepRecord, Bool) -> NightSleepCompletionResult)? = nil,
+         recordingCalendar: Calendar? = nil,
          onSave: @escaping (SleepRecord) -> Bool) {
         self.defaultDate = defaultDate
         self.editingRecord = editingRecord
         self.reviewUnconfirmed = reviewUnconfirmed
         self.napOnly = napOnly
+        self.recordingCalendar = recordingCalendar
         self.onSave = onSave
         self.onNightCompletion = onNightCompletion
         self.onBackfilledNight = onBackfilledNight
@@ -73,7 +76,7 @@ struct AddRecordView: View {
                     RecordingIntervalCard(start: $draft.start, end: $draft.end,
                                           ongoing: !napOnly && tracksOngoing ? $draft.isOngoing : nil,
                                           lockedStartCalendar: draft.completionCalendar,
-                                          recordingCalendar: draft.backfillCalendar,
+                                          recordingCalendar: draft.backfillCalendar ?? recordingCalendar,
                                           feedback: feedback, validation: validation,
                                           onEndSelection: { draft.applyEndSelection($0) })
                     if draft.requiresNapTimeConfirmation {
