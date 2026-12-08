@@ -244,7 +244,11 @@ struct TodayPlanCard: View {
     private var actions: some View {
         let actions = plan.actions(for: selection)
         return Group {
-            if dynamicType.isAccessibilitySize {
+            if actions == [.addNap, .recordNight] {
+                HomeSleepActionsLayout(forceStack: dynamicType.isAccessibilitySize) {
+                    actionButtons(actions, pairedSleepActions: true)
+                }
+            } else if dynamicType.isAccessibilitySize {
                 VStack(spacing: 8) { actionButtons(actions) }
             } else {
                 HStack(spacing: 8) { actionButtons(actions) }
@@ -252,13 +256,15 @@ struct TodayPlanCard: View {
         }
     }
 
-    private func actionButtons(_ actions: [HomePlanPresentation.Action]) -> some View {
+    private func actionButtons(_ actions: [HomePlanPresentation.Action], pairedSleepActions: Bool = false) -> some View {
         ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
             Button { onAction(action) } label: {
                 Label(actionTitle(action), systemImage: action.symbol)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(HomeActionStyle(primary: index == 0, minHeight: 46))
+            .buttonStyle(HomeActionStyle(primary: index == 0, minHeight: 46,
+                                         borderColor: pairedSleepActions ? HomeColor.accent : HomeColor.line,
+                                         fillsHeight: pairedSleepActions))
             .accessibilityIdentifier(action.identifier)
         }
     }
@@ -267,6 +273,38 @@ struct TodayPlanCard: View {
         if plan.isEmptyHistoricalDay && action == .recordWake { return "Record wake time" }
         if plan.isEmptyToday && action == .recordWake { return "Confirm wake time" }
         return action.title
+    }
+}
+
+private struct HomeSleepActionsLayout: Layout {
+    let forceStack: Bool
+    private let spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let idealButtonWidth = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let idealWidth = forceStack ? idealButtonWidth : 2 * idealButtonWidth + spacing
+        let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? idealWidth
+        let (button, stacked) = arrangement(width: width, subviews: subviews)
+        return CGSize(width: width, height: stacked ? 2 * button.height + spacing : button.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (button, stacked) = arrangement(width: bounds.width, subviews: subviews)
+        for (index, view) in subviews.enumerated() {
+            let x = stacked ? bounds.minX : bounds.minX + CGFloat(index) * (button.width + spacing)
+            let y = stacked ? bounds.minY + CGFloat(index) * (button.height + spacing) : bounds.minY
+            view.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: button.width, height: button.height))
+        }
+    }
+
+    private func arrangement(width: CGFloat, subviews: Subviews) -> (button: CGSize, stacked: Bool) {
+        let halfWidth = max(0, (width - spacing) / 2)
+        let stacked = forceStack || subviews.contains { $0.sizeThatFits(.unspecified).width > halfWidth }
+        let buttonWidth = stacked ? width : halfWidth
+        let proposal = ProposedViewSize(width: buttonWidth, height: nil)
+        let height = subviews.map { $0.sizeThatFits(proposal).height }.max() ?? 0
+        return (CGSize(width: buttonWidth, height: height), stacked)
     }
 }
 

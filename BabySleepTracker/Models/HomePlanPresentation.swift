@@ -257,6 +257,9 @@ struct HomePlanPresentation {
         case .now:
             if isHistorical { return [details] }
             if isEmpty && !hasWakeConflict { return [.addNap, .recordWake] }
+            if case .observed = assessment.state, actions(for: .event(bedtime.id)).contains(.recordNight) {
+                return [.addNap, .recordNight]
+            }
             return [.addNap]
         case .event: break
         }
