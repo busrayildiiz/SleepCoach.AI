@@ -63,6 +63,7 @@ struct HomePlanPresentation {
     var needsNightRecord: Bool { assessment.dayBoundary == .missingNight(day) }
     var isPastCalendarDay: Bool { day < calendar.startOfDay(for: now) }
     var isEmptyHistoricalDay: Bool { isEmptyDay && isHistorical }
+    var isEmptyToday: Bool { isEmptyDay && !isHistorical }
     var isEmpty: Bool { wake.start == nil && naps.isEmpty && bedtime.recordID == nil }
     var hasIncompleteNight: Bool {
         needsNightRecord || (isPastCalendarDay && !isEmpty && bedtime.state == .missing)
@@ -195,7 +196,7 @@ struct HomePlanPresentation {
             defaultSelection = .event(night.id)
         } else if state.dayBoundary == .missingNight(day) {
             defaultSelection = .now
-        } else if state.dayBoundary == .morningWake {
+        } else if isEmptyDay || state.dayBoundary == .morningWake {
             defaultSelection = .event(wake.id)
         } else if (dayForecast.nextIsBedtime && bedtimeEstimate != nil) ||
                     evaluation.routine?.bedtimeWindow(at: now, calendar: calendar) != nil {

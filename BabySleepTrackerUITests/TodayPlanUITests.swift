@@ -46,7 +46,7 @@ final class TodayPlanUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "home.plan.event.\(id)").firstMatch
     }
 
-    private func assertEmptyDayArc(_ app: XCUIApplication) {
+    private func assertEmptyDayArc(_ app: XCUIApplication, historical: Bool = false) {
         let wake = event("morningWake", app: app)
         let bedtime = event("bedtime", app: app)
         XCTAssertTrue(app.descendants(matching: .any)["home.plan.arc"].firstMatch.exists)
@@ -56,16 +56,23 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(bedtime.frame.height, 44)
         XCTAssertLessThan(wake.frame.midX, bedtime.frame.midX)
         XCTAssertTrue(wake.label.contains("Morning wake") && wake.label.contains("Not recorded"))
-        XCTAssertTrue(bedtime.label.contains("Bedtime") && bedtime.label.contains("Not recorded"))
+        XCTAssertTrue(bedtime.label.localizedCaseInsensitiveContains("bedtime"))
+        XCTAssertTrue(bedtime.label.contains(historical ? "Not recorded" : "Pending"))
         XCTAssertFalse(event("nextNap", app: app).exists)
         XCTAssertFalse(app.buttons["home.plan.coach"].exists)
         let note = app.descendants(matching: .any)["home.plan.emptyCoachNote"].firstMatch
         XCTAssertTrue(note.exists && note.label.contains("Record a sleep to see coach guidance"))
+        if !historical {
+            XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Wake time to confirm")
+            XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "Time to confirm")
+            XCTAssertEqual(app.buttons["home.wake.open"].label, "Confirm wake time")
+            XCTAssertTrue(app.buttons["home.plan.addNap"].isEnabled)
+            XCTAssertFalse(app.staticTexts["Ready to record"].exists)
+        }
     }
 
     func testEmptyPlanDoesNotFabricateWakeOrFutureSchedule() {
         let app = launch("empty")
-        XCTAssertTrue(app.staticTexts["No sleep recorded yet"].exists)
         XCTAssertEqual(app.staticTexts["home.overview.total"].label, "No sleep recorded")
         assertEmptyDayArc(app)
 
@@ -105,7 +112,7 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertEqual(status.label, "No sleep records for this day")
             XCTAssertNotEqual(date.label, liveDate)
             XCTAssertFalse(app.descendants(matching: .any)["home.plan.focus"].firstMatch.exists)
-            assertEmptyDayArc(app)
+            assertEmptyDayArc(app, historical: true)
             XCTAssertFalse(app.buttons["home.plan.endSleep"].exists)
             XCTAssertFalse(app.buttons["home.overview.details"].exists)
             XCTAssertFalse(app.staticTexts["Wake to next wake"].exists)
@@ -166,7 +173,7 @@ final class TodayPlanUITests: XCTestCase {
         selectYesterday(app)
         let details = app.buttons["home.plan.details"]
         let home = TestScrollViewport.home(app)
-        assertEmptyDayArc(app)
+        assertEmptyDayArc(app, historical: true)
         home.reveal(details)
         XCTAssertGreaterThanOrEqual(details.frame.height, 44)
         XCTAssertFalse(app.buttons["home.overview.details"].exists)

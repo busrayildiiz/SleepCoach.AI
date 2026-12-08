@@ -9,7 +9,8 @@ struct HomePlanArc: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicType
 
-    private var arcHeight: CGFloat { plan.isEmptyDay ? 54 : 98 }
+    private var usesShortArc: Bool { plan.isEmptyDay && (plan.isHistorical || dynamicType.isAccessibilitySize) }
+    private var arcHeight: CGFloat { usesShortArc ? 54 : 98 }
     private let endpointRadius: CGFloat = 23
     private var usesEventOrder: Bool { plan.needsNightRecord }
     private var orderedNaps: [HomePlanPresentation.Event] { plan.naps.filter { $0.state == .recorded } }
@@ -47,6 +48,9 @@ struct HomePlanArc: View {
                     }
                     orbit
                     endpointCaptions
+                    if plan.isEmptyToday && usesShortArc {
+                        HomePlanFocus(copy: copy, selection: selection).padding(.top, 8)
+                    }
                     if let next = plan.nextNap, !plotNap { flowEvent(next) }
                     if usesEventOrder {
                         orderCaption
@@ -87,7 +91,7 @@ struct HomePlanArc: View {
             }
             .frame(height: arcHeight + 22)
 
-            if !plan.isEmptyDay {
+            if !usesShortArc {
                 HomePlanFocus(copy: copy, selection: selection)
                     .padding(.horizontal, 50)
                     .padding(.top, 44)
@@ -324,10 +328,10 @@ struct HomePlanArc: View {
 
     private func eventTime(_ time: String, event: HomePlanPresentation.Event) -> some View {
         let hasTime = event.start != nil
-        let isEndpointTime = hasTime && event.kind != .nap
+        let isEndpointTime = event.kind != .nap && (hasTime || plan.isEmptyToday)
         let color = selection == .event(event.id) ? HomeColor.accent : HomeColor.value
         return Text(time)
-            .homeFont(isEndpointTime ? 15 : 12, weight: hasTime ? .medium : .regular,
+            .homeFont(isEndpointTime ? 15 : 12, weight: hasTime || isEndpointTime ? .medium : .regular,
                       relativeTo: isEndpointTime ? .subheadline : .footnote)
             .monospacedDigit()
             .foregroundStyle(hasTime ? color : HomeColor.empty)

@@ -175,7 +175,7 @@ final class TodaySleepHeroUITests: XCTestCase {
 
     func testBedtimeRecordNightCancelAndCompletedSave() {
         let app = launch("bedtimeRoutine", live: true)
-        let record = app.buttons["home.plan.recordNight"]
+        let record = app.buttons["home.plan.event.bedtime"]
         reveal(record, app: app)
         record.tap()
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].waitForExistence(timeout: 5))
@@ -202,7 +202,7 @@ final class TodaySleepHeroUITests: XCTestCase {
     func testBedtimeOngoingSaveAndForegroundPreserveConfirmedState() {
         let app = launch("bedtimeRoutine", live: true, large: true)
         let home = app.scrollViews["home.scroll"]
-        let record = home.buttons["home.plan.recordNight"]
+        let record = home.buttons["home.plan.event.bedtime"]
         let status = home.staticTexts["home.plan.status"]
         let endSleep = home.buttons["home.plan.endSleep"]
         func assertActiveNight(_ phase: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -221,7 +221,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertTrue(record.waitForExistence(timeout: 5), "Foreground refresh must retain the eligible routine cue.")
         TestScrollViewport.home(app).reveal(record)
         capture("bedtime-routine-large-type", app: app)
-        tapHomeButton("home.plan.recordNight", app: app)
+        tapHomeButton("home.plan.event.bedtime", app: app)
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].waitForExistence(timeout: 5), app.debugDescription)
         let ongoing = app.switches["recording.ongoing"]
         reveal(ongoing, app: app)

@@ -56,6 +56,12 @@ struct TodayPlanCard: View {
             .accessibilityIdentifier("home.plan.resetSelection")
         }
         actions.padding(.top, 8)
+        if plan.isEmptyToday {
+            Text("Confirm morning wake above to place the day.")
+                .homeFont(12, relativeTo: .footnote)
+                .foregroundStyle(HomeColor.muted)
+                .padding(.top, 8)
+        }
         if plan.isEmptyDay && plan.coachEvent(for: selection) == nil {
             Label("Record a sleep to see coach guidance", systemImage: "info.circle")
                 .homeFont(12, relativeTo: .footnote)
@@ -185,6 +191,10 @@ struct TodayPlanCard: View {
                 .padding(.vertical, 3)
                 .padding(.horizontal, 8)
                 .background(HomeColor.breakTile, in: Capsule())
+        } else if plan.isEmptyToday {
+            Text("Needs morning wake")
+                .homeFont(11, relativeTo: .caption)
+                .foregroundStyle(HomeColor.muted)
         } else if !plan.isHistorical && plan.assessment.active != nil {
             Label("Live", systemImage: "circle.fill")
                 .homeFont(11, relativeTo: .caption)
@@ -209,12 +219,18 @@ struct TodayPlanCard: View {
     private func actionButtons(_ actions: [HomePlanPresentation.Action]) -> some View {
         ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
             Button { onAction(action) } label: {
-                Label(plan.isEmptyHistoricalDay ? "View day details" : action.title, systemImage: action.symbol)
+                Label(actionTitle(action), systemImage: action.symbol)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .buttonStyle(HomeActionStyle(primary: index == 0 && !plan.isEmptyHistoricalDay, minHeight: 46))
             .accessibilityIdentifier(action.identifier)
         }
+    }
+
+    private func actionTitle(_ action: HomePlanPresentation.Action) -> LocalizedStringKey {
+        if plan.isEmptyHistoricalDay { return "View day details" }
+        if plan.isEmptyToday && action == .recordWake { return "Confirm wake time" }
+        return action.title
     }
 }
 
@@ -254,8 +270,8 @@ struct HomePlanFocus: View {
             HomeDuration(TimeFormat.minutes(minutes), number: 28, unit: 18)
         case .status(let status):
             Text(status)
-                .homeFont(19, weight: .medium, relativeTo: .headline)
-                .foregroundStyle(HomeColor.empty)
+                .homeFont(19, weight: copy.plan.isEmptyToday ? .semibold : .medium, relativeTo: .headline)
+                .foregroundStyle(copy.plan.isEmptyToday ? HomeColor.heading : HomeColor.empty)
         case .unconfirmedDuration:
             Text("—").homeFont(16).foregroundStyle(HomeColor.empty)
                 .accessibilityLabel(Text("Duration unconfirmed"))
@@ -278,6 +294,7 @@ struct HomePlanCopy {
 
     var heading: String {
         guard plan.readable else { return String(localized: "Sleep records unavailable") }
+        if plan.isEmptyToday { return String(localized: "Wake time to confirm") }
         guard plan.isHistorical else { return currentStatus }
         if plan.isEmptyHistoricalDay { return String(localized: "No sleep records for this day") }
         if plan.isEmpty { return String(localized: "No sleep records yet") }
@@ -304,6 +321,7 @@ struct HomePlanCopy {
 
     var caption: String {
         if plan.isHistorical { return String(localized: "\(format.fullDay(plan.day)) · Sleep day") }
+        if plan.isEmptyToday { return String(localized: "Today’s starting point is still open") }
         if plan.needsNightRecord {
             if let time = plan.assessment.awakeConfirmedAt {
                 return String(localized: "Awake confirmed at \(format.time(time))")
@@ -342,7 +360,8 @@ struct HomePlanCopy {
             case .expected: return String(localized: "Expected bedtime")
             case .missing:
                 if plan.hasIncompleteNight { return String(localized: "Night sleep") }
-                if plan.isEmptyDay { return String(localized: "Bedtime") }
+                if plan.isEmptyToday { return String(localized: "Expected bedtime") }
+                if plan.isEmptyHistoricalDay { return String(localized: "Bedtime") }
                 return plan.isHistorical ? String(localized: "Night start") : String(localized: "Bedtime")
             case .recorded, .active, .review: return String(localized: "Night sleep")
             }
@@ -356,14 +375,16 @@ struct HomePlanCopy {
         case .review: return String(localized: "End unconfirmed")
         case .expected: return event.estimate?.source.homeLabel ?? String(localized: "Estimate")
         case .missing:
-            if plan.isEmptyDay { return String(localized: "Not recorded") }
+            if plan.isEmptyHistoricalDay { return String(localized: "Not recorded") }
             if event.kind == .wake { return plan.hasWakeConflict ? String(localized: "Needs review") : String(localized: "Needs confirmation") }
+            if plan.isEmptyToday { return String(localized: "Needs actual wake") }
             if plan.hasIncompleteNight { return String(localized: "Start time missing") }
             return plan.isHistorical ? String(localized: "Not recorded") : String(localized: "Pending")
         }
     }
 
     func startTime(_ event: Event) -> String {
+        if plan.isEmptyToday && event.kind == .night && event.state == .missing { return String(localized: "Pending") }
         guard let start = event.start else { return String(localized: "Not recorded") }
         return (event.state == .expected ? "~" : "") + format.time(start)
     }
@@ -437,6 +458,13 @@ struct HomePlanCopy {
             return (title(event), .status(String(localized: "End unconfirmed")),
                     String(localized: "Started at \(startTime(event))"))
         case .missing where event.kind == .wake:
+            if plan.isEmptyToday {
+                let routine = plan.evaluation.routine?.wake(on: plan.day, calendar: plan.calendar).map {
+                    String(localized: "Usual wake \(format.time($0)) · Routine")
+                }
+                return (title(event), .status(String(localized: "Time to confirm")),
+                        routine ?? String(localized: "Choose the time you observed."))
+            }
             let detail = plan.assessment.dayBoundary == .morningWake
                 ? String(localized: "Confirm the time you observed.") : String(localized: "Record the actual wake when observed.")
             return (title(event), .status(String(localized: "Not recorded")), detail)
@@ -600,6 +628,7 @@ enum TodayPlanUITestFixture {
         SecureDataStore.shared.set(true, forKey: "profileSetupComplete_v1")
         SecureDataStore.shared.set(scenario == "historical-empty" ? "Büşra" : "Alex", forKey: "parentName")
         SecureDataStore.shared.set("Baby", forKey: "babyName")
+        if scenario == "empty" { SecureDataStore.shared.set(7.0, forKey: "typicalWakeHour") }
         if scenario.hasPrefix("approved-") {
             SecureDataStore.shared.set(Calendar.current.date(byAdding: .month, value: -11, to: now), forKey: "babyBirthDate")
         }

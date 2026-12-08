@@ -290,6 +290,8 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertTrue(empty.isEmpty)
         XCTAssertTrue(empty.isEmptyDay)
         XCTAssertEqual(empty.assessment.dayBoundary, .none)
+        XCTAssertEqual(empty.defaultSelection, .event(empty.wake.id))
+        XCTAssertEqual(empty.actions(for: empty.defaultSelection), [.recordWake, .addNap])
         XCTAssertEqual(empty.emptyDayRecordingAction(for: empty.wake), .recordWake)
         XCTAssertEqual(empty.emptyDayRecordingAction(for: empty.bedtime), .recordNight)
         XCTAssertEqual(empty.wake.state, .missing)
@@ -298,7 +300,7 @@ final class HomePlanPresentationTests: XCTestCase {
         let morning = HomePlanPresentation(evidence: evidence,
             evaluation: .init(now: at(9, 7, 45), calendar: calendar, routine: routine), selectedDay: nil)
         XCTAssertEqual(morning.assessment.dayBoundary, .none)
-        XCTAssertEqual(morning.actions(for: morning.defaultSelection), [.addNap, .recordWake])
+        XCTAssertEqual(morning.actions(for: morning.defaultSelection), [.recordWake, .addNap])
 
         let nextWake = wake(on: 9, hour: 6)
         let observed = LearningEvidenceSnapshot(records: evidence.sleeps.map(\.record), wakeRecords: [observedWake, nextWake])
