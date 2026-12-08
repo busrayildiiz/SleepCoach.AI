@@ -12,7 +12,7 @@ final class HomeDashboardCardUITests: XCTestCase {
         if failure { app.launchEnvironment["HOME_WAKE_SAVE_FAIL"] = "1" }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
-        XCTAssertTrue(app.buttons["home.wake.add"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["home.plan.status"].waitForExistence(timeout: 10), app.debugDescription)
         return app
     }
     private func screenshot(_ name: String, app: XCUIApplication) {
@@ -24,41 +24,8 @@ final class HomeDashboardCardUITests: XCTestCase {
     private func disappears(_ element: XCUIElement) {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)], timeout: 5), .completed)
     }
-    private func reveal(_ element: XCUIElement, app: XCUIApplication) {
-        for _ in 0..<8 {
-            if element.exists && element.isHittable && app.windows.firstMatch.frame.contains(element.frame) { return }
-            app.swipeUp()
-        }
-        XCTFail("Control could not be fully revealed")
-    }
     private func tapVisibleRecordingCard(_ card: XCUIElement, app: XCUIApplication) {
-        for _ in 0..<8 {
-            let window = app.windows.firstMatch.frame
-            // Exclude the floating tab controls from the usable scroll viewport.
-            let bottom = app.buttons["recording.addSleep"].frame.minY
-            let viewport = CGRect(x: window.minX + 16, y: window.minY + 44,
-                                  width: window.width - 32, height: max(0, bottom - window.minY - 44))
-            if card.exists && card.isHittable {
-                let frame = card.frame
-                let visible = frame.intersection(viewport)
-                // Require a real 44-point target clear of the floating tab controls.
-                if !visible.isNull && visible.width >= 44 && visible.height >= 44 {
-                    card.coordinate(withNormalizedOffset: .zero)
-                        .withOffset(CGVector(dx: visible.midX - frame.minX, dy: visible.midY - frame.minY)).tap()
-                    return
-                }
-            }
-            // Full-screen flicks overshoot the standalone hero action on SE at AX XXXL
-            // and alternate above/below it. Move toward its measured position without inertia.
-            let distance = card.exists ? card.frame.midY - viewport.midY : viewport.height
-            let step = min(abs(distance), viewport.height * 0.4)
-            let start = app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: viewport.midX, dy: viewport.midY))
-            let end = start.withOffset(CGVector(dx: 0, dy: distance < 0 ? step : -step))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow,
-                        thenHoldForDuration: 0.1)
-        }
-        XCTFail("Recording card has no visible, hittable 44-point tap area within eight scroll gestures.")
+        TestScrollViewport.home(app).tap(card)
     }
 
     private func revealWakePickerHour(_ hour: XCUIElement, in picker: XCUIElement, app: XCUIApplication) {
@@ -105,7 +72,7 @@ final class HomeDashboardCardUITests: XCTestCase {
     func testWakeSaveHidesAndPersistsAcrossRelaunch() throws {
         let app = launch()
         screenshot("wake-visible", app: app)
-        app.buttons["home.wake.add"].tap()
+        tapVisibleRecordingCard(app.buttons["home.wake.open"], app: app)
         XCTAssertTrue(app.navigationBars["Today's Wake-up"].waitForExistence(timeout: 5))
 
         // The suggested 07:00 is still in the future when CI runs after midnight.
@@ -142,17 +109,18 @@ final class HomeDashboardCardUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Confirm and Save"].exists,
                        "An explicitly edited wake time must not use the untouched-time confirmation.")
         disappears(app.navigationBars["Today's Wake-up"])
-        disappears(app.buttons["home.wake.add"])
+        dismissSavedPlanUpdate(in: app)
+        disappears(app.buttons["home.wake.open"])
         screenshot("wake-hidden-after-save", app: app)
         app.terminate()
         app.launchEnvironment["HOME_CARD_RESET"] = "0"
         app.launch()
         XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["home.wake.add"].exists)
+        XCTAssertFalse(app.buttons["home.wake.open"].exists)
     }
     func testFailedSaveKeepsEditorAndWakeCard() {
         let app = launch(failure: true)
-        app.buttons["home.wake.add"].tap()
+        tapVisibleRecordingCard(app.buttons["home.wake.open"], app: app)
         app.buttons["home.wake.save"].tap()
         app.buttons["Confirm and Save"].tap()
         XCTAssertTrue(app.alerts["Could not save wake time"].waitForExistence(timeout: 5))
@@ -160,40 +128,30 @@ final class HomeDashboardCardUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Today's Wake-up"].exists)
         app.buttons["home.wake.cancel"].tap()
         disappears(app.navigationBars["Today's Wake-up"])
-        XCTAssertTrue(app.buttons["home.wake.add"].exists)
-    }
-    func testLikelyNapAndNightVisualFixtures() {
-        for (scenario, label) in [("first-nap", "Likely next sleep"), ("night", "Likely next sleep")] {
-            let app = launch(scenario)
-            let summary = app.descendants(matching: .any).matching(identifier: "home.sleep.summary").firstMatch
-            XCTAssertTrue(summary.waitForExistence(timeout: 5))
-            XCTAssertTrue(summary.label.contains(label), summary.label)
-            XCTAssertTrue(summary.label.localizedCaseInsensitiveContains("estimated"))
-            screenshot(scenario, app: app)
-            app.terminate()
-        }
+        XCTAssertTrue(app.buttons["home.wake.open"].exists)
+        XCTAssertFalse(app.staticTexts["home.update.status"].exists)
     }
     func testConfirmedNapPreservesAddBreakNavigation() {
         let app = launch("confirmed-nap")
-        let summary = app.descendants(matching: .any).matching(identifier: "home.sleep.summary").firstMatch
+        let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 5))
         XCTAssertTrue(summary.label.contains("Sleeping now"))
         screenshot("confirmed-ongoing", app: app)
-        app.buttons["sleep.current.addBreak"].tap()
+        tapVisibleRecordingCard(app.buttons["home.plan.addBreak"], app: app)
         XCTAssertTrue(app.navigationBars["Add Awake Break"].waitForExistence(timeout: 5))
     }
     func testLargeDynamicTypeAndExistingRecordDestination() {
         let app = launch(large: true)
         screenshot("large-dynamic-type", app: app)
-        let wake = app.buttons["home.wake.add"]
-        reveal(wake, app: app)
+        let wake = app.buttons["home.wake.open"]
+        TestScrollViewport.home(app).reveal(wake)
         screenshot("large-dynamic-type-wake", app: app)
-        wake.tap()
-        XCTAssertTrue(app.navigationBars["Today's Wake-up"].waitForExistence(timeout: 5))
+        tapVisibleRecordingCard(wake, app: app)
+        XCTAssertTrue(app.navigationBars["Today's Wake-up"].waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["home.wake.cancel"].tap()
         disappears(app.navigationBars["Today's Wake-up"])
-        // The hero's explicit Add Nap action keeps the existing recording destination.
-        let add = app.buttons["hero.addNap"]
+        // The contextual Add Nap action opens the existing recording editor.
+        let add = app.buttons["home.plan.addNap"]
         tapVisibleRecordingCard(add, app: app)
         XCTAssertTrue(app.navigationBars["Add Nap"].waitForExistence(timeout: 5))
     }

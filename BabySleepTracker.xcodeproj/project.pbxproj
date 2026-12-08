@@ -26,6 +26,7 @@
 		B10000000000000000000004 /* LearningEligibilityEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* LearningEligibilityEvaluator.swift */; };
 		B10000000000000000000002 /* LearningEligibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* LearningEligibility.swift */; };
 		AF3000000000000000000002 /* TodayPlanUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF3000000000000000000001; };
+		AF3000000000000000000004 /* TestScrollViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF3000000000000000000003; };
 		AF2000000000000000000002 /* TodayPlanCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000001; };
 		AF1000000000000000000002 /* TodayPlanPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000001; };
 		AC5100000000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AC5100000000000000000001 /* PrivacyInfo.xcprivacy */; };
@@ -126,6 +127,13 @@
 		AE2000000000000000000002 /* TodaySleepHeroCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2000000000000000000001; };
 		AE3000000000000000000002 /* TodaySleepHeroModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3000000000000000000001; };
 		AE4000000000000000000002 /* TodaySleepHeroUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE4000000000000000000001; };
+		AE7200000000000000000001 /* HomePlanPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7100000000000000000001 /* HomePlanPresentation.swift */; };
+		AE7200000000000000000002 /* ScopedSleepGuidance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7100000000000000000002 /* ScopedSleepGuidance.swift */; };
+		AE7200000000000000000003 /* HomeDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7100000000000000000003 /* HomeDesignSystem.swift */; };
+		AE7200000000000000000004 /* HomePlanArc.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7100000000000000000004 /* HomePlanArc.swift */; };
+		AE7200000000000000000005 /* HomeSleepOverviewCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7100000000000000000005 /* HomeSleepOverviewCard.swift */; };
+		AE7200000000000000000006 /* HomeCoachSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7100000000000000000006 /* HomeCoachSheet.swift */; };
+		AE7200000000000000000007 /* HomePlanPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7100000000000000000007 /* HomePlanPresentationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -159,6 +167,7 @@
 		B10000000000000000000003 /* LearningEligibilityEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningEligibilityEvaluator.swift; sourceTree = "<group>"; };
 		B10000000000000000000001 /* LearningEligibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningEligibility.swift; sourceTree = "<group>"; };
 		AF3000000000000000000001 /* TodayPlanUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPlanUITests.swift; sourceTree = "<group>"; };
+		AF3000000000000000000003 /* TestScrollViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestScrollViewport.swift; sourceTree = "<group>"; };
 		AF2000000000000000000001 /* TodayPlanCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components/TodayPlanCard.swift; sourceTree = "<group>"; };
 		AF1000000000000000000001 /* TodayPlanPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPlanPresentation.swift; sourceTree = "<group>"; };
 		AC5100000000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -262,6 +271,13 @@
 		AE2000000000000000000001 /* TodaySleepHeroCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/TodaySleepHeroCard.swift"; sourceTree = "<group>"; };
 		AE3000000000000000000001 /* TodaySleepHeroModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TodaySleepHeroModelTests.swift"; sourceTree = "<group>"; };
 		AE4000000000000000000001 /* TodaySleepHeroUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TodaySleepHeroUITests.swift"; sourceTree = "<group>"; };
+		AE7100000000000000000001 /* HomePlanPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePlanPresentation.swift; sourceTree = "<group>"; };
+		AE7100000000000000000002 /* ScopedSleepGuidance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScopedSleepGuidance.swift; sourceTree = "<group>"; };
+		AE7100000000000000000003 /* HomeDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeDesignSystem.swift; sourceTree = "<group>"; };
+		AE7100000000000000000004 /* HomePlanArc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components/HomePlanArc.swift; sourceTree = "<group>"; };
+		AE7100000000000000000005 /* HomeSleepOverviewCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components/HomeSleepOverviewCard.swift; sourceTree = "<group>"; };
+		AE7100000000000000000006 /* HomeCoachSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components/HomeCoachSheet.swift; sourceTree = "<group>"; };
+		AE7100000000000000000007 /* HomePlanPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePlanPresentationTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -311,6 +327,7 @@
 				FA04E42430324F1100EFF932 /* SleepOverviewCalculatorTests.swift */,
 				FA04E42630324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift */,
 				FA04E42830324F1100EFF932 /* SleepStateCalculatorTests.swift */,
+				AE7100000000000000000007 /* HomePlanPresentationTests.swift */,
 				D4D000000000000000000001 /* DayDetailPresentationTests.swift */,
 				FA04E4123032501500EFF932 /* DayDetailViewModelTests.swift */,
 				FA04E414303252AC00EFF932 /* AuthFlowTests.swift */,
@@ -436,6 +453,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000000000000000000001 /* LearningEligibility.swift */,
+				AE7100000000000000000001 /* HomePlanPresentation.swift */,
 				AF1000000000000000000001 /* TodayPlanPresentation.swift */,
 				FA75A60C2FE60671008CA09C /* DailyWakeRecord.swift */,
 				FAEF106B2F4FA0C800E76FD4 /* SegmentKind.swift */,
@@ -449,6 +467,10 @@
 			isa = PBXGroup;
 			children = (
 				AD2000000000000000000003 /* RecordingIntervalRing.swift */,
+				AE7100000000000000000003 /* HomeDesignSystem.swift */,
+				AE7100000000000000000004 /* HomePlanArc.swift */,
+				AE7100000000000000000005 /* HomeSleepOverviewCard.swift */,
+				AE7100000000000000000006 /* HomeCoachSheet.swift */,
 				AD2000000000000000000001 /* CoachDesignSystem.swift */,
 				AC1000000000000000000003 /* RecordingFormComponents.swift */,
 				FA9DB0A82FD49ED4000B9211 /* CreateAccountView.swift */,
@@ -502,6 +524,7 @@
 				FAEF10792F530D3100E76FD4 /* DailyWakeRecordPersistence.swift */,
 				FAEF107B2F530D3100E76FD4 /* SleepStateCalculator.swift */,
 				FA7232E62FDD8D6D00647487 /* SleepCoachLLMAgent.swift */,
+				AE7100000000000000000002 /* ScopedSleepGuidance.swift */,
 				FA7232E42FDCCD6000647487 /* SleepCoachOrchestrator.swift */,
 				FA9DB0A62FD49EB9000B9211 /* AuthFlow.swift */,
 				FA5488CA2FAEB831002BC18B /* SleepAPI.swift */,
@@ -519,7 +542,7 @@
 			path = Utils;
 			sourceTree = "<group>";
 		};
-		AC100000000000000000000D /* BabySleepTrackerUITests */ = {isa = PBXGroup; children = (8B6563BD0BD8EE5CB1D84BBA /* PrivacyUITests.swift */, AC100000000000000000000A, AC3000000000000000000001, AE4000000000000000000001, AF3000000000000000000001, B23000000000000000000005 /* DaytimeCoverageReviewUITests.swift */,); path = BabySleepTrackerUITests; sourceTree = "<group>"; };
+		AC100000000000000000000D /* BabySleepTrackerUITests */ = {isa = PBXGroup; children = (8B6563BD0BD8EE5CB1D84BBA /* PrivacyUITests.swift */, AC100000000000000000000A, AC3000000000000000000001, AE4000000000000000000001, AF3000000000000000000001, AF3000000000000000000003 /* TestScrollViewport.swift */, B23000000000000000000005 /* DaytimeCoverageReviewUITests.swift */,); path = BabySleepTrackerUITests; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -654,6 +677,7 @@
                 AE3000000000000000000002,
 				FA04E41D30325A6900EFF932 /* TimeFormatTests.swift in Sources */,
 				FA04E41B303258E800EFF932 /* SegmentKindTests.swift in Sources */,
+				AE7200000000000000000007 /* HomePlanPresentationTests.swift in Sources */,
 				D4D000000000000000000002 /* DayDetailPresentationTests.swift in Sources */,
 				FA04E4133032501500EFF932 /* DayDetailViewModelTests.swift in Sources */,
 				FA41DF623033849F005F63A3 /* NightPredictionAgentTests.swift in Sources */,
@@ -696,6 +720,12 @@
 				B10000000000000000000004 /* LearningEligibilityEvaluator.swift in Sources */,
 				B10000000000000000000002 /* LearningEligibility.swift in Sources */,
 				AF1000000000000000000002 /* TodayPlanPresentation.swift in Sources */,
+				AE7200000000000000000001 /* HomePlanPresentation.swift in Sources */,
+				AE7200000000000000000002 /* ScopedSleepGuidance.swift in Sources */,
+				AE7200000000000000000003 /* HomeDesignSystem.swift in Sources */,
+				AE7200000000000000000004 /* HomePlanArc.swift in Sources */,
+				AE7200000000000000000005 /* HomeSleepOverviewCard.swift in Sources */,
+				AE7200000000000000000006 /* HomeCoachSheet.swift in Sources */,
 				AF2000000000000000000002 /* TodayPlanCard.swift in Sources */,
 				AD2000000000000000000004 /* RecordingIntervalRing.swift in Sources */,
 				AD2000000000000000000002 /* CoachDesignSystem.swift in Sources */,
@@ -760,7 +790,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		AC100000000000000000000F /* UI Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (7DAEEE20630537EB2D1F7990 /* PrivacyUITests.swift in Sources */, AC100000000000000000000B, AC3000000000000000000002, AE4000000000000000000002, AF3000000000000000000002, B23000000000000000000006 /* DaytimeCoverageReviewUITests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		AC100000000000000000000F /* UI Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (7DAEEE20630537EB2D1F7990 /* PrivacyUITests.swift in Sources */, AC100000000000000000000B, AC3000000000000000000002, AE4000000000000000000002, AF3000000000000000000002, AF3000000000000000000004 /* TestScrollViewport.swift in Sources */, B23000000000000000000006 /* DaytimeCoverageReviewUITests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */

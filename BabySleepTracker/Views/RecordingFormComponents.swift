@@ -179,6 +179,7 @@ struct RecordingIntervalCard: View {
     var ongoing: Binding<Bool>? = nil
     var style: RecordingIntervalStyle = .sleep
     var lockedStartCalendar: Calendar? = nil
+    var recordingCalendar: Calendar? = nil
     let feedback: (Date, Date) -> String
     let validation: (Date, Date) -> String?
     var onEndSelection: ((RecordingEndpointSelection) -> Void)? = nil
@@ -187,12 +188,13 @@ struct RecordingIntervalCard: View {
     @State private var endpoint: RecordingEndpoint?
 
     private var isOngoing: Bool { ongoing?.wrappedValue ?? false }
-    private var crossesMidnight: Bool { !isOngoing && !Calendar.current.isDate(start, inSameDayAs: end) }
+    private var calendar: Calendar { recordingCalendar ?? lockedStartCalendar ?? .current }
+    private var crossesMidnight: Bool { !isOngoing && !calendar.isDate(start, inSameDayAs: end) }
 
     private var dateContext: String {
-        let first = RecordingFormat.date(start)
-        if crossesMidnight { return first + " – " + RecordingFormat.date(end) }
-        return (Calendar.current.isDateInToday(start) ? "Today, " : "") + first
+        let first = RecordingFormat.date(start, calendar: calendar)
+        if crossesMidnight { return first + " – " + RecordingFormat.date(end, calendar: calendar) }
+        return (calendar.isDateInToday(start) ? "Today, " : "") + first
     }
 
     var body: some View {
@@ -249,7 +251,7 @@ struct RecordingIntervalCard: View {
                 title: endpoint == .start ? "Start time" : "End time",
                 identifier: "recording.\(endpoint.rawValue)",
                 initialValue: endpoint == .start ? start : end,
-                fixedCalendar: lockedStartCalendar,
+                fixedCalendar: lockedStartCalendar ?? recordingCalendar,
                 feedback: { value in feedback(endpoint == .start ? value : start, endpoint == .end ? value : end) },
                 validation: { value in validation(endpoint == .start ? value : start, endpoint == .end ? value : end) },
                 onDone: { selection in
@@ -279,8 +281,9 @@ struct RecordingIntervalCard: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .accessibilityIdentifier("recording.start.fixed")
         } else {
-            RecordingTimeButton(title: "Start", date: start, showsDate: style == .awake && crossesMidnight,
-                                style: style, identifier: "recording.start.edit") { endpoint = .start }
+            RecordingTimeButton(title: recordingCalendar == nil ? "Start" : "Start date and time",
+                                date: start, showsDate: style == .awake && crossesMidnight,
+                                style: style, identifier: "recording.start.edit", calendar: recordingCalendar) { endpoint = .start }
         }
     }
 
@@ -294,9 +297,9 @@ struct RecordingIntervalCard: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         } else {
-            RecordingTimeButton(title: lockedStartCalendar == nil ? "End" : "End date and time", date: end,
+            RecordingTimeButton(title: lockedStartCalendar == nil && recordingCalendar == nil ? "End" : "End date and time", date: end,
                                 showsDate: style == .awake && crossesMidnight, style: style,
-                                identifier: "recording.end.edit", calendar: lockedStartCalendar) { endpoint = .end }
+                                identifier: "recording.end.edit", calendar: lockedStartCalendar ?? recordingCalendar) { endpoint = .end }
         }
     }
 }
@@ -407,7 +410,7 @@ private struct RecordingTimeEditor: View {
                         .accessibilityIdentifier("recording.editor.feedback")
                     if let calendar = fixedCalendar {
                         Text(RecordingFormat.timestamp(selection.value, calendar: calendar))
-                            .recordingFont(13).accessibilityIdentifier("recording.end.selection")
+                            .recordingFont(13).accessibilityIdentifier("\(identifier).selection")
                     }
                     if invalidSelection {
                         RecordingValidation(message: "Choose a valid local time for this date.")

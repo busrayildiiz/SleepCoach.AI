@@ -16,10 +16,11 @@ struct ContentView: View {
     @State private var selectedTab: Tab = .home
     @State private var showAddSheet = false
     @State private var sleepConfirmation: StillSleepingConfirmation?
+    @State private var homePlanUpdate: HomePlanUpdate?
+    @State private var refreshRequest: UUID?
     @Environment(\.scenePhase) private var scenePhase
 
-    private let tabAccent = Color(red: 0.40, green: 0.29, blue: 0.90)
-    private let addButtonLift: CGFloat = 14
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Tab {
         case home, history, insights, settings
@@ -29,18 +30,19 @@ struct ContentView: View {
         VStack(spacing: 0) {
             // Keep all four tabs mounted. Presented screens own their navigation stacks.
             ZStack {
-                tabContent(SleepListView(sleepConfirmation: $sleepConfirmation), for: .home)
+                tabContent(SleepListView(sleepConfirmation: $sleepConfirmation, update: $homePlanUpdate,
+                                         refreshRequest: refreshRequest), for: .home)
                 tabContent(HistoryView(), for: .history)
                 tabContent(InsightsView(sleepConfirmation: $sleepConfirmation), for: .insights)
                 tabContent(SettingsView(), for: .settings)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Keep the raised Add Sleep button outside the scroll viewport.
             customTabBar
-                .padding(.top, addButtonLift)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        .ignoresSafeArea(edges: .bottom)
+        .homePlanUpdate(selectedTab == .home && homePlanUpdate?.surface == .home ? homePlanUpdate : nil,
+                        onDismiss: { homePlanUpdate = nil }, onRetry: { refreshRequest = UUID() })
         .onReceive(NotificationCenter.default.publisher(for: .sleepStillSleepingConfirmed)) { event in
             if let confirmation = event.userInfo?["confirmation"] as? StillSleepingConfirmation {
                 sleepConfirmation = confirmation
@@ -76,6 +78,7 @@ struct ContentView: View {
             .environment(\.isTabActive, isSelected)
             .opacity(isSelected ? 1 : 0)
             .allowsHitTesting(isSelected)
+            .accessibilityHidden(!isSelected)
             .zIndex(isSelected ? 1 : 0)
     }
 
@@ -86,73 +89,66 @@ struct ContentView: View {
     // MARK: - Custom Tab Bar
 
     private var customTabBar: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 4) {
             tabItem(icon: "house", label: "Home", tab: .home)
-            tabItem(icon: "calendar.badge.clock", label: "History", tab: .history)
+            tabItem(icon: "clock", label: "History", tab: .history)
 
-            // Center + button
             Button {
                 showAddSheet = true
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(red: 0.52, green: 0.42, blue: 0.98), tabAccent],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 64, height: 64)
-                        .shadow(color: tabAccent.opacity(0.30), radius: 14, x: 0, y: 8)
+                VStack(spacing: 3) {
                     Image(systemName: "plus")
-                        .font(.system(size: 30, weight: .regular))
-                        .foregroundStyle(.white)
+                        .homeFont(17, weight: .semibold, relativeTo: .body)
+                        .frame(width: 36, height: 36)
+                        .foregroundStyle(HomeColor.primaryInk)
+                        .background(HomeColor.primary, in: RoundedRectangle(cornerRadius: 13))
+                        .accessibilityHidden(true)
+                    Text("Add")
+                        .homeFont(11, relativeTo: .caption)
+                        .foregroundStyle(HomeColor.muted)
                 }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity)
-            .offset(y: -addButtonLift)
+            .buttonStyle(.plain)
             .accessibilityLabel("Add Sleep")
             .accessibilityIdentifier("recording.addSleep")
 
-            tabItem(icon: "brain.head.profile", label: "AI Coach", tab: .insights)
-            tabItem(icon: "gearshape", label: "Settings", tab: .settings)
+            tabItem(icon: "sparkles", label: "AI Coach", tab: .insights)
+            tabItem(icon: "slider.horizontal.3", label: "Settings", tab: .settings)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 18)
-        .background(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.08), radius: 16, x: 0, y: -2)
-                .ignoresSafeArea(edges: .bottom)
-        )
+        .padding(5)
+        .background(HomeColor.nav, in: RoundedRectangle(cornerRadius: 24))
+        .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(HomeColor.line).allowsHitTesting(false) }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 4)
+        .background(HomeColor.stage.ignoresSafeArea(edges: .bottom))
     }
 
-    private func tabItem(icon: String, label: String, tab: Tab) -> some View {
+    private func tabItem(icon: String, label: LocalizedStringKey, tab: Tab) -> some View {
         let isSelected = selectedTab == tab
         return Button {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                selectedTab = tab
-            }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) { selectedTab = tab }
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: isSelected ? filledIcon(icon) : icon)
-                    .font(.system(size: 20, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? tabAccent : Color(uiColor: .secondaryLabel))
+                Image(systemName: icon)
+                    .homeFont(16, weight: isSelected ? .semibold : .regular, relativeTo: .body)
+                    .accessibilityHidden(true)
                 Text(label)
-                    .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? tabAccent : Color(uiColor: .secondaryLabel))
+                    .homeFont(11, weight: isSelected ? .semibold : .regular, relativeTo: .caption)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity)
+            .foregroundStyle(isSelected ? HomeColor.accent : HomeColor.muted)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(isSelected ? HomeColor.inset : .clear, in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func filledIcon(_ icon: String) -> String {
-        ["house": "house.fill",
-         "gearshape": "gearshape.fill"][icon] ?? icon
-    }
 }
 
 // MARK: - Placeholders

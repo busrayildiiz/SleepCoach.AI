@@ -8,10 +8,14 @@ struct SleepListSheetRouter: View {
     let defaultWakeTime: Date
     let onRecordUpsert: (SleepRecord) -> Bool
     let onNightCompletion: (SleepRecord) -> NightSleepCompletionResult
+    let onBackfilledNight: (SleepRecord, Bool) -> NightSleepCompletionResult
     let onBreakSaved: (SleepRecord) -> Bool
     let onDeleteRecords: (Set<UUID>) -> Void
     let onWakeTimeSave: (Date, WakeObservationCapture?, HomeWakeOperation, Calendar) -> String?
     let onWakeCorrectionSave: (MorningWakeCorrectionDraft, Date, MorningWakeCorrectionConfirmation?) -> MorningWakeCorrectionOutcome
+    var update: Binding<HomePlanUpdate?> = .constant(nil)
+    var retryRefresh: () -> Void = {}
+    var onHistoricalWakeSaved: ((LearningEvidenceSnapshot, Date) -> Void)?
 
     var body: some View {
         switch sheet {
@@ -23,9 +27,21 @@ struct SleepListSheetRouter: View {
                 onSave: onRecordUpsert
             )
 
+        case .addHistoricalSleep(let selected):
+            AddRecordView(defaultDate: selected.day, vm: AddRecordViewModel(), recordingCalendar: selected.calendar,
+                          onSave: onRecordUpsert)
+                .environment(\.calendar, selected.calendar)
+                .environment(\.timeZone, selected.calendar.timeZone)
+
         case .addNightSleep(let date):
             AddRecordView(defaultDate: date, vm: AddRecordViewModel(), initialKind: .nightSleep,
                           onSave: onRecordUpsert)
+
+        case .backfillNight(let day, let calendar):
+            AddRecordView(defaultDate: day, vm: AddRecordViewModel(), initialKind: .nightSleep,
+                          backfillCalendar: calendar, onBackfilledNight: onBackfilledNight, onSave: onRecordUpsert)
+                .environment(\.calendar, calendar)
+                .environment(\.timeZone, calendar.timeZone)
 
         case .finishNap(let parent):
             FinishNapEditorView(parent: parent, records: records, onSave: onRecordUpsert)
@@ -62,7 +78,7 @@ struct SleepListSheetRouter: View {
             }
 
         case .dayDetail(let selected):
-            let dayRecords = SleepAccounting(records: records, now: Date(), calendar: .current)
+            let dayRecords = SleepAccounting(records: records, now: Date(), calendar: selected.calendar)
                 .records(on: selected.day).sorted { $0.date < $1.date }
             DayDetailView(
                 day: selected.day,
@@ -70,8 +86,19 @@ struct SleepListSheetRouter: View {
                 onDelete: onDeleteRecords,
                 onRecordUpsert: onRecordUpsert,
                 onBreakSaved: onBreakSaved,
-                onWakeCorrectionSave: onWakeCorrectionSave
+                onWakeCorrectionSave: onWakeCorrectionSave,
+                calendar: selected.calendar,
+                planUpdate: update,
+                retryRefresh: retryRefresh,
+                onHistoricalWakeSaved: onHistoricalWakeSaved
             )
+
+        case .wakeCorrection(let draft):
+            WakeTimeEditorView(correction: draft, onSave: onWakeCorrectionSave)
+
+        case .historicalWake(let selected):
+            HistoricalWakeEditor(day: selected.day, calendar: selected.calendar, fixedDay: true,
+                                 onAcceptedSave: onHistoricalWakeSaved) { _, _ in }
 
         case .wakeTime(let association):
             let calendar = association?.calendar ?? .current

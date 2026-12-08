@@ -15,6 +15,8 @@ struct DaytimePredictionAgent {
     var source: SleepPlanningSource = .recordedEstimate
     var unavailableReason: SleepPlanningUnavailable? = nil
     var generalWakeWindow: ClosedRange<Int>? = nil
+    /// The candidate end used by the age-based estimate during an ongoing nap.
+    var estimatedActiveNapEnd: Date? = nil
 
     var recommendation: SleepPlanningValue<Date> {
         nextNapTime.map { .available($0, source: source, limitation: unavailableReason) } ?? .unavailable(unavailableReason ?? .missing)
@@ -126,7 +128,8 @@ final class DefaultDaytimePredictionAgent: DaytimePredictionAgentProtocol {
             expectedDurationMinutes: Int(Double(profile.maxSingleNapMinutes) * 0.75), wakeWindowUsed: wakeWindow,
             confidence: nil, mode: .ageBaseline, reasoning: [explanation, limitation.rawValue],
             usedDefaultWakeTime: source == .routine, source: source, unavailableReason: limitation,
-            generalWakeWindow: source == .ageGuidance ? range : nil
+            generalWakeWindow: source == .ageGuidance ? range : nil,
+            estimatedActiveNapEnd: source == .activityEstimate ? anchor : nil
         )
     }
 }

@@ -194,12 +194,56 @@ struct StillSleepingConfirmation {
     }
 }
 
+/// A parent observation about one instant in an unresolved night. It is not a
+/// sleep boundary and is kept in memory, like a Still Sleeping confirmation.
+struct StillAwakeObservation {
+    let day: Date
+    let date: Date
+    let instant: ContinuousClock.Instant?
+    private let calendar: Calendar
+    private let revision: [String]
+
+    init(day: Date, at evaluation: SleepEvaluation, records: [SleepRecord], wakes: [DailyWakeRecord]) {
+        self.day = day
+        date = evaluation.now
+        instant = evaluation.instant
+        calendar = DaytimeReviewWindow.capture(evaluation.calendar)
+        revision = Self.revisions(since: day, records: records, wakes: wakes)
+    }
+
+    func isCurrent(day: Date, evaluation: SleepEvaluation, records: [SleepRecord], wakes: [DailyWakeRecord]) -> Bool {
+        self.day == day && calendar == DaytimeReviewWindow.capture(evaluation.calendar) &&
+            evaluation.isFreshConfirmation(at: date, instant: instant) &&
+            revision == Self.revisions(since: day, records: records, wakes: wakes)
+    }
+
+    private static func revisions(since day: Date, records: [SleepRecord], wakes: [DailyWakeRecord]) -> [String] {
+        let sleeps = records.filter { $0.date >= day }.map {
+            ObservationProvenance.sleepIdentity($0) + ($0.persistedRevision?.uuidString ?? "")
+        }
+        let wakes = wakes.filter { $0.day >= day }.map {
+            ObservationProvenance.wakeIdentity($0) + ($0.persistedRevision?.uuidString ?? "")
+        }
+        return (sleeps + wakes).sorted()
+    }
+}
+
 struct SleepEvaluation {
     let now: Date
     let calendar: Calendar
     var routine: SleepRoutine? = nil
     var confirmation: StillSleepingConfirmation? = nil
     var instant: ContinuousClock.Instant? = nil
+    var awakeObservation: StillAwakeObservation? = nil
+
+    func isFreshConfirmation(at date: Date, instant observed: ContinuousClock.Instant?) -> Bool {
+        guard date <= now else { return false }
+        let lifetime = 90 * 60
+        if let observed, let instant {
+            return instant >= observed && instant < observed.advanced(by: .seconds(lifetime))
+        }
+        return now.timeIntervalSince(date) < Double(lifetime)
+    }
 
     static func current(confirmation: StillSleepingConfirmation? = nil) -> Self {
         Self(now: Date(), calendar: .current, routine: .load(defaults: SecureDataStore.shared),
@@ -247,6 +291,12 @@ enum SleepPlanningValue<Value> {
 }
 
 struct SleepStateAssessment {
+    enum DayBoundary: Equatable {
+        case none
+        case missingNight(Date)
+        case morningWake
+    }
+
     enum Anchor {
         case wake(Date)
         case napEnd(SleepRecord, Date)
@@ -273,6 +323,8 @@ struct SleepStateAssessment {
     var reviewRecord: SleepRecord? { unresolvedRecords.first }
     let reminderNight: SleepRecord?
     let morningReminder: Bool
+    let dayBoundary: DayBoundary
+    let awakeConfirmedAt: Date?
 
     var active: (record: SleepRecord, confirmation: Date?, elapsed: Int?)? {
         guard case .active(let record, let confirmation, let elapsed) = state else { return nil }
@@ -323,11 +375,8 @@ extension SleepStateCalculator {
             open.contains { candidate.version.matches($0) && candidate.date >= $0.date } && candidate.date <= now
                 ? candidate : nil
         }
-        let fresh = confirmation.flatMap { confirmed -> StillSleepingConfirmation? in
-            if let instant = confirmed.instant, let current = evaluation.instant {
-                return current >= instant && current < instant.advanced(by: .seconds(90 * 60)) ? confirmed : nil
-            }
-            return now.timeIntervalSince(confirmed.date) < 90 * 60 ? confirmed : nil
+        let fresh = confirmation.flatMap {
+            evaluation.isFreshConfirmation(at: $0.date, instant: $0.instant) ? $0 : nil
         }
         func boundary(_ record: SleepRecord) -> Date? {
             guard let wake = routine?.wake(after: record.date, calendar: calendar) else { return nil }
@@ -397,9 +446,41 @@ extension SleepStateCalculator {
         }
         let routineMorning = routine?.wake(on: now, calendar: calendar).flatMap { routine?.graceBoundary(for: $0) }
             .map { routine?.morningContains(now, boundary: $0, calendar: calendar) == true } ?? false
+        func daytimeEvidence(on day: Date, through end: Date) -> (wake: Date?, hasNap: Bool) {
+            let wake = DailyWakeRecord.uniqueObservation(in: wakes, on: day, at: end, calendar: calendar)?.wakeTime
+            let hasNap = ordered.contains {
+                $0.kind == .dayNap && calendar.isDate($0.date, inSameDayAs: day) && $0.completedEnd(at: end) != nil
+            }
+            return (wake, hasNap)
+        }
+        let routineReminder = unresolved.isEmpty && observed == nil && conflict == nil && routineMorning
+        var dayBoundary = SleepStateAssessment.DayBoundary.none
+        if reminder != nil {
+            dayBoundary = .morningWake
+        } else if activeID == nil, unresolved.isEmpty, conflict == nil,
+                  let window = routine?.bedtimeWindow(at: now, calendar: calendar),
+                  observed.map({ $0.date <= window.bedtime }) ?? true {
+            let owner = calendar.startOfDay(for: window.start)
+            let daytime = daytimeEvidence(on: owner, through: window.bedtime)
+            if daytime.wake != nil || daytime.hasNap {
+                let start = daytime.wake ?? owner
+                if !ordered.contains(where: {
+                    $0.kind == .nightSleep && (calendar.isDate($0.date, inSameDayAs: owner) || $0.date >= start)
+                }) {
+                    dayBoundary = .missingNight(owner)
+                }
+            }
+        }
+        let awakeConfirmedAt: Date?
+        if case .missingNight(let day) = dayBoundary,
+           let observation = evaluation.awakeObservation,
+           observation.isCurrent(day: day, evaluation: evaluation, records: records, wakes: wakes) {
+            awakeConfirmedAt = observation.date
+        } else { awakeConfirmedAt = nil }
         return .init(state: state, recordedWake: wake, latestWake: latestWake,
                      unresolvedRecords: unresolved.filter { $0.id != activeID }, reminderNight: reminder,
-                     morningReminder: reminder != nil || (unresolved.isEmpty && observed == nil && conflict == nil && routineMorning))
+                     morningReminder: reminder != nil || routineReminder, dayBoundary: dayBoundary,
+                     awakeConfirmedAt: awakeConfirmedAt)
     }
 }
 

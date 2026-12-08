@@ -1,0 +1,142 @@
+import XCTest
+
+/// Scrolls within the foreground content, with gesture endpoints kept clear
+/// of row actions and the fixed navigation controls.
+@MainActor
+struct TestScrollViewport {
+    let app: XCUIApplication
+    let scroll: XCUIElement
+    var navigation: XCUIElement? = nil
+
+    static func home(_ app: XCUIApplication) -> Self {
+        Self(app: app, scroll: app.scrollViews["home.scroll"])
+    }
+
+    static func dayDetail(_ app: XCUIApplication) -> Self {
+        Self(app: app, scroll: app.scrollViews["history.day.scroll"], navigation: app.navigationBars["Day detail"])
+    }
+
+    @discardableResult
+    func reveal(_ target: XCUIElement, minimumTapSize: CGFloat? = nil,
+                file: StaticString = #filePath, line: UInt = #line) -> CGRect {
+        guard scroll.waitForExistence(timeout: 5) else {
+            XCTFail("Missing scroll view for \(target)\n\(app.debugDescription)", file: file, line: line)
+            return .null
+        }
+        let window = app.windows.firstMatch
+        var viewport = CGRect.null
+        var previousY: CGFloat?
+        var stalledMoves = 0
+        let maximumMoves = 18
+
+        for move in 0...maximumMoves {
+            guard scroll.exists, navigation?.exists != false else {
+                XCTFail("Left the expected screen while revealing \(target).\n\(app.debugDescription)", file: file, line: line)
+                return .null
+            }
+            let screen = window.frame
+            let body = screen.intersection(scroll.frame)
+            let top = max(body.minY, navigation?.frame.maxY ?? screen.minY + 44)
+            viewport = CGRect(x: body.minX, y: top, width: body.width, height: max(0, body.maxY - top))
+                .insetBy(dx: 2, dy: 4)
+            guard !viewport.isEmpty else { break }
+
+            let frame = target.exists ? target.frame : .null
+            let fits = !frame.isEmpty && frame.width <= viewport.width && frame.height <= viewport.height
+            if !frame.isEmpty {
+                let visible: Bool
+                if let minimumTapSize {
+                    let intersection = viewport.intersection(frame)
+                    visible = intersection.width >= minimumTapSize && intersection.height >= minimumTapSize
+                } else {
+                    visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
+                }
+                if visible && target.isHittable { return viewport }
+
+                if let previousY, abs(previousY - frame.midY) < 2 { stalledMoves += 1 }
+                else { stalledMoves = 0 }
+                previousY = frame.midY
+            }
+            guard move < maximumMoves, stalledMoves < 2 else { break }
+
+            let distance: CGFloat
+            if frame.isEmpty {
+                distance = viewport.height
+            } else if fits && frame.maxY > viewport.maxY {
+                // Bring the clipped edge into view without flinging tall AX
+                // buttons past the opposite edge.
+                let inset = min(20, (viewport.height - frame.height) / 2)
+                distance = frame.maxY - viewport.maxY + inset
+            } else if fits && frame.minY < viewport.minY {
+                let inset = min(20, (viewport.height - frame.height) / 2)
+                distance = frame.minY - viewport.minY - inset
+            } else {
+                distance = frame.midY - viewport.midY
+            }
+            let towardBottom = distance >= 0
+            let travel = min(max(abs(distance), 60), viewport.height * 0.70)
+            let startY = viewport.minY + viewport.height * (towardBottom ? 0.86 : 0.14)
+            let start = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                dx: viewport.minX + 3 - screen.minX, dy: startY - screen.minY))
+            let end = start.withOffset(CGVector(dx: 0, dy: towardBottom ? -travel : travel))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTFail("Could not reveal \(target) inside \(viewport).\n\(app.debugDescription)", file: file, line: line)
+        return .null
+    }
+
+    func tap(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let viewport = reveal(button, minimumTapSize: 44, file: file, line: line)
+        guard !viewport.isNull else { return }
+        let frame = button.frame
+        let visible = viewport.intersection(frame)
+        let hittable = button.isHittable
+        guard hittable, visible.width >= 44, visible.height >= 44 else {
+            XCTFail("No visible 44-point tap target for \(button). Frame \(frame), visible \(visible), " +
+                    "viewport \(viewport), hittable \(hittable).", file: file, line: line)
+            return
+        }
+        button.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: visible.midX - frame.minX, dy: visible.midY - frame.minY)).tap()
+    }
+}
+
+@MainActor
+func dismissSavedPlanUpdate(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line,
+                            beforeDismiss: () -> Void = {}) {
+    let status = app.staticTexts["home.update.status"]
+    let titles = ["Changes saved", "Record saved", "Record deleted"] as NSArray
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label IN %@", titles), object: status)
+    let done = app.buttons["home.update.done"]
+    guard XCTWaiter.wait(for: [updated], timeout: 10) == .completed, done.waitForExistence(timeout: 5) else {
+        XCTFail("Expected the confirmed save before continuing.\n\(app.debugDescription)", file: file, line: line)
+        return
+    }
+    XCTAssertFalse(app.descendants(matching: .any)["home.update.failure"].firstMatch.exists, file: file, line: line)
+    beforeDismiss()
+    if done.isHittable {
+        done.tap()
+    } else {
+        TestScrollViewport(app: app, scroll: app.scrollViews["home.update"]).tap(done, file: file, line: line)
+    }
+    let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: status)
+    XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, file: file, line: line)
+}
+
+@MainActor
+func assertCenteredPlanUpdate(in app: XCUIApplication, blocking control: XCUIElement,
+                              file: StaticString = #filePath, line: UInt = #line) {
+    let modal = app.descendants(matching: .any)["home.update"].firstMatch
+    guard modal.exists else {
+        XCTFail("The record update modal is missing.\n\(app.debugDescription)", file: file, line: line)
+        return
+    }
+    let panel = modal.frame
+    let window = app.windows.firstMatch.frame
+    XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(panel), file: file, line: line)
+    XCTAssertLessThanOrEqual(panel.width, 381, file: file, line: line)
+    XCTAssertEqual(panel.midX, window.midX, accuracy: 4, file: file, line: line)
+    // The safe-area center can differ from the window center in a system sheet.
+    XCTAssertEqual(panel.midY, window.midY, accuracy: window.height * 0.08, file: file, line: line)
+    XCTAssertFalse(control.exists && control.isHittable, "The visible background must be blocked.", file: file, line: line)
+}

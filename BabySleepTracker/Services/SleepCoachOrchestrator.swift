@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Combine
 import CryptoKit
 
 enum LLMCacheState: Equatable {
@@ -93,6 +94,7 @@ final class SleepCoachOrchestrator: ObservableObject {
 
     @Published private(set) var snapshot: OrchestratedSnapshot?
     private var latestGeneratedRecords: [SleepRecord] = []
+    private var scopedCache: (ScopedSleepGuidance.Key, ScopedSleepGuidance.Result)?
     @Published private(set) var isLoading = false
     @Published private(set) var llmResponse: LLMCoachResponse?
     @Published private(set) var isLLMLoading = false
@@ -362,6 +364,56 @@ final class SleepCoachOrchestrator: ObservableObject {
             if let trigger { startLLMRequest(snapshot: result, records: records, trigger: trigger) }
         }
         updateLLMCacheState()
+    }
+
+    /// Home uses the source-labelled, age-based planning recommendations that are
+    /// already produced for the current observations. Routine times stay references.
+    func homeForecast(at now: Date, calendar: Calendar) -> HomePlanForecast {
+        guard let snapshot, snapshot.generatedAt <= now,
+              calendar.isDate(snapshot.generatedAt, inSameDayAs: now),
+              snapshot.evaluationCalendar.timeZone == calendar.timeZone else { return .init() }
+
+        func estimate(_ recommendation: SleepPlanningValue<Date>, start: Date?, end: Date?,
+                      allowCurrentWindow: Bool = false) -> HomePlanForecast.Estimate? {
+            guard let time = recommendation.value, let source = recommendation.source,
+                  [.ageGuidance, .recordedEstimate, .activityEstimate].contains(source),
+                  time >= now || (allowCurrentWindow && end.map { $0 >= now } == true) else { return nil }
+            let window = start.flatMap { lower in end.flatMap { $0 > lower ? lower...$0 : nil } }
+            return HomePlanForecast.Estimate(time: time, window: window, source: source)
+        }
+
+        let nextIsBedtime = snapshot.nextSleepKind == .bedtime
+        let night = snapshot.night
+        let nap = snapshot.daytime
+        let routineBedtime = night.source == .routine ? night.recommendation.value : nil
+        let next = nextIsBedtime ? nil : estimate(nap.recommendation, start: nap.windowStart, end: nap.windowEnd)
+        let bedtime = estimate(night.recommendation, start: night.optimalBedtimeStart, end: night.optimalBedtimeEnd,
+                               allowCurrentWindow: true)
+        let currentNapEnd = nap.estimatedActiveNapEnd.flatMap { $0 >= now ? $0 : nil }
+        let nightWake = snapshot.sleepAssessment?.active.flatMap { active -> HomePlanForecast.Estimate? in
+            guard active.record.kind == .nightSleep,
+                  let time = snapshot.evaluationRoutine?.wake(after: active.record.date, calendar: calendar),
+                  time > now else { return nil }
+            return .init(time: time, source: .routine)
+        }
+        return HomePlanForecast(nextNap: next, bedtime: bedtime, routineBedtime: routineBedtime,
+                                napEnd: currentNapEnd, morningWake: nightWake, nextIsBedtime: nextIsBedtime,
+                                unavailability: night.unavailableReason)
+    }
+
+    func invalidateScopedGuidance() { scopedCache = nil }
+
+    func scopedGuidance(for request: ScopedSleepGuidance.Request) async -> ScopedSleepGuidance.Result {
+        guard !Task.isCancelled, ScopedSleepGuidance.Profile(defaults) == request.key.profile else { return .stale }
+        let evidence = TrustedObservationAdapter(defaults: defaults).snapshot(calendar: request.key.calendar)
+        guard evidence.storageIsReadable else { return .unavailable }
+        guard ScopedSleepGuidance.Request.revision(evidence) == request.key.evidence else { return .stale }
+        if let cached = scopedCache, cached.0 == request.key { return cached.1 }
+
+        let result = insightAgent.scopedGuidance(for: request)
+        guard !Task.isCancelled, ScopedSleepGuidance.Profile(defaults) == request.key.profile else { return .stale }
+        scopedCache = (request.key, result)
+        return result
     }
 
     /// Completed boundaries can inform the next plan even when net duration or day coverage is unknown.
@@ -734,6 +786,7 @@ final class SleepCoachOrchestrator: ObservableObject {
     }
 
     func clearPrivateState() {
+        invalidateScopedGuidance()
         clearCloudAIState()
         previousTriggerSleepMinutes = nil
         snapshot = nil

@@ -233,6 +233,51 @@ struct SleepAccounting {
         return completedSubtotal(for: selected, window: window)
     }
 
+    /// The Home subtotal can include one trusted current session. Archived open
+    /// records and intervals under review still require an observed end.
+    func recordedProgress(on day: Date, kind: SleepKind? = nil, active: SleepRecord?) -> CompletedRecordedSubtotal {
+        let completed = completedSubtotal(on: day, kind: kind)
+        guard let active, active.isOngoing, active.date <= now,
+              calendar.isDate(active.date, inSameDayAs: day),
+              kind == nil || kind == active.kind else { return completed }
+        let conflict = conflicts(affecting: [active])
+        guard !conflict.assignment, !conflict.classification else {
+            return .incomplete(completed.minutes, reason: .conflict)
+        }
+        guard active.date < now else { return .incomplete(completed.minutes ?? 0, reason: .unresolved) }
+        let activeInterval = DateInterval(start: active.date, end: now)
+        guard unresolvedAwakeIntervals(window: activeInterval).isEmpty else {
+            return .incomplete(completed.minutes, reason: .unresolvedBreak)
+        }
+        let candidates = records(on: day).filter {
+            $0.kind != .break && (kind == nil || $0.kind == kind) && $0.completedEnd(at: now) != nil
+        }
+        let measurable = measurableSleeps(in: candidates, window: nil)
+        let ids = Set(measurable.map(\.id)).union([active.id])
+        let net = Self.netMinutes(records: records, now: now, sleepIDs: ids, completedBreaksOnly: true)
+        return .incomplete(net, reason: completed.unavailableReason ?? .unresolved)
+    }
+
+    func recordedBreaks(on day: Date, active: SleepRecord?) -> (count: Int, minutes: Int?) {
+        let selected = records(on: day)
+        let parents = Dictionary(selected.filter { $0.kind != .break }.map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        var ids: Set<UUID> = []
+        var intervals: [DateInterval] = []
+        for record in selected where record.kind == .break && record.date <= now {
+            guard let parent = record.parentNapID.flatMap({ parents[$0] }),
+                  let parentEnd = parent.completedEnd(at: now) ?? (parent.id == active?.id ? now : nil),
+                  parentEnd > parent.date, record.date < parentEnd else { continue }
+            if let end = record.completedEnd(at: now) {
+                let parentInterval = DateInterval(start: parent.date, end: parentEnd)
+                guard let overlap = Self.clip(DateInterval(start: record.date, end: end), to: parentInterval) else { continue }
+                intervals.append(overlap)
+            }
+            ids.insert(record.id)
+        }
+        return (ids.count, intervals.isEmpty ? nil : Self.minutes(in: Self.union(intervals)))
+    }
+
     private func completedSubtotal(for selected: [SleepRecord],
                                    window: DateInterval? = nil) -> CompletedRecordedSubtotal {
         guard !selected.isEmpty else { return .incomplete(nil, reason: .missing) }
@@ -250,9 +295,18 @@ struct SleepAccounting {
 
     private func measurableSleeps(in selected: [SleepRecord], window: DateInterval?) -> [SleepRecord] {
         guard !selected.isEmpty else { return [] }
+        let possibleAwake = unresolvedAwakeIntervals(window: window)
+        return selected.filter { record in
+            guard let end = record.completedEnd(at: now),
+                  let interval = Self.clip(DateInterval(start: record.date, end: end), to: window) else { return false }
+            return !possibleAwake.contains { Self.clip($0, to: interval) != nil }
+        }
+    }
+
+    private func unresolvedAwakeIntervals(window: DateInterval?) -> [DateInterval] {
         let parents = Dictionary(records.filter { $0.kind != .break }.map { ($0.id, $0) },
                                  uniquingKeysWith: { first, _ in first })
-        let possibleAwake = records.compactMap { record -> DateInterval? in
+        return records.compactMap { record -> DateInterval? in
             guard record.kind == .break, record.needsEndReview(at: now),
                   let parent = record.parentNapID.flatMap({ parents[$0] }),
                   parent.date.timeIntervalSinceReferenceDate.isFinite else { return nil }
@@ -260,11 +314,6 @@ struct SleepAccounting {
             let end = parent.completedEnd(at: now) ?? now
             guard end > start else { return nil }
             return Self.clip(DateInterval(start: start, end: end), to: window)
-        }
-        return selected.filter { record in
-            guard let end = record.completedEnd(at: now),
-                  let interval = Self.clip(DateInterval(start: record.date, end: end), to: window) else { return false }
-            return !possibleAwake.contains { Self.clip($0, to: interval) != nil }
         }
     }
 

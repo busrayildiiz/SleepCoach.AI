@@ -8,18 +8,25 @@ extension Notification.Name {
 /// Transient form state; the persisted SleepRecord format is unchanged.
 struct SleepRecordingDraft {
     var start: Date {
-        didSet { if start != oldValue { hasConfirmedNapTimes = false } }
+        didSet {
+            if start != oldValue {
+                hasConfirmedNapTimes = false
+                hasConfirmedBackfillTimes = false
+            }
+        }
     }
     var end: Date {
         didSet {
             if end != oldValue {
                 confirmedEnd = nil
                 hasConfirmedNapTimes = false
+                hasConfirmedBackfillTimes = false
             }
         }
     }
     var isOngoing: Bool {
         didSet {
+            if isOngoing != oldValue { hasConfirmedBackfillTimes = false }
             if isOngoing {
                 confirmedEnd = nil
                 hasConfirmedNapTimes = false
@@ -27,7 +34,9 @@ struct SleepRecordingDraft {
         }
     }
     let requiresNapTimeConfirmation: Bool
+    let backfillCalendar: Calendar?
     private(set) var hasConfirmedNapTimes = false
+    private(set) var hasConfirmedBackfillTimes = false
     private let observationID: UUID
     private let creationIntent: ObservationCreationIntent?
     private let initialStart: Date
@@ -39,12 +48,14 @@ struct SleepRecordingDraft {
     var hasConfirmedEnd: Bool { confirmedEnd == end }
     var isReadyToSubmit: Bool {
         if requiresNapTimeConfirmation && !hasConfirmedNapTimes { return false }
+        if backfillCalendar != nil && !hasConfirmedBackfillTimes { return false }
         return isOngoing || !requiresEndConfirmation || hasConfirmedEnd
     }
 
     init(defaultDate: Date, editing: SleepRecord? = nil, now: Date = Date(),
-         requiresNapTimeConfirmation: Bool = false) {
+         requiresNapTimeConfirmation: Bool = false, backfillCalendar: Calendar? = nil) {
         self.requiresNapTimeConfirmation = requiresNapTimeConfirmation
+        self.backfillCalendar = backfillCalendar.map(DaytimeReviewWindow.capture)
         observationID = editing?.id ?? UUID()
         creationIntent = ObservationCreationIntent(recordID: observationID)
         start = editing?.date ?? min(defaultDate, now.addingTimeInterval(-3600))
@@ -75,6 +86,11 @@ struct SleepRecordingDraft {
         hasConfirmedNapTimes = true
     }
 
+    mutating func confirmBackfilledNightTimes(now: Date) {
+        guard backfillCalendar != nil, validationMessage(now: now) == nil else { return }
+        hasConfirmedBackfillTimes = true
+    }
+
     mutating func applyEndSelection(_ selection: RecordingEndpointSelection) {
         if selection.hasChanged { confirmedEnd = nil }
         end = selection.value
@@ -101,6 +117,7 @@ struct SleepRecordingDraft {
 
     func record(kind: SleepKind, editing: SleepRecord? = nil, now: Date) -> SleepRecord? {
         guard kind != .break, isReadyToSubmit, validationMessage(now: now) == nil else { return nil }
+        if backfillCalendar != nil, kind != .nightSleep || editing != nil { return nil }
         if nightCompletionIntent != nil, let editing, (kind != editing.kind || start != editing.date) {
             // The command still validates the exact original start for all direct submissions.
             if completionCalendar != nil { return nil }
@@ -119,13 +136,16 @@ struct SleepRecordingDraft {
         record.recordingRevision = editing?.persistedRevision
         record.creationIntent = creationIntent
         record.nightCompletionIntent = nightCompletionIntent
-        record.recordingCalendar = completionCalendar
+        record.recordingCalendar = completionCalendar ?? backfillCalendar
         return record
     }
 
     fileprivate func captureForSubmission(_ record: SleepRecord, editing: SleepRecord?) -> SleepObservationCapture? {
         // Save is an actual observation submission only when applicable boundaries were
         // deliberately entered. Constructors and automatic End Sleep prefills never attest.
+        if backfillCalendar != nil, hasConfirmedBackfillTimes {
+            return SleepObservationCapture(record: record, previous: nil, confirmsStart: true)
+        }
         if nightCompletionIntent != nil, hasConfirmedEnd, !isOngoing, start == initialStart {
             return SleepObservationCapture(record: record, previous: editing, confirmsStart: false)
         }
@@ -336,6 +356,19 @@ enum RecordingSheet: Identifiable {
 /// Latches before callbacks run, so repeated taps cannot save or dismiss twice.
 struct RecordingSubmission {
     private(set) var isSubmitted = false
+
+    /// Captures a deliberate awake observation against the store's current night
+    /// context. No sleep, wake boundary or learning evidence is persisted.
+    static func confirmStillAwake(on day: Date, evaluation: SleepEvaluation,
+                                  defaults: any PrivateDataStore) -> StillAwakeObservation? {
+        let evidence = TrustedObservationAdapter(defaults: defaults).snapshot(includeDaytime: false, calendar: evaluation.calendar)
+        guard evidence.storageIsReadable else { return nil }
+        let records = evidence.sleeps.map(\.record)
+        let wakes = evidence.wakes.map(\.record)
+        guard SleepStateCalculator.assess(records: records, wakes: wakes, evaluation: evaluation)
+            .dayBoundary == .missingNight(day) else { return nil }
+        return StillAwakeObservation(day: day, at: evaluation, records: records, wakes: wakes)
+    }
 
     /// An unchanged ongoing observation can be reconfirmed without a persistence transaction.
     static func confirmStillSleeping(_ expected: SleepRecordVersion, now: Date, persistence: SleepRecordPersistence,

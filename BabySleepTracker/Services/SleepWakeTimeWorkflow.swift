@@ -1003,7 +1003,10 @@ struct SleepWakeTimeWorkflow {
 }
 
 struct NightSleepCompletionResult {
-    enum State { case completed, invalidSubmission, staleNight, wakeConflict, wakeCalendarConflict, ambiguousWakes, recoveryPending, recoveryFailure, incomplete }
+    enum State {
+        case completed, invalidSubmission, staleNight, wakeConflict, wakeCalendarConflict, ambiguousWakes
+        case recoveryPending, recoveryFailure, incomplete, invalidBackfill, existingNight, overlappingSleep
+    }
     let state: State
     let sleepPersisted: Bool
     let wakePersisted: Bool
@@ -1017,11 +1020,145 @@ struct NightSleepCompletionResult {
         case .ambiguousWakes: return "More than one morning wake exists for this day. Review those records before finishing this night."
         case .staleNight: return "This night changed or was deleted. Reopen it before saving."
         case .invalidSubmission: return "Keep the original night start and choose a valid ending to finish this night."
+        case .invalidBackfill: return "Confirm the observed night times and use the correct dates before saving."
+        case .existingNight: return "A night is already recorded for this time. Review the existing night before adding another."
+        case .overlappingSleep: return "These times overlap another sleep record. Review the times before saving this night."
         case .recoveryFailure: return "Recovery could not be safely saved. Your observations have been kept. Please retry Save before starting another night completion."
         case .recoveryPending: return "A sleep or wake entry still needs recovery. Retry its original submission or cancel it before starting another."
         case .incomplete: return "Night completion is incomplete. Saved observations have been kept. Retry Save to finish synchronization, or Cancel to keep them without completing recovery."
         case .completed: return ""
         }
+    }
+}
+
+/// Records an omitted night from actual observations. Linking is an explicit
+/// assertion about the end of that night and uses the ordinary correction link.
+struct BackfilledNightRecording {
+    let submitted: SleepRecord
+    let now: Date
+    let sleepPersistence: SleepRecordPersistence
+    let wakePersistence: DailyWakeRecordPersistence
+
+    func execute(linkMorningWake: Bool) -> NightSleepCompletionResult {
+        ObservationStorage.lock.lock()
+        defer { ObservationStorage.lock.unlock() }
+        let defaults = sleepPersistence.defaults
+        let generation = defaults.generationToken
+        func result(_ state: NightSleepCompletionResult.State) -> NightSleepCompletionResult {
+            .init(state: state, sleepPersisted: state == .completed, wakePersisted: state == .completed && linkMorningWake,
+                  evidencePublished: state == .completed && linkMorningWake)
+        }
+        guard defaults.isAvailable, defaults === wakePersistence.defaults,
+              submitted.kind == .nightSleep, submitted.recordingDraft, submitted.recordingBaseline == nil,
+              submitted.date.timeIntervalSinceReferenceDate.isFinite, submitted.date <= now,
+              let calendar = submitted.recordingCalendar, let intent = submitted.creationIntent,
+              intent.recordID == submitted.id, let capture = submitted.observationCapture, capture.confirmsStart,
+              capture.content == ObservationProvenance.sleepIdentity(submitted), capture.previousContent == nil,
+              capture.creationOperationID == intent.operationID else { return result(.invalidBackfill) }
+        let rawSleep = defaults.data(forKey: "sleepRecords")
+        let sleeps = sleepPersistence.load()
+        guard rawSleep == nil || sleeps != nil else { return result(.recoveryFailure) }
+        let records = sleeps ?? []
+        let end = submitted.completedEnd(at: now)
+        guard submitted.isOngoing || end != nil else { return result(.invalidBackfill) }
+        let content = ObservationProvenance.sleepCoverageIdentity(submitted)
+        let nightsWithSameID = records.filter { $0.id == submitted.id }
+        guard nightsWithSameID.count <= 1 else { return result(.staleNight) }
+        let existingNight = nightsWithSameID.first
+        if let existingNight, ObservationProvenance.sleepCoverageIdentity(existingNight) != content {
+            return result(.staleNight)
+        }
+        let otherSleeps = records.filter { $0.kind != .break && $0.id != submitted.id }
+        if otherSleeps.contains(where: { $0.kind == .nightSleep && calendar.isDate($0.date, inSameDayAs: submitted.date) }) {
+            return result(.existingNight)
+        }
+        if otherSleeps.contains(where: {
+            $0.date == submitted.date || (submitted.isOngoing && $0.date == now) ||
+                max($0.date, submitted.date) < min($0.observedEnd ?? now, end ?? now)
+        }) { return result(.overlappingSleep) }
+
+        guard defaults.object(forKey: ObservationCompletionPending.key) == nil,
+              defaults.object(forKey: StandaloneWakePending.key) == nil else { return result(.recoveryPending) }
+        let rawWake = defaults.data(forKey: "dailyWakeRecords_v1")
+        let loadedWakes = wakePersistence.load()
+        guard rawWake == nil || loadedWakes != nil else { return result(.recoveryFailure) }
+        let wakes = loadedWakes ?? []
+        guard !wakes.contains(where: { wake in
+            wake.isObserved(on: wake.day, at: now, calendar: calendar) &&
+                submitted.date < wake.wakeTime && (end.map { wake.wakeTime < $0 } ?? submitted.isOngoing)
+        }) else { return result(.wakeConflict) }
+
+        // An independent night uses the same audited save as Add Night Sleep.
+        if !linkMorningWake {
+            return result(sleepPersistence.saveRecording(submitted, now: now) ? .completed : .recoveryFailure)
+        }
+        guard let end, end.timeIntervalSince(submitted.date) >= 60 else { return result(.invalidBackfill) }
+        let rawMetadata = defaults.data(forKey: ObservationProvenance.key)
+        let storedMetadata = ObservationProvenance.load(defaults)
+        guard rawMetadata == nil || storedMetadata != nil else { return result(.recoveryFailure) }
+        let day = calendar.startOfDay(for: end)
+        let matching = wakes.filter { calendar.isDate($0.day, inSameDayAs: day) || $0.wakeTime == end }
+        guard matching.count <= 1 else { return result(.ambiguousWakes) }
+        if let wake = matching.first {
+            guard wake.wakeTime == end else { return result(.wakeConflict) }
+            guard wake.day == day else { return result(.wakeCalendarConflict) }
+            if let link = storedMetadata?.links[wake.id.uuidString], link.nightID != submitted.id {
+                return result(.wakeConflict)
+            }
+        }
+        if existingNight != nil {
+            // A lost response can acknowledge its own commit without relinking an edited record.
+            guard let night = existingNight, let wake = matching.first,
+                  let metadata = storedMetadata, let link = metadata.links[wake.id.uuidString],
+                  metadata.sleeps[night.id.uuidString]?.completedOperationID == intent.operationID,
+                  link.nightID == night.id, link.wakeID == wake.id,
+                  night.persistedRevision == link.nightRevision, wake.persistedRevision == link.wakeRevision else {
+                return result(.staleNight)
+            }
+            return result(.completed)
+        }
+
+        let wake = matching.first ?? DailyWakeRecord(day: day, wakeTime: end)
+        guard wakes.filter({ $0.id == wake.id }).count <= 1,
+              !records.contains(where: { $0.id == wake.id }),
+              !wakes.contains(where: { $0.id == submitted.id }) else { return result(.invalidBackfill) }
+        let updatedRecords = records + [submitted]
+        let updatedWakes = matching.isEmpty ? wakes + [wake] : wakes
+        var metadata = storedMetadata ?? ObservationProvenance()
+        metadata.revokeCoverage(old: records, new: updatedRecords, wakes: wakes)
+        if matching.isEmpty { metadata.revokeCoverage(old: wakes, new: updatedWakes) }
+        metadata.reconcile(sleeps: updatedRecords)
+        metadata.reconcile(wakes: updatedWakes)
+        let sleepID = submitted.id.uuidString
+        let wakeID = wake.id.uuidString
+        guard let nightEntry = metadata.sleeps[sleepID], let wakeEntry = metadata.wakes[wakeID],
+              let creation = sleepPersistence.storage.reserveCreation(intent, collection: "sleepRecords", content: content),
+              defaults.generationToken == generation, defaults.data(forKey: "sleepRecords") == rawSleep,
+              defaults.data(forKey: "dailyWakeRecords_v1") == rawWake,
+              defaults.data(forKey: ObservationProvenance.key) == rawMetadata,
+              defaults.object(forKey: ObservationCompletionPending.key) == nil,
+              defaults.object(forKey: StandaloneWakePending.key) == nil else { return result(.recoveryFailure) }
+        metadata.sleeps[sleepID] = .init(revision: nightEntry.revision, content: nightEntry.content,
+            source: LearningEvidenceSource.verifiedObservation.rawValue, intent: capture.intent,
+            coverageContent: nightEntry.coverageContent, coverageRevision: nightEntry.coverageRevision,
+            completedOperationID: intent.operationID)
+        if matching.isEmpty {
+            metadata.wakes[wakeID] = .init(revision: wakeEntry.revision, content: wakeEntry.content,
+                source: LearningEvidenceSource.verifiedObservation.rawValue, intent: "parent-entered-morning-wake-v1",
+                coverageContent: wakeEntry.coverageContent, coverageRevision: wakeEntry.coverageRevision)
+        }
+        let link = ObservationProvenance.NightWakeLink(nightID: submitted.id, wakeID: wake.id,
+            nightRevision: nightEntry.revision, wakeRevision: wakeEntry.revision, recordedCalendar: calendar)
+        metadata.links[wakeID] = link
+        guard sleepPersistence.storage.saveLinkedBackfill(sleeps: updatedRecords, wakes: updatedWakes, provenance: metadata,
+                                                          creation: creation, generation: generation),
+              let saved = sleepPersistence.load()?.filter({ $0.id == submitted.id }), saved.count == 1,
+              saved.first?.persistedRevision == link.nightRevision,
+              let savedWakes = wakePersistence.load()?.filter({ calendar.isDate($0.day, inSameDayAs: day) || $0.wakeTime == end }),
+              savedWakes.count == 1, savedWakes.first?.id == wake.id,
+              savedWakes.first?.persistedRevision == link.wakeRevision,
+              ObservationProvenance.load(defaults)?.links[wakeID] == link else { return result(.recoveryFailure) }
+        return result(.completed)
     }
 }
 

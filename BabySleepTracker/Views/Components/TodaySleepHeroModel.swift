@@ -199,6 +199,15 @@ enum HeroUITestFixture {
         SecureDataStore.shared.set("Alex", forKey: "parentName")
         SecureDataStore.shared.set("Baby", forKey: "babyName")
         let cal = Calendar.current
+        if scenario.hasPrefix("morning") || scenario.hasPrefix("bedtime") {
+            let dynamicRoutine = scenario.hasPrefix("bedtime") && ProcessInfo.processInfo.environment["SLEEP_HERO_LIVE_CLOCK"] == "1"
+            let bed = now.addingTimeInterval(-2 * 3600)
+            let wake = now.addingTimeInterval(8 * 3600)
+            SecureDataStore.shared.set(dynamicRoutine ? Double(cal.component(.hour, from: bed)) : 19.0, forKey: "typicalBedHour")
+            SecureDataStore.shared.set(dynamicRoutine ? Double(cal.component(.minute, from: bed)) : 0.0, forKey: "typicalBedMinute")
+            SecureDataStore.shared.set(dynamicRoutine ? Double(cal.component(.hour, from: wake)) : 7.0, forKey: "typicalWakeHour")
+            SecureDataStore.shared.set(dynamicRoutine ? Double(cal.component(.minute, from: wake)) : 0.0, forKey: "typicalWakeMinute")
+        }
         let yesterday = cal.date(byAdding: .day, value: -1, to: now)!
         let usesRecentNight = scenario == "nightActive" &&
             (usesCardReferences || ProcessInfo.processInfo.environment["SLEEP_HERO_LIVE_CLOCK"] == "1")
