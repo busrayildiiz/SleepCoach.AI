@@ -154,6 +154,18 @@ jobs:
         timeout-minutes: 5
         if: always() && steps.validation.outcome != 'skipped'
         run: python3 .github/scripts/ios-validation.py collect
+      - name: Upload focused simulator screenshots
+        if: ${{ always() && inputs.tier == 'focused' && steps.validation.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screenshots-${{ inputs.simulator }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/CIArtifacts/Screenshots/**/*.png
+            ${{ runner.temp }}/CIArtifacts/Screenshots/manifest.json
+            ${{ runner.temp }}/CIArtifacts/test-summary.json
+            ${{ runner.temp }}/CIArtifacts/revision.txt
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Upload test evidence
         if: always()
         id: artifacts

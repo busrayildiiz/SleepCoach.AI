@@ -5,10 +5,12 @@ struct HomePlanArc: View {
     let selection: HomePlanPresentation.Selection
     let copy: HomePlanCopy
     let onSelect: (String) -> Void
+    let onAction: (HomePlanPresentation.Action) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicType
 
-    private let arcHeight: CGFloat = 98
+    private var usesShortArc: Bool { plan.isEmptyDay && dynamicType.isAccessibilitySize }
+    private var arcHeight: CGFloat { usesShortArc ? 54 : 98 }
     private let endpointRadius: CGFloat = 23
     private var usesEventOrder: Bool { plan.needsNightRecord }
     private var orderedNaps: [HomePlanPresentation.Event] { plan.naps.filter { $0.state == .recorded } }
@@ -37,7 +39,7 @@ struct HomePlanArc: View {
 
     var body: some View {
         Group {
-            if dynamicType.isAccessibilitySize {
+            if dynamicType.isAccessibilitySize && !plan.isEmptyDay {
                 accessibleEvents
             } else {
                 VStack(spacing: 0) {
@@ -46,10 +48,20 @@ struct HomePlanArc: View {
                     }
                     orbit
                     endpointCaptions
+                    if usesShortArc {
+                        HomePlanFocus(copy: copy, selection: selection).padding(.top, 8)
+                    }
+                    if plan.isEmptyHistoricalDay {
+                        Text("Tap an icon to add its record")
+                            .homeFont(11, relativeTo: .caption)
+                            .foregroundStyle(HomeColor.muted)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 6)
+                    }
                     if let next = plan.nextNap, !plotNap { flowEvent(next) }
                     if usesEventOrder {
                         orderCaption
-                    } else if plan.domain == nil {
+                    } else if plan.domain == nil && !plan.isEmptyDay {
                         Text(plan.wake.start == nil ? "A recorded morning wake is needed for the time scale."
                              : "The time scale is pending a valid bedtime.")
                             .homeFont(11, relativeTo: .caption)
@@ -86,12 +98,14 @@ struct HomePlanArc: View {
             }
             .frame(height: arcHeight + 22)
 
-            HomePlanFocus(copy: copy, selection: selection)
-                .padding(.horizontal, 50)
-                .padding(.top, 44)
-                .padding(.bottom, 4)
-                .accessibilitySortPriority(-1)
-                .allowsHitTesting(false)
+            if !usesShortArc {
+                HomePlanFocus(copy: copy, selection: selection)
+                    .padding(.horizontal, 50)
+                    .padding(.top, 44)
+                    .padding(.bottom, 4)
+                    .accessibilitySortPriority(-1)
+                    .allowsHitTesting(false)
+            }
 
             HStack {
                 endpointIcon(plan.wake)
@@ -109,7 +123,7 @@ struct HomePlanArc: View {
         ZStack {
             curve.path(from: 0, to: 1)
                 .stroke(HomeColor.track, style: StrokeStyle(lineWidth: 2, lineCap: .round,
-                                                           dash: scaled || usesEventOrder ? [] : [3, 5]))
+                                                           dash: scaled || usesEventOrder || plan.isEmptyHistoricalDay ? [] : [3, 5]))
             if usesEventOrder {
                 ForEach(Array(orderedNaps.enumerated()), id: \.element.id) { index, _ in
                     let center = orderFraction(index)
@@ -151,7 +165,7 @@ struct HomePlanArc: View {
     }
 
     private func endpointIcon(_ event: HomePlanPresentation.Event) -> some View {
-        Button { onSelect(event.id) } label: {
+        Button { openEndpoint(event) } label: {
             endpointArt(event).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -172,7 +186,7 @@ struct HomePlanArc: View {
             HomeArt.bedtime.image(size: 44)
                 .opacity(event.recordID == nil && !selected ? (event.state == .expected ? 0.72 : 0.55) : 1)
                 .overlay {
-                    if event.recordID == nil {
+                    if event.recordID == nil && !plan.isEmptyHistoricalDay {
                         Circle().strokeBorder(HomeColor.accent.opacity(selected ? 1 : 0.65),
                                               style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [3, 3]))
                             .padding(1)
@@ -184,24 +198,30 @@ struct HomePlanArc: View {
     private func endpointCaption(_ event: HomePlanPresentation.Event, alignment: HorizontalAlignment) -> some View {
         let time = copy.startTime(event)
         let status = copy.state(event)
-        return Button { onSelect(event.id) } label: {
+        return Button { openEndpoint(event) } label: {
             VStack(alignment: alignment, spacing: 3) {
                 Text(copy.title(event))
                     .homeFont(11, relativeTo: .caption)
-                    .foregroundStyle(event.kind == .wake ? HomeColor.warm : HomeColor.muted)
+                    .foregroundStyle(event.kind == .wake && !plan.isEmptyHistoricalDay ? HomeColor.warm : HomeColor.muted)
                 eventTime(time, event: event)
                 if status != time {
                     Text(status)
                         .homeFont(12, relativeTo: .footnote)
-                        .foregroundStyle(HomeColor.muted)
+                        .foregroundStyle(plan.isEmptyHistoricalDay ? HomeColor.accent : HomeColor.muted)
                 }
             }
             .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(minHeight: 44, alignment: .top)
-            .frame(maxWidth: 116, alignment: alignment == .leading ? .leading : .trailing)
+            .frame(maxWidth: plan.isEmptyDay ? .infinity : 116, alignment: alignment == .leading ? .leading : .trailing)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func openEndpoint(_ event: HomePlanPresentation.Event) {
+        if let action = plan.emptyDayRecordingAction(for: event) { onAction(action) }
+        else { onSelect(event.id) }
     }
 
     private func napLabel(_ event: HomePlanPresentation.Event) -> some View {
@@ -315,10 +335,10 @@ struct HomePlanArc: View {
 
     private func eventTime(_ time: String, event: HomePlanPresentation.Event) -> some View {
         let hasTime = event.start != nil
-        let isEndpointTime = hasTime && event.kind != .nap
+        let isEndpointTime = event.kind != .nap && (hasTime || plan.isEmptyDay)
         let color = selection == .event(event.id) ? HomeColor.accent : HomeColor.value
         return Text(time)
-            .homeFont(isEndpointTime ? 15 : 12, weight: hasTime ? .medium : .regular,
+            .homeFont(isEndpointTime ? 15 : 12, weight: hasTime || (isEndpointTime && plan.isEmptyToday) ? .medium : .regular,
                       relativeTo: isEndpointTime ? .subheadline : .footnote)
             .monospacedDigit()
             .foregroundStyle(hasTime ? color : HomeColor.empty)
@@ -327,9 +347,17 @@ struct HomePlanArc: View {
     private func eventAccessibility(_ event: HomePlanPresentation.Event, interval: Bool) -> HomeEventAccessibility {
         let priority = plan.events.firstIndex { $0.id == event.id }.map { Double(plan.events.count - $0) } ?? 0
         let time = interval ? copy.interval(event) : copy.startTime(event)
-        let label = String(localized: "\(copy.title(event)), \(time), \(copy.state(event))")
+        let status = copy.state(event)
+        let label = time == status ? String(localized: "\(copy.title(event)), \(time)")
+            : String(localized: "\(copy.title(event)), \(time), \(status)")
+        let hint: LocalizedStringKey?
+        switch plan.emptyDayRecordingAction(for: event) {
+        case .recordWake, .confirmWake: hint = "Opens the morning wake editor"
+        case .recordNight: hint = "Opens the night sleep editor"
+        default: hint = nil
+        }
         return HomeEventAccessibility(label: label, selected: selection == .event(event.id), priority: priority,
-                                      identifier: "home.plan.event.\(event.id)")
+                                      identifier: "home.plan.event.\(event.id)", hint: hint)
     }
 
     private func fraction(at date: Date) -> Double? {
@@ -347,10 +375,12 @@ private struct HomeEventAccessibility: ViewModifier {
     let selected: Bool
     let priority: Double
     let identifier: String
+    let hint: LocalizedStringKey?
 
     func body(content: Content) -> some View {
         content
             .accessibilityLabel(Text(label))
+            .accessibilityHint(Text(hint ?? ""))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilitySortPriority(priority)
             .accessibilityIdentifier(identifier)
@@ -363,8 +393,10 @@ private struct HomeArcCurve {
     let lengths: [CGFloat]
 
     init(width: CGFloat, endpointInset: CGFloat, height: CGFloat) {
+        let width = width.isFinite ? max(0, width) : 0
+        let height = height.isFinite ? max(0, height) : 0
         let horizontalRadius = max(0, width / 2 - endpointInset)
-        let verticalRadius = height - 8
+        let verticalRadius = max(0, height - 8)
         samples = (0...120).map { step in
             let angle = CGFloat(step) * .pi / 120
             return CGPoint(x: width / 2 - horizontalRadius * cos(angle), y: height - verticalRadius * sin(angle))
@@ -406,11 +438,12 @@ private struct HomeArcLabels: Layout {
     private let gap: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 320
+        let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 320
         return CGSize(width: width, height: slots(width: width, subviews: subviews).last?.maxY ?? 0)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard bounds.width.isFinite, bounds.width >= 0, bounds.origin.x.isFinite, bounds.origin.y.isFinite else { return }
         for (view, slot) in zip(subviews, slots(width: bounds.width, subviews: subviews)) {
             view.place(at: CGPoint(x: bounds.minX + slot.midX, y: bounds.minY + slot.minY),
                        anchor: .top, proposal: ProposedViewSize(width: slot.width, height: nil))

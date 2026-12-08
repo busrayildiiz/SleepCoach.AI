@@ -22,7 +22,7 @@ struct HomePlanPresentation {
     enum State: Equatable { case recorded, active, review, expected, missing }
     enum Selection: Equatable { case summary, now, event(String) }
     enum Action: Equatable {
-        case addNap, recordNight, finishNap(UUID), addBreak(UUID), endNight(UUID, review: Bool)
+        case addNap, addHistoricalSleep, recordNight, finishNap(UUID), addBreak(UUID), endNight(UUID, review: Bool)
         case editNap(UUID), editWake(UUID), confirmWake, recordWake, stillAwake, details(Date)
     }
 
@@ -48,7 +48,7 @@ struct HomePlanPresentation {
     let overview: HomeSleepOverview
     let readable: Bool
     let hasWakeConflict: Bool
-    let isEmptyHistoricalDay: Bool
+    let isEmptyDay: Bool
     let wake: Event
     let bedtime: Event
     let naps: [Event]
@@ -62,6 +62,8 @@ struct HomePlanPresentation {
     var isHistorical: Bool { day != today }
     var needsNightRecord: Bool { assessment.dayBoundary == .missingNight(day) }
     var isPastCalendarDay: Bool { day < calendar.startOfDay(for: now) }
+    var isEmptyHistoricalDay: Bool { isEmptyDay && isHistorical }
+    var isEmptyToday: Bool { isEmptyDay && !isHistorical }
     var isEmpty: Bool { wake.start == nil && naps.isEmpty && bedtime.recordID == nil }
     var hasIncompleteNight: Bool {
         needsNightRecord || (isPastCalendarDay && !isEmpty && bedtime.state == .missing)
@@ -130,8 +132,8 @@ struct HomePlanPresentation {
                      recordID: observedWake?.id, start: observedWake?.wakeTime,
                      verified: observedWake.map { verified($0.id, sources: wakeSources, otherIDs: records.map(\.id)) } ?? false)
         let accounting = SleepAccounting(records: records, now: now, calendar: calendar)
-        isEmptyHistoricalDay = evidence.storageIsReadable && day != currentDay &&
-            day < calendar.startOfDay(for: now) && dayWakes.isEmpty && accounting.records(on: day).isEmpty
+        isEmptyDay = evidence.storageIsReadable && (day == currentDay || day < calendar.startOfDay(for: now)) &&
+            state.dayBoundary != .missingNight(day) && dayWakes.isEmpty && accounting.records(on: day).isEmpty
         let items = SleepTimelineCalculator(records: records, wakeRecord: observedWake, now: now,
                                             calendar: calendar, day: day, assessment: state).calculate()
         var recordedNaps: [Event] = []
@@ -194,7 +196,7 @@ struct HomePlanPresentation {
             defaultSelection = .event(night.id)
         } else if state.dayBoundary == .missingNight(day) {
             defaultSelection = .now
-        } else if state.dayBoundary == .morningWake {
+        } else if isEmptyDay || state.dayBoundary == .morningWake {
             defaultSelection = .event(wake.id)
         } else if (dayForecast.nextIsBedtime && bedtimeEstimate != nil) ||
                     evaluation.routine?.bedtimeWindow(at: now, calendar: calendar) != nil {
@@ -226,9 +228,18 @@ struct HomePlanPresentation {
         return selection == .now ? nextNap : nil
     }
 
+    func emptyDayRecordingAction(for event: Event) -> Action? {
+        guard isEmptyDay else { return nil }
+        if event.id == wake.id {
+            return !isHistorical && assessment.dayBoundary == .morningWake ? .confirmWake : .recordWake
+        }
+        return event.id == bedtime.id ? .recordNight : nil
+    }
+
     func actions(for selection: Selection) -> [Action] {
         let details: Action = .details(day)
         guard readable else { return [details] }
+        if isEmptyHistoricalDay { return [.recordWake, .addHistoricalSleep] }
         if isMissingNightContext(selection) { return [.recordNight, .stillAwake] }
         switch selection {
         case .summary:
@@ -329,6 +340,92 @@ struct HomeSleepOverview: Equatable {
         let breaks = accounting.recordedBreaks(on: day, active: active)
         breakCount = breaks.count
         breakMinutes = breaks.minutes
+    }
+}
+
+struct HomePlanUpdate: Identifiable {
+    enum Surface: Equatable { case home, dayDetail }
+    enum Subject: Equatable { case sleep(SleepKind), morningWake, deletion }
+    enum Result {
+        case complete([HomePlanChange], guidanceNeedsRefresh: Bool)
+        case unavailable(canRetry: Bool)
+    }
+
+    let id: UUID
+    let surface: Surface
+    let subject: Subject
+    let days: [Date]
+    let calendar: Calendar
+    var result: Result? = nil
+}
+
+/// Differences between the actual Home projections at a shared evaluation time.
+struct HomePlanChange: Equatable {
+    enum Field: Equatable {
+        case napStart, napEnd, nightStart, nightEnd, recordedSleep, morningWake, followingWake, daytimeCoverage
+        case nextNap, bedtime, expectedMorningWake, estimatedNapEnd
+    }
+
+    enum Value: Equatable {
+        case time(Date)
+        case duration(Int)
+        case estimate(HomePlanForecast.Estimate)
+        case coverage(LearningNapCoverage)
+        case timeUnconfirmed
+        case durationUnavailable(SleepPlanningUnavailable?)
+        case estimateUnavailable
+
+        var hasComparableValue: Bool {
+            switch self {
+            case .time, .duration, .estimate: return true
+            default: return false
+            }
+        }
+    }
+
+    let day: Date
+    let field: Field
+    let before: Value?
+    let after: Value
+
+    static func changes(from before: HomePlanPresentation, to after: HomePlanPresentation) -> [Self] {
+        var changes: [Self] = []
+        func add(_ field: Field, _ previous: Value?, _ current: Value?) {
+            guard previous != current, let current else { return }
+            let baseline = previous?.hasComparableValue == true && current.hasComparableValue ? previous : nil
+            changes.append(.init(day: after.day, field: field, before: baseline, after: current))
+        }
+
+        let previousSleeps = before.naps + [before.bedtime] + before.otherNights
+        for event in after.naps + [after.bedtime] + after.otherNights {
+            guard let id = event.recordID else { continue }
+            let previous = previousSleeps.first { $0.recordID == id }
+            let isNight = event.kind == .night
+            add(isNight ? .nightStart : .napStart, previous?.start.map(Value.time), event.start.map(Value.time))
+            let previousEnd = previous?.end.map(Value.time)
+            add(isNight ? .nightEnd : .napEnd, previousEnd,
+                event.end.map(Value.time) ?? (previousEnd == nil ? nil : .timeUnconfirmed))
+        }
+
+        func total(_ overview: HomeSleepOverview) -> Value {
+            overview.recordedMinutes.map(Value.duration) ?? .durationUnavailable(overview.limitation)
+        }
+        add(.recordedSleep, total(before.overview), total(after.overview))
+        add(.morningWake, before.overview.wake.map(Value.time) ?? .timeUnconfirmed,
+            after.overview.wake.map(Value.time) ?? .timeUnconfirmed)
+        add(.followingWake, before.overview.followingWake.map(Value.time) ?? .timeUnconfirmed,
+            after.overview.followingWake.map(Value.time) ?? .timeUnconfirmed)
+        add(.daytimeCoverage, .coverage(before.overview.coverage), .coverage(after.overview.coverage))
+
+        add(.nextNap, before.nextNap?.estimate.map(Value.estimate) ?? .estimateUnavailable,
+            after.nextNap?.estimate.map(Value.estimate) ?? .estimateUnavailable)
+        add(.bedtime, before.bedtime.estimate.map(Value.estimate) ?? .estimateUnavailable,
+            after.bedtime.estimate.map(Value.estimate) ?? .estimateUnavailable)
+        add(.expectedMorningWake, before.forecast.morningWake.map(Value.estimate) ?? .estimateUnavailable,
+            after.forecast.morningWake.map(Value.estimate) ?? .estimateUnavailable)
+        add(.estimatedNapEnd, before.forecast.napEnd.map(Value.time) ?? .estimateUnavailable,
+            after.forecast.napEnd.map(Value.time) ?? .estimateUnavailable)
+        return changes
     }
 }
 

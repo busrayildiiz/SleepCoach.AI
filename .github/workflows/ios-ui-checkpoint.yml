@@ -17,6 +17,10 @@ on:
         type: choice
         default: standard
         options: [standard, both]
+      ui_suite:
+        description: Optional UI test suite name, otherwise select coverage from the PR diff
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -50,8 +54,13 @@ jobs:
           BASE_SHA: ${{ steps.request.outputs.base }}
           HEAD_SHA: ${{ steps.request.outputs.head }}
           DEVICES: ${{ inputs.devices }}
+          UI_SUITE: ${{ inputs.ui_suite }}
         run: |
-          suites=$(python3 .github/scripts/classify-ios.py "$BASE_SHA" "$HEAD_SHA")
+          if [[ -n "$UI_SUITE" ]]; then
+            suites=$(python3 -c 'import json, sys; print(json.dumps([sys.argv[1]]))' "$UI_SUITE")
+          else
+            suites=$(python3 .github/scripts/classify-ios.py "$BASE_SHA" "$HEAD_SHA")
+          fi
           python3 .github/scripts/ui-selection.py "$suites"
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
           case "$DEVICES" in
