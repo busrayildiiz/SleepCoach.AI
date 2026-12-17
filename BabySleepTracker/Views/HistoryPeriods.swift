@@ -67,7 +67,7 @@ private struct PeriodNavigation: View {
     }
 }
 
-private struct HistoryReviewList: View {
+struct HistoryReviewList: View {
     let items: [HistoryDay]
     let week: Bool
     let select: (Date) -> Void
@@ -150,7 +150,6 @@ struct HistoryMonthCard: View {
                 legend(.empty, "No records")
             }
         }
-        HistoryReviewList(items: days.reversed().filter { $0.status.review }, week: false, select: select)
     }
 
     private func legend(_ status: HistoryDay.Status, _ title: String) -> some View {
@@ -218,7 +217,6 @@ struct HistoryWeekCard: View {
             }
             PeriodNavigation(next: end < today, move: navigate)
         }
-        HistoryReviewList(items: days.reversed().filter { $0.sample == nil }, week: true, select: select)
     }
 
     private func clock(_ value: Int?) -> String? {

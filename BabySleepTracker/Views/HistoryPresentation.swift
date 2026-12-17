@@ -212,3 +212,151 @@ enum HistoryEdit {
         }
     }
 }
+
+/// Descriptive History comparisons only. These thresholds never qualify a LearningDay.
+struct HistoryComparison: Equatable {
+    enum Kind: Equatable {
+        case week, month
+
+        var minimum: Int { self == .week ? 4 : 14 }
+        var title: String { self == .week ? "Coach for this week" : "Coach for this month" }
+
+        func previousDates(for dates: [Date], period: HistoryPeriod) -> [Date] {
+            guard let first = dates.first else { return [] }
+            if self == .week { return dates.map { period.shift($0, -7) } }
+            let prior = period.month(period.shift(first, -1))
+            // Compare a month in progress with the same elapsed part of the previous month.
+            return dates.count == period.month(first).count ? prior : Array(prior.prefix(dates.count))
+        }
+    }
+
+    struct Metrics: Equatable {
+        let count: Int
+        let total: Int
+        let night: Int
+        let naps: Int
+        let durationSpread: Int
+        let bedtimeSpread: Int?
+
+        init?(_ samples: [HistorySample], kind: Kind, calendar: Calendar) {
+            let values = HistoryWeek(samples: samples, calendar: calendar)
+            guard samples.count >= kind.minimum, let total = values.average(\.total),
+                  let night = values.average(\.night), let naps = values.average(\.naps) else { return nil }
+            count = samples.count
+            self.total = total
+            self.night = night
+            self.naps = naps
+            let deviations = samples.map { abs($0.total - total) }
+            durationSpread = Int((Double(deviations.reduce(0, +)) / Double(samples.count)).rounded())
+            // Mean absolute clock distance to the circular mean, including midnight crossings.
+            bedtimeSpread = values.clock(\.bedtime).map { center in
+                let distances = samples.map { sample -> Int in
+                    let clock = calendar.component(.hour, from: sample.bedtime) * 60 +
+                        calendar.component(.minute, from: sample.bedtime)
+                    let distance = abs(clock - center)
+                    return min(distance, 1440 - distance)
+                }
+                return Int((Double(distances.reduce(0, +)) / Double(samples.count)).rounded())
+            }
+        }
+    }
+
+    let kind: Kind
+    let dates: ClosedRange<Date>
+    let previousDates: ClosedRange<Date>
+    let current: Metrics
+    let previous: Metrics?
+    let previousCount: Int
+    let ageMonths: Int?
+    let ageWeeks: Int?
+
+    init?(kind: Kind, days: [HistoryDay], evidence: LearningEvidenceSnapshot,
+          accounting: SleepAccounting, birthDate: Date?) {
+        let calendar = accounting.calendar
+        let period = HistoryPeriod(now: accounting.now, calendar: calendar)
+        let elapsed = days.filter { $0.id < period.today }
+        let prior = kind.previousDates(for: elapsed.map(\.id), period: period)
+        let birth = birthDate.flatMap { $0.timeIntervalSinceReferenceDate.isFinite ? calendar.startOfDay(for: $0) : nil }
+        guard evidence.storageIsReadable, let first = elapsed.first, let last = elapsed.last,
+              let start = prior.first, let end = prior.last,
+              let current = Metrics(elapsed.filter { $0.id >= (birth ?? .distantPast) }.compactMap(\.sample),
+                                    kind: kind, calendar: calendar) else { return nil }
+        let previousSamples = prior.filter { $0 >= (birth ?? .distantPast) }.compactMap {
+            HistoryDay(day: $0, snapshot: evidence, accounting: accounting, activeID: nil).sample
+        }
+        self.kind = kind
+        dates = first.id...last.id
+        previousDates = start...end
+        self.current = current
+        previousCount = previousSamples.count
+        previous = Metrics(previousSamples, kind: kind, calendar: calendar)
+        ageWeeks = birth.flatMap { calendar.dateComponents([.day], from: $0, to: last.id).day }.map { $0 / 7 }
+        ageMonths = birth.map { DefaultBabyAgeCalculator(calendar: calendar).ageInMonths(birthDate: $0, on: last.id) }
+    }
+
+    func label(_ range: ClosedRange<Date>, calendar: Calendar) -> String {
+        let formatter = DateIntervalFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateTemplate = "dMMMy"
+        return formatter.string(from: range.lowerBound, to: range.upperBound)
+    }
+
+    var interpretation: String {
+        guard let previous else {
+            return "Recorded sleep averaged \(TimeFormat.minutes(current.night)) at night and \(TimeFormat.minutes(current.naps)) in naps per day. The earlier period has \(previousCount) of the \(kind.minimum) days needed for a comparison."
+        }
+        func change(_ delta: Int) -> String {
+            if delta == 0 { return "unchanged" }
+            return "\(TimeFormat.minutes(abs(delta))) \(delta < 0 ? "less" : "more")"
+        }
+        let total = current.total - previous.total
+        var text = total == 0 ? "Average recorded sleep stayed the same." :
+            "You logged \(change(total)) sleep per day on average."
+        text += " Night sleep: \(change(current.night - previous.night)). Naps: \(change(current.naps - previous.naps))."
+        if current.durationSpread != previous.durationSpread {
+            let steadier = current.durationSpread < previous.durationSpread
+            let direction = steadier ? "more consistent" : "less consistent"
+            text += "\n\nDaily sleep duration was \(direction). It varied from the average by \(current.durationSpread) min, compared with \(previous.durationSpread) min before."
+        }
+        if let spread = current.bedtimeSpread, let old = previous.bedtimeSpread {
+            let direction = spread < old ? "more consistent" : (spread > old ? "more variable" : "about as consistent")
+            text += "\n\nBedtimes were \(direction). The average distance from the usual bedtime went from \(old) to \(spread) minutes."
+        }
+        return text
+    }
+
+    var nextStep: String {
+        guard let previous else {
+            return "Keep recording naps, night sleep and awake breaks. Add earlier times only if you observed them."
+        }
+        let lessSleep = current.total < previous.total
+        let lessRegular: Bool
+        if let currentSpread = current.bedtimeSpread, let priorSpread = previous.bedtimeSpread {
+            lessRegular = currentSpread > priorSpread
+        } else {
+            lessRegular = false
+        }
+        let action: String
+        if lessRegular {
+            action = "Try the same short wind-down routine for a few evenings and follow sleepy cues."
+        } else if current.naps < previous.naps && lessSleep {
+            action = "Watch for tired cues before naps and note whether shorter naps coincide with harder evenings."
+        } else if current.night < previous.night {
+            action = "Track awake breaks alongside bedtime to see whether shorter nights and longer breaks occur together."
+        } else {
+            action = "Keep the parts of your routine that work and note how rested your baby seems on waking."
+        }
+        guard lessSleep || lessRegular || current.durationSpread > previous.durationSpread,
+              let age = ageMonths, let weeks = ageWeeks, (0...24).contains(age) else { return action }
+        let context: String
+        switch age {
+        case 0...3: context = "In the early months, sleep rhythms are still developing."
+        case 4...5: context = "At \(age) months, sleep patterns can shift as sleep cycles mature."
+        case 6...11: context = "At \(age) months, new skills or separation anxiety may coincide with unsettled sleep."
+        default: context = "At \(age) months, nap transitions can change how sleep is split between day and night."
+        }
+        let ageNote = kind == .week && age < 12 ? "Age at the end of this period: \(weeks) weeks. " : ""
+        return "\(ageNote)\(context) Growth can coincide with changes in sleep, but sleep records alone can’t identify a growth spurt or explain the change.\n\n\(action)"
+    }
+}

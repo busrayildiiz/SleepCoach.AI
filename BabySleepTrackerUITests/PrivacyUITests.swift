@@ -61,6 +61,7 @@ final class PrivacyUITests: XCTestCase {
         let bars = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.bar.'"))
         XCTAssertTrue(bars.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(bars.count, 7)
+        XCTAssertFalse(app.buttons["history.week.coach"].exists)
         capture("week")
         let date = bars.firstMatch.label
         bars.firstMatch.tap()
@@ -73,6 +74,7 @@ final class PrivacyUITests: XCTestCase {
         app.buttons["history.range.month"].tap()
         let monthDay = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.month.' AND label == %@", date)).firstMatch
         XCTAssertTrue(monthDay.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["history.month.coach"].exists)
         capture("month")
         if !monthDay.isHittable { app.scrollViews["history.root"].swipeUp() }
         monthDay.tap()

@@ -129,3 +129,79 @@ final class HistoryPresentationTests: XCTestCase {
         XCTAssertEqual(period.leadingSpaces(feb), 3)
     }
 }
+
+extension HistoryPresentationTests {
+    private func comparison(_ kind: HistoryComparison.Kind, recent: Int, earlier: Int,
+                            readable: Bool = true, birth: Date? = nil) -> HistoryComparison? {
+        let now = at(17, 12)
+        let period = HistoryPeriod(now: now, calendar: calendar)
+        let dates = kind == .week ? period.seven(ending: at(16)) : period.month(now).filter { $0 <= period.today }
+        let previous = kind.previousDates(for: dates.filter { $0 < period.today }, period: period)
+        var evidence = LearningEvidenceSnapshot(sleeps: [], wakes: [], storageIsReadable: readable)
+        for date in Array(previous.prefix(earlier)) + Array(dates.prefix(recent)) {
+            let isCurrent = date >= dates[0]
+            let minutes = isCurrent ? 30 : 60
+            let bedtime = isCurrent && calendar.component(.day, from: date).isMultiple(of: 2) ? 21 : 20
+            func hour(_ h: Int) -> Date { calendar.date(byAdding: .hour, value: h, to: date)! }
+            evidence.wakes.append(.init(record: .init(day: date, wakeTime: hour(7)), source: .verifiedObservation))
+            evidence.sleeps.append(.init(record: .init(date: hour(10), duration: minutes), source: .verifiedObservation))
+            evidence.sleeps.append(.init(record: .init(date: hour(bedtime), duration: 600, kind: .nightSleep),
+                                         source: .verifiedObservation))
+        }
+        let accounting = SleepAccounting(records: evidence.sleeps.map(\.record), now: now, calendar: calendar)
+        let days = dates.map { HistoryDay(day: $0, snapshot: evidence, accounting: accounting, activeID: nil) }
+        return HistoryComparison(kind: kind, days: days, evidence: evidence, accounting: accounting, birthDate: birth)
+    }
+
+    func testWeeklyComparisonUsesRecordedDaysAndAgeAtSelection() throws {
+        let birth = calendar.date(byAdding: .month, value: -8, to: at(16))!
+        let result = try XCTUnwrap(comparison(.week, recent: 4, earlier: 5, birth: birth))
+        XCTAssertEqual(result.previousDates, at(3)...at(9))
+        XCTAssertEqual(result.dates, at(10)...at(16))
+        XCTAssertEqual(result.current.count, 4)
+        XCTAssertEqual(result.previous?.count, 5)
+        XCTAssertEqual(result.current.total, 630)
+        XCTAssertEqual(result.previous?.total, 660)
+        XCTAssertEqual(result.current.bedtimeSpread, 30)
+        XCTAssertEqual(result.previous?.bedtimeSpread, 0)
+        XCTAssertTrue(result.interpretation.contains("30m less"))
+        XCTAssertTrue(result.interpretation.contains("more variable"))
+        XCTAssertEqual(result.ageMonths, 8)
+        XCTAssertEqual(result.ageWeeks, 34)
+        XCTAssertTrue(result.nextStep.contains("34 weeks"))
+        XCTAssertTrue(result.nextStep.contains("8 months"))
+        XCTAssertTrue(result.nextStep.contains("can’t identify a growth spurt"))
+    }
+
+    func testNoComparisonFromSparseOrUnavailableRecords() throws {
+        XCTAssertNil(comparison(.week, recent: 3, earlier: 7))
+        XCTAssertNil(comparison(.month, recent: 13, earlier: 16))
+        XCTAssertNil(comparison(.week, recent: 7, earlier: 7, readable: false))
+        XCTAssertNil(comparison(.week, recent: 7, earlier: 7, birth: at(15)))
+        let result = try XCTUnwrap(comparison(.week, recent: 4, earlier: 3))
+        XCTAssertNil(result.previous)
+        XCTAssertFalse(result.interpretation.contains("less"))
+        XCTAssertFalse(result.nextStep.contains("growth spurt"))
+    }
+
+    func testMonthToDateExcludesTodayAndMatchesPreviousMonth() throws {
+        let result = try XCTUnwrap(comparison(.month, recent: 16, earlier: 14))
+        XCTAssertEqual(result.dates, at(1)...at(16))
+        XCTAssertEqual(result.previousDates.lowerBound, calendar.date(byAdding: .month, value: -1, to: at(1)))
+        XCTAssertEqual(calendar.component(.day, from: result.previousDates.upperBound), 16)
+        XCTAssertEqual(result.previous?.count, 14)
+        XCTAssertEqual(result.current.total, 630)
+        XCTAssertNil(result.ageMonths)
+        XCTAssertFalse(result.nextStep.contains("growth spurt"))
+        let period = HistoryPeriod(now: at(17), calendar: calendar)
+        let feb = calendar.date(from: DateComponents(year: 2024, month: 2, day: 1))!
+        XCTAssertEqual(HistoryComparison.Kind.month.previousDates(for: period.month(feb), period: period).count, 31)
+    }
+
+    func testBedtimeSpreadUsesCircularDistance() {
+        let samples = [at(10,23,50), at(11,0,10), at(12,23,50), at(13,0,10)].map {
+            HistorySample(total: 660, naps: 60, night: 600, wake: at(10,7), bedtime: $0)
+        }
+        XCTAssertEqual(HistoryComparison.Metrics(samples, kind: .week, calendar: calendar)?.bedtimeSpread, 10)
+    }
+}

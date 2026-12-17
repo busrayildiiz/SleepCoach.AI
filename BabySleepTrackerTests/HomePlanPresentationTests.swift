@@ -591,3 +591,33 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertEqual(HomeGreeting.dayPart(at: at(8, 11, 59), calendar: utc), .afternoon)
     }
 }
+
+extension HomePlanPresentationTests {
+    func testPeriodCoachUsesItsOwnSummaryAndCacheScope() throws {
+        let now = at(18, 12)
+        let period = HistoryPeriod(now: now, calendar: calendar)
+        let dates = period.seven(ending: at(16, 0))
+        var evidence = LearningEvidenceSnapshot(sleeps: [], wakes: [])
+        for day in 3...16 {
+            evidence.wakes.append(.init(record: wake(on: day), source: .verifiedObservation))
+            evidence.sleeps.append(.init(record: .init(date: at(day, 10), duration: day < 10 ? 60 : 30),
+                                         source: .verifiedObservation))
+            evidence.sleeps.append(.init(record: .init(date: at(day, 20), duration: 540, kind: .nightSleep),
+                                         source: .verifiedObservation))
+        }
+        let accounting = SleepAccounting(records: evidence.sleeps.map(\.record), now: now, calendar: calendar)
+        let days = dates.map { HistoryDay(day: $0, snapshot: evidence, accounting: accounting, activeID: nil) }
+        let profile = ScopedSleepGuidance.Profile(TestPrivateDataStore())
+        let comparison = try XCTUnwrap(HistoryComparison(kind: .week, days: days, evidence: evidence,
+                                                         accounting: accounting, birthDate: profile.birthDate))
+        let plan = HomePlanPresentation(evidence: evidence, evaluation: .init(now: now, calendar: calendar),
+                                        selectedDay: dates.last)
+        let week = ScopedSleepGuidance.Request(plan: plan, evidence: evidence, profile: profile, comparison: comparison)
+        let day = ScopedSleepGuidance.Request(plan: plan, evidence: evidence, profile: profile)
+        XCTAssertNotEqual(week.key, day.key)
+        XCTAssertEqual(week.summary.value, .duration(570))
+        XCTAssertNil(week.summary.badge)
+        XCTAssertEqual(DefaultInsightAgent().scopedGuidance(for: week),
+                       .guidance(interpretation: comparison.interpretation, nextStep: comparison.nextStep))
+    }
+}

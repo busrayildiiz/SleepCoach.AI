@@ -20,6 +20,8 @@ struct HistoryView: View {
     @State private var editor: SleepListView.ActiveSheet?
     @State private var pause: SleepRecord?
     @State private var coach: HomeCoachDestination?
+    @State private var comparison: HistoryComparison?
+    @State private var comparisonProfile: ScopedSleepGuidance.Profile?
     @State private var error = false
     @State private var linkedNight: SleepRecord?
     @AccessibilityFocusState private var coachFocus: Bool
@@ -79,6 +81,22 @@ struct HistoryView: View {
                 case .month:
                     HistoryMonthCard(days: days, period: period, date: displayed, navigate: moveMonth, select: select)
                 }
+                if range != .day {
+                    if let comparison {
+                        HomeCoachInvitation(title: comparison.kind.title,
+                            subtitle: comparison.previous == nil ? "Explore recorded sleep and bedtime patterns." :
+                                "See what changed in sleep and bedtime consistency.") {
+                            guard visible, let request = periodRequest() else { refresh(); return }
+                            coach = .init(request: request, title: comparison.kind.title,
+                                          subtitle: comparison.label(comparison.dates, calendar: calendar))
+                        }
+                        .accessibilityFocused($coachFocus)
+                        .accessibilityIdentifier(range == .week ? "history.week.coach" : "history.month.coach")
+                    }
+                    HistoryReviewList(items: days.reversed().filter {
+                        range == .week ? $0.sample == nil : $0.status.review
+                    }, week: range == .week, select: select)
+                }
             }
             .padding(.horizontal, 13).padding(.vertical, 16)
         }
@@ -95,10 +113,15 @@ struct HistoryView: View {
         }
         .onReceive(changes) { _ in
             if visible { refresh() }
-            else { days = []; snapshot = .init(sleeps: [], wakes: [], storageIsReadable: false) }
+            else {
+                days = []
+                comparison = nil
+                comparisonProfile = nil
+                snapshot = .init(sleeps: [], wakes: [], storageIsReadable: false)
+            }
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
-            if visible && days.contains(where: { $0.active != nil }) { now = Date(); rebuild() }
+            if visible && range == .day && days.contains(where: { $0.active != nil }) { now = Date(); rebuild() }
         }
         .sheet(isPresented: $picker) { datePicker }
         .sheet(item: $editor, onDismiss: refresh) { destination in router(destination) }
@@ -113,7 +136,7 @@ struct HistoryView: View {
         }
         .homeCoachSheet(item: $coach, orchestrator: SleepCoachOrchestrator.shared,
                         onDismiss: { coachFocus = true }) { key in
-            request(day: key.day, calendar: key.calendar)
+            refreshedRequest(key)
         }
         .confirmationDialog("This night ends at a linked morning wake", isPresented: Binding(
             get: { linkedNight != nil }, set: { if !$0 { linkedNight = nil } }
@@ -242,7 +265,7 @@ struct HistoryView: View {
         now = reference
         snapshot = TrustedObservationAdapter(defaults: SecureDataStore.shared).snapshot(calendar: current)
         rebuild()
-        if let coach, request(day: selected, calendar: current).key != coach.request.key { self.coach = nil }
+        if let coach, refreshedRequest(coach.request.key)?.key != coach.request.key { self.coach = nil }
     }
 
     private func rebuild() {
@@ -258,6 +281,31 @@ struct HistoryView: View {
                               confirmation: confirmation, instant: .now))
         let active = assessment.active.flatMap { $0.elapsed == nil ? nil : $0.record.id }
         days = dates.map { HistoryDay(day: $0, snapshot: snapshot, accounting: engine, activeID: active) }
+        comparison = nil
+        comparisonProfile = nil
+        if range != .day && visible && snapshot.storageIsReadable {
+            let profile = ScopedSleepGuidance.Profile(SecureDataStore.shared)
+            comparison = HistoryComparison(kind: range == .week ? .week : .month, days: days,
+                evidence: snapshot, accounting: engine, birthDate: profile.birthDate)
+            comparisonProfile = profile
+        }
+    }
+
+    private func refreshedRequest(_ key: ScopedSleepGuidance.Key) -> ScopedSleepGuidance.Request? {
+        guard visible, key.calendar == calendar else { return nil }
+        if case .period = key.scope { return periodRequest() }
+        return request(day: key.day, calendar: key.calendar)
+    }
+
+    private func periodRequest() -> ScopedSleepGuidance.Request? {
+        guard let comparison, let profile = comparisonProfile, visible else { return nil }
+        let store = SecureDataStore.shared
+        // Keep the comparison bound to the exact snapshot that produced the visible chart.
+        // The orchestrator checks this revision again before returning a cached interpretation.
+        guard profile == ScopedSleepGuidance.Profile(store) else { return nil }
+        let evaluation = SleepEvaluation(now: now, calendar: calendar, routine: .load(defaults: store))
+        let plan = HomePlanPresentation(evidence: snapshot, evaluation: evaluation, selectedDay: comparison.dates.upperBound)
+        return .init(plan: plan, evidence: snapshot, profile: profile, comparison: comparison)
     }
 
     private func perform(_ action: HistoryAction) {
