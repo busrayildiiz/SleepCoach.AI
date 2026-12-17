@@ -50,58 +50,64 @@ struct HistoryView: View {
             .receive(on: RunLoop.main)
     }
 
+    private var historyContent: some View {
+        VStack(spacing: 12) {
+            header
+            ranges
+            switch range {
+            case .day:
+                HStack(spacing: 0) {
+                    ForEach(days) { item in
+                        HistoryDateButton(day: item, selected: item.id == selected, today: item.id == today) {
+                            select(item.id)
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+                    if abs(drag.translation.width) > abs(drag.translation.height) {
+                        select(min(today, period.shift(selected, drag.translation.width < 0 ? 7 : -7)))
+                    }
+                })
+                .accessibilityAction(named: "Previous week") { select(period.shift(selected, -7)) }
+                .accessibilityAction(named: "Next week") { select(min(today, period.shift(selected, 7))) }
+                if let day = days.first(where: { $0.id == selected }) {
+                    HistoryDayCards(day: day, accounting: accounting, coachFocus: $coachFocus, action: perform)
+                }
+            case .week:
+                HistoryWeekCard(days: days, calendar: calendar, end: end, today: today,
+                                navigate: moveWeek, pick: { openPicker(week: true) }, select: select)
+            case .month:
+                HistoryMonthCard(days: days, period: period, date: displayed, navigate: moveMonth, select: select)
+            }
+            if range != .day {
+                if let comparison {
+                    HomeCoachInvitation(title: comparison.kind.title,
+                        subtitle: comparison.previous == nil ? "Explore recorded sleep and bedtime patterns." :
+                            "See what changed in sleep and bedtime consistency.") {
+                        guard visible, let request = periodRequest() else { refresh(); return }
+                        coach = .init(request: request, title: comparison.kind.title,
+                                      subtitle: comparison.label(comparison.dates, calendar: calendar))
+                    }
+                    .accessibilityFocused($coachFocus)
+                    .accessibilityIdentifier(range == .week ? "history.week.coach" : "history.month.coach")
+                }
+                HistoryReviewList(items: days.reversed().filter {
+                    range == .week ? $0.sample == nil : $0.status.review
+                }, week: range == .week, select: select)
+            }
+        }
+        .padding(.horizontal, 13).padding(.vertical, 16)
+    }
+
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                header
-                ranges
-                switch range {
-                case .day:
-                    HStack(spacing: 0) {
-                        ForEach(days) { item in
-                            HistoryDateButton(day: item, selected: item.id == selected, today: item.id == today) {
-                                select(item.id)
-                            }
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
-                        if abs(drag.translation.width) > abs(drag.translation.height) {
-                            select(min(today, period.shift(selected, drag.translation.width < 0 ? 7 : -7)))
-                        }
-                    })
-                    .accessibilityAction(named: "Previous week") { select(period.shift(selected, -7)) }
-                    .accessibilityAction(named: "Next week") { select(min(today, period.shift(selected, 7))) }
-                    if let day = days.first(where: { $0.id == selected }) {
-                        HistoryDayCards(day: day, accounting: accounting, coachFocus: $coachFocus, action: perform)
-                    }
-                case .week:
-                    HistoryWeekCard(days: days, calendar: calendar, end: end, today: today,
-                                    navigate: moveWeek, pick: { openPicker(week: true) }, select: select)
-                case .month:
-                    HistoryMonthCard(days: days, period: period, date: displayed, navigate: moveMonth, select: select)
-                }
-                if range != .day {
-                    if let comparison {
-                        HomeCoachInvitation(title: comparison.kind.title,
-                            subtitle: comparison.previous == nil ? "Explore recorded sleep and bedtime patterns." :
-                                "See what changed in sleep and bedtime consistency.") {
-                            guard visible, let request = periodRequest() else { refresh(); return }
-                            coach = .init(request: request, title: comparison.kind.title,
-                                          subtitle: comparison.label(comparison.dates, calendar: calendar))
-                        }
-                        .accessibilityFocused($coachFocus)
-                        .accessibilityIdentifier(range == .week ? "history.week.coach" : "history.month.coach")
-                    }
-                    HistoryReviewList(items: days.reversed().filter {
-                        range == .week ? $0.sample == nil : $0.status.review
-                    }, week: range == .week, select: select)
-                }
-            }
-            .padding(.horizontal, 13).padding(.vertical, 16)
+            // Keep selection in HistoryView, but expose no controls from an inactive tab.
+            if visible { historyContent }
         }
         .id(range)
         .accessibilityIdentifier("history.root")
+        .accessibilityHidden(!visible)
         .background(HomeColor.stage.ignoresSafeArea())
         .foregroundStyle(HomeColor.ink)
         .buttonStyle(.plain)
