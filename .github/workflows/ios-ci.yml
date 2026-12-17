@@ -1,4 +1,4 @@
-name: iOS 18.5 appearance diagnosis
+name: iOS 18.5 standalone appearance diagnosis
 
 on:
   workflow_dispatch:
@@ -9,64 +9,64 @@ permissions:
 jobs:
   probe:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 22
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Observe Light to System
+      - name: Prepare the iOS 18.5 destination
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          xcodebuild -version
+          simulator=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-18-5"] if d["name"] == "iPhone 16 Pro" and d["isAvailable"]))')
+          echo "SIMULATOR_UDID=$simulator" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$simulator" -b
+      - name: Build app for standalone launch
+        timeout-minutes: 14
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/AppearanceStandalone"
+          xcodebuild build -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+            -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/AppearanceStandalone/build.log"
+      - name: Launch with System and observe without XCTest
+        timeout-minutes: 3
         shell: bash
         run: |
           set -euo pipefail
-          xcodebuild -version
-          simulator=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-18-5"] if d["name"] == "iPhone 16 Pro" and d["isAvailable"]))')
-          xcrun simctl bootstatus "$simulator" -b
-          mkdir -p "$RUNNER_TEMP/AppearanceProbe"
-          xcrun simctl spawn "$simulator" log stream --style compact --level info \
-            --predicate 'eventMessage CONTAINS "APPEARANCE_PROBE"' \
-            > "$RUNNER_TEMP/AppearanceProbe/window.log" 2>&1 &
+          output="$RUNNER_TEMP/AppearanceStandalone"
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/BabySleepTracker.app"
+          /usr/libexec/PlistBuddy -c 'Print UIUserInterfaceStyle' "$app/Info.plist" || true
+          xcrun simctl install "$SIMULATOR_UDID" "$app"
+          xcrun simctl ui "$SIMULATOR_UDID" appearance dark
+          xcrun simctl ui "$SIMULATOR_UDID" appearance
+          xcrun simctl spawn "$SIMULATOR_UDID" log stream --style compact --level info \
+            --predicate 'eventMessage CONTAINS "APPEARANCE_PROBE"' > "$output/window.log" 2>&1 &
           trace_pid=$!
           trap 'kill "$trace_pid" 2>/dev/null || true' EXIT
-          (
-            while true; do
-              printf 'APPEARANCE_OS %s ' "$(date -u +%FT%T)"
-              xcrun simctl ui "$simulator" appearance || true
-              sleep 1
-            done
-          ) > "$RUNNER_TEMP/AppearanceProbe/device.log" 2>&1 &
-          device_pid=$!
-          trap 'kill "$trace_pid" "$device_pid" 2>/dev/null || true' EXIT
-
-          run_test() {
-            xcodebuild test -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
-              -configuration Debug -sdk iphonesimulator \
-              -parallel-testing-enabled NO -destination "platform=iOS Simulator,id=$simulator" \
-              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-              -resultBundlePath "$RUNNER_TEMP/AppearanceProbe/$2.xcresult" \
-              "-only-testing:BabySleepTrackerUITests/DaytimeCoverageReviewUITests/$1" \
-              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
-              CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
-              DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-              2>&1 | tee "$RUNNER_TEMP/AppearanceProbe/$2.log"
-          }
-
-          xcrun simctl ui "$simulator" appearance light
-          original_exit=0
-          run_test testAppearanceSwitchesLiveAndFollowsDeviceInSystemMode original || original_exit=$?
-          xcrun simctl ui "$simulator" appearance dark
-          xcrun simctl ui "$simulator" appearance
-          control_exit=0
-          run_test testLightToSystemWithSimulatorPresetDark control || control_exit=$?
-
-          printf 'Appearance probe exits: original=%s control=%s\n' "$original_exit" "$control_exit"
-          cat "$RUNNER_TEMP/AppearanceProbe/window.log"
-          cat "$RUNNER_TEMP/AppearanceProbe/device.log"
-          test "$original_exit" -eq 0 && test "$control_exit" -eq 0
+          SIMCTL_CHILD_APPEARANCE_STANDALONE_PROBE=1 SIMCTL_CHILD_DAYTIME_COVERAGE_UI_TESTS=1 \
+            xcrun simctl launch "$SIMULATOR_UDID" com.BabySleepTracker
+          sleep 8
+          xcrun simctl io "$SIMULATOR_UDID" screenshot "$output/system-after-light.png"
+          xcrun simctl ui "$SIMULATOR_UDID" appearance light
+          sleep 4
+          xcrun simctl io "$SIMULATOR_UDID" screenshot "$output/system-after-device-light.png"
+          xcrun simctl ui "$SIMULATOR_UDID" appearance dark
+          sleep 8
+          xcrun simctl io "$SIMULATOR_UDID" screenshot "$output/system-after-device-dark.png"
+          cat "$output/window.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: appearance-ios185-diagnostics
-          path: ${{ runner.temp }}/AppearanceProbe
+          name: appearance-ios185-standalone
+          path: ${{ runner.temp }}/AppearanceStandalone
           retention-days: 7

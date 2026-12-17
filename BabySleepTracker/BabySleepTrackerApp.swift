@@ -93,9 +93,26 @@ private struct WindowAppearance: UIViewRepresentable {
             didSet { applyStyle() }
         }
 
+        private var didScheduleStandaloneProbe = false
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             applyStyle()
+            guard ProcessInfo.processInfo.environment["APPEARANCE_STANDALONE_PROBE"] == "1",
+                  !didScheduleStandaloneProbe, let window else { return }
+            didScheduleStandaloneProbe = true
+            logAppearance(window, phase: "standalone-attached", previousStyle: .unspecified)
+            for (time, preference) in [(2.0, "light"), (5.0, "system")] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + time) {
+                    UserDefaults.standard.set(preference, forKey: "appAppearance")
+                }
+            }
+            for delay in [1.0, 3.5, 6.0, 9.0, 12.0, 15.0, 18.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak window] in
+                    guard let self, let window else { return }
+                    self.logAppearance(window, phase: "standalone-\(delay)", previousStyle: .unspecified)
+                }
+            }
         }
 
         private func logAppearance(_ window: UIWindow, phase: String, previousStyle: UIUserInterfaceStyle) {
