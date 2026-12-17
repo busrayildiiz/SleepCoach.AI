@@ -79,10 +79,18 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         try assertAppearance(dark: true, in: app, step: "Newly presented data handling sheet")
         done.tap()
+        let sheetDismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: done
+        )
+        assertAppearanceStepCompletes(sheetDismissed, in: app, step: "Data handling sheet dismissal")
 
         device.press(.home)
         app.activate()
-        XCTAssertTrue(app.scrollViews["settings.scroll"].isHittable)
+        let settingsReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"),
+            object: app.scrollViews["settings.scroll"]
+        )
+        assertAppearanceStepCompletes(settingsReady, in: app, step: "Settings readiness after foregrounding")
         try assertAppearance(dark: true, in: app, step: "Settings after foregrounding")
 
         app.terminate()
@@ -90,6 +98,25 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         app.launch()
         app.buttons["Settings"].tap()
         try assertAppearance(dark: true, in: app, step: "Saved Dark after relaunch on a Light device")
+    }
+
+    private func assertAppearanceStepCompletes(_ expectation: XCTNSPredicateExpectation,
+                                               in app: XCUIApplication, step: String,
+                                               file: StaticString = #filePath, line: UInt = #line) {
+        let result = XCTWaiter.wait(for: [expectation], timeout: 5)
+        guard result != .completed else { return }
+
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "\(step) — screenshot"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "\(step) — app.debugDescription"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+
+        XCTFail("\(step) did not complete within 5 seconds (\(result)).", file: file, line: line)
     }
 
     private func selectAppearance(_ choice: String, dark: Bool, in app: XCUIApplication) throws {
