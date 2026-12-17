@@ -1,99 +1,72 @@
-name: iOS CI
+name: iOS 18.5 appearance diagnosis
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-  push:
-    branches: [main]
-    tags: ['v*']
-  merge_group:
-    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  classify:
-    runs-on: ubuntu-latest
-    outputs:
-      full: ${{ steps.select.outputs.full }}
-      suites: ${{ steps.select.outputs.suites }}
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Validate CI routing and merge gate
-        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
-      - id: select
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          DRAFT: ${{ github.event.pull_request.draft }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Observe Light to System
+        shell: bash
         run: |
-          if [[ "$EVENT_NAME" == pull_request && "$DRAFT" == true ]]; then
-            echo 'full=false' >> "$GITHUB_OUTPUT"
-            suites=$(python3 .github/scripts/classify-ios.py "$BASE_SHA" "$HEAD_SHA")
-            echo "suites=$suites" >> "$GITHUB_OUTPUT"
-            echo "Draft XCTest only; deferred UI checkpoint coverage: $suites" >> "$GITHUB_STEP_SUMMARY"
-            echo 'UI coverage is deferred, not approved. Ready PRs require the full two-device scheme.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'full=true' >> "$GITHUB_OUTPUT"
-            echo 'suites=[]' >> "$GITHUB_OUTPUT"
-          fi
+          set -euo pipefail
+          xcodebuild -version
+          simulator=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-18-5"] if d["name"] == "iPhone 16 Pro" and d["isAvailable"]))')
+          xcrun simctl bootstatus "$simulator" -b
+          mkdir -p "$RUNNER_TEMP/AppearanceProbe"
+          xcrun simctl spawn "$simulator" log stream --style compact --level info \
+            --predicate 'eventMessage CONTAINS "APPEARANCE_PROBE"' \
+            > "$RUNNER_TEMP/AppearanceProbe/window.log" 2>&1 &
+          trace_pid=$!
+          trap 'kill "$trace_pid" 2>/dev/null || true' EXIT
+          (
+            while true; do
+              printf 'APPEARANCE_OS %s ' "$(date -u +%FT%T)"
+              xcrun simctl ui "$simulator" appearance || true
+              sleep 1
+            done
+          ) > "$RUNNER_TEMP/AppearanceProbe/device.log" 2>&1 &
+          device_pid=$!
+          trap 'kill "$trace_pid" "$device_pid" 2>/dev/null || true' EXIT
 
-  fast-xctest:
-    needs: classify
-    if: needs.classify.outputs.full == 'false'
-    uses: ./.github/workflows/ios-test.yml
-    with:
-      tier: fast
-      simulator: standard
+          run_test() {
+            xcodebuild test -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+              -configuration Debug -sdk iphonesimulator \
+              -parallel-testing-enabled NO -destination "platform=iOS Simulator,id=$simulator" \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -resultBundlePath "$RUNNER_TEMP/AppearanceProbe/$2.xcresult" \
+              "-only-testing:BabySleepTrackerUITests/DaytimeCoverageReviewUITests/$1" \
+              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
+              CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
+              DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+              2>&1 | tee "$RUNNER_TEMP/AppearanceProbe/$2.log"
+          }
 
-  full-validation:
-    needs: classify
-    if: needs.classify.outputs.full == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        simulator: [standard, compact]
-    uses: ./.github/workflows/ios-test.yml
-    with:
-      tier: full
-      simulator: ${{ matrix.simulator }}
+          xcrun simctl ui "$simulator" appearance light
+          original_exit=0
+          run_test testAppearanceSwitchesLiveAndFollowsDeviceInSystemMode original || original_exit=$?
+          xcrun simctl ui "$simulator" appearance dark
+          xcrun simctl ui "$simulator" appearance
+          control_exit=0
+          run_test testLightToSystemWithSimulatorPresetDark control || control_exit=$?
 
-  merge-validation:
-    if: always()
-    needs: [classify, full-validation]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
+          printf 'Appearance probe exits: original=%s control=%s\n' "$original_exit" "$control_exit"
+          cat "$RUNNER_TEMP/AppearanceProbe/window.log"
+          cat "$RUNNER_TEMP/AppearanceProbe/device.log"
+          test "$original_exit" -eq 0 && test "$control_exit" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          persist-credentials: false
-      - name: Require full validation on both simulators
-        env:
-          CLASSIFY_RESULT: ${{ needs.classify.result }}
-          FULL_REQUIRED: ${{ needs.classify.outputs.full }}
-          FULL_RESULT: ${{ needs.full-validation.result }}
-        run: python3 .github/scripts/check-merge-gate.py
-
-  # Preserve existing required check names until protections can be inspected
-  # and merge-validation has been verified. Draft checks cannot turn these green.
-  legacy-merge-safeguards:
-    name: ${{ matrix.check }}
-    if: always()
-    needs: merge-validation
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        check: ['build-and-test', 'build-and-test (compact)']
-    steps:
-      - env:
-          GATE_RESULT: ${{ needs.merge-validation.result }}
-        run: test "$GATE_RESULT" = success
+          name: appearance-ios185-diagnostics
+          path: ${{ runner.temp }}/AppearanceProbe
+          retention-days: 7

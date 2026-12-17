@@ -98,12 +98,36 @@ private struct WindowAppearance: UIViewRepresentable {
             applyStyle()
         }
 
+        private func logAppearance(_ window: UIWindow, phase: String, previousStyle: UIUserInterfaceStyle) {
+            let message = [
+                "phase=\(phase)",
+                "uptime=\(ProcessInfo.processInfo.systemUptime)",
+                "previousOverride=\(previousStyle.rawValue)",
+                "requested=\(style.rawValue)",
+                "override=\(window.overrideUserInterfaceStyle.rawValue)",
+                "scene=\(window.windowScene?.traitCollection.userInterfaceStyle.rawValue ?? -1)",
+                "window=\(window.traitCollection.userInterfaceStyle.rawValue)",
+                "root=\(window.rootViewController?.traitCollection.userInterfaceStyle.rawValue ?? -1)"
+            ].joined(separator: " ")
+            NSLog("APPEARANCE_PROBE %@", message)
+        }
+
         private func applyStyle() {
             guard let window,
                   window.overrideUserInterfaceStyle != style else {
                 return
             }
+            let previousStyle = window.overrideUserInterfaceStyle
             window.overrideUserInterfaceStyle = style
+            logAppearance(window, phase: "after-override", previousStyle: previousStyle)
+            if style == .unspecified {
+                for delay in [0.15, 0.6, 1.5, 2.75] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak window] in
+                        guard let self, let window else { return }
+                        self.logAppearance(window, phase: "follow-up-\(delay)", previousStyle: previousStyle)
+                    }
+                }
+            }
         }
     }
 }

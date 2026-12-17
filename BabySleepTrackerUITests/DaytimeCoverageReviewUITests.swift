@@ -119,6 +119,50 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTFail("\(step) did not complete within 5 seconds (\(result)).", file: file, line: line)
     }
 
+    func testLightToSystemWithSimulatorPresetDark() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["DAYTIME_COVERAGE_UI_TESTS"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        app.buttons["Settings"].tap()
+        try assertAppearance(dark: true, in: app, step: "System with simulator preset to Dark")
+        try selectAppearance("Light", dark: false, in: app)
+        try selectAppearance("System", dark: true, in: app)
+    }
+
+    private func observeLightToSystem(in app: XCUIApplication, dismissedAt: TimeInterval) throws {
+        let window = app.windows.firstMatch
+        let frame = window.frame
+        let tab = app.buttons["Settings"].frame
+        let contentPoint = CGPoint(x: 0.025, y: 0.55)
+        let tabPoint = CGPoint(x: 0.85, y: (tab.maxY + 6 - frame.minY) / frame.height)
+
+        var intensity = 255
+        var tabIntensity = 255
+        var first = true
+        repeat {
+            let screenshot = window.screenshot()
+            let observedAt = ProcessInfo.processInfo.systemUptime
+            let image = try XCTUnwrap(screenshot.image.cgImage)
+            intensity = try appearanceIntensity(in: image, at: contentPoint, description: "Settings content")
+            tabIntensity = try appearanceIntensity(in: image, at: tabPoint, description: "Settings tab bar")
+            print("APPEARANCE_PROBE frame uptime=\(observedAt) afterDismissal=\(observedAt - dismissedAt) content=\(intensity) tab=\(tabIntensity)")
+            if first || observedAt - dismissedAt >= 3 {
+                let attachment = XCTAttachment(screenshot: screenshot)
+                attachment.name = first ? "Light to System first frame" : "Light to System final frame"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            first = false
+            if observedAt - dismissedAt >= 3 { break }
+            Thread.sleep(forTimeInterval: 0.15)
+        } while true
+
+        print("APPEARANCE_PROBE finalDevice=\(XCUIDevice.shared.appearance.rawValue)")
+        XCTAssertTrue(intensity < 85 && tabIntensity < 85, "Light to System after 3s: content=\(intensity), tab=\(tabIntensity)")
+    }
+
     private func selectAppearance(_ choice: String, dark: Bool, in app: XCUIApplication) throws {
         let settings = app.scrollViews["settings.scroll"]
         let row = settings.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Appearance")).firstMatch
@@ -126,14 +170,23 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             settings.swipeUp()
         }
         XCTAssertTrue(row.isHittable)
+        let observeTransition = choice == "System" && dark && row.label.contains("Light")
+        if observeTransition {
+            print("APPEARANCE_PROBE beforeSelectionDevice=\(XCUIDevice.shared.appearance.rawValue) uptime=\(ProcessInfo.processInfo.systemUptime)")
+        }
         row.tap()
         let option = app.buttons[choice]
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         option.tap()
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: option)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        let dismissedAt = ProcessInfo.processInfo.systemUptime
         XCTAssertTrue(row.label.contains(choice))
-        try assertAppearance(dark: dark, in: app, step: "Settings after selecting \(choice)", checkTabBar: true)
+        if observeTransition {
+            try observeLightToSystem(in: app, dismissedAt: dismissedAt)
+        } else {
+            try assertAppearance(dark: dark, in: app, step: "Settings after selecting \(choice)", checkTabBar: true)
+        }
     }
 
     private func assertAppearance(dark: Bool, in app: XCUIApplication, step: String,
