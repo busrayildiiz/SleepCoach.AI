@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 @MainActor
@@ -17,6 +18,202 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         }
         app.launch()
         return app
+    }
+
+    func testAppearanceSwitchesLiveAndFollowsDeviceInSystemMode() throws {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let originalAppearance = device.appearance
+        defer { device.appearance = originalAppearance }
+
+        let app = XCUIApplication()
+        // Use the synthetic fixture on a dedicated simulator. Do not pin appAppearance.
+        app.launchEnvironment["DAYTIME_COVERAGE_UI_TESTS"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        app.buttons["History"].tap()
+        app.buttons["Week"].tap()
+        let weekView = app.staticTexts["Week view coming soon"]
+        XCTAssertTrue(weekView.waitForExistence(timeout: 5))
+        app.buttons["Settings"].tap()
+
+        let lightDeviceSequence: [(String, Bool)] = [
+            ("Light", false), ("Dark", true), ("Light", false), ("System", false),
+            ("Dark", true), ("System", false), ("Light", false)
+        ]
+        let darkDeviceSequence: [(String, Bool)] = [
+            ("Light", false), ("Dark", true), ("Light", false), ("System", true),
+            ("Dark", true), ("System", true), ("Light", false)
+        ]
+
+        device.appearance = .light
+        for (choice, dark) in lightDeviceSequence {
+            try selectAppearance(choice, dark: dark, in: app)
+        }
+        device.appearance = .dark
+        try assertAppearance(dark: false, in: app, step: "Explicit Light after device switches to Dark")
+        for (choice, dark) in darkDeviceSequence {
+            try selectAppearance(choice, dark: dark, in: app)
+        }
+
+        try selectAppearance("System", dark: true, in: app)
+        try assertSystemAppearance(.light, in: app, step: "System after device switches to Light")
+        try assertSystemAppearance(.dark, in: app, step: "System after device switches to Dark")
+        try selectAppearance("Dark", dark: true, in: app)
+        device.appearance = .light
+        try assertAppearance(dark: true, in: app, step: "Explicit Dark after device switches to Light")
+
+        app.buttons["Home"].tap()
+        try assertAppearance(dark: true, in: app, step: "Home after selecting Dark on a Light device")
+        app.buttons["History"].tap()
+        XCTAssertTrue(weekView.isHittable)
+        try assertAppearance(dark: true, in: app, step: "Mounted History tab")
+        app.buttons["Settings"].tap()
+        let dataHandling = app.buttons["privacy.dataHandling"]
+        for _ in 0..<10 where !dataHandling.isHittable {
+            app.scrollViews["settings.scroll"].swipeUp()
+        }
+        XCTAssertTrue(dataHandling.isHittable)
+        dataHandling.tap()
+        let done = app.buttons["privacy.dataHandling.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        try assertAppearance(dark: true, in: app, step: "Newly presented data handling sheet")
+        done.tap()
+
+        device.press(.home)
+        app.activate()
+        XCTAssertTrue(app.scrollViews["settings.scroll"].isHittable)
+        try assertAppearance(dark: true, in: app, step: "Settings after foregrounding")
+
+        app.terminate()
+        app.launchEnvironment["DAYTIME_COVERAGE_RESET"] = "0"
+        app.launch()
+        app.buttons["Settings"].tap()
+        try assertAppearance(dark: true, in: app, step: "Saved Dark after relaunch on a Light device")
+    }
+
+    private func selectAppearance(_ choice: String, dark: Bool, in app: XCUIApplication) throws {
+        let settings = app.scrollViews["settings.scroll"]
+        let row = settings.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Appearance")).firstMatch
+        for _ in 0..<10 where !row.isHittable {
+            settings.swipeUp()
+        }
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        let option = app.buttons[choice]
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        option.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: option)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        XCTAssertTrue(row.label.contains(choice))
+        try assertAppearance(dark: dark, in: app, step: "Settings after selecting \(choice)", checkTabBar: true)
+    }
+
+    private func assertAppearance(dark: Bool, in app: XCUIApplication, step: String,
+                                  checkTabBar: Bool = false) throws {
+        let window = app.windows.firstMatch
+        let screenshot = window.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = step
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        // Sample unobstructed adaptive backgrounds near the leading edge, inside the content padding.
+        var samples = [("content", CGPoint(x: 0.025, y: 0.55))]
+        if checkTabBar {
+            let frame = window.frame
+            let tab = app.buttons["Settings"].frame
+            samples.append(("tab bar", CGPoint(x: 0.85, y: (tab.maxY + 6 - frame.minY) / frame.height)))
+        }
+
+        for (region, point) in samples {
+            let brightness = try appearanceIntensity(in: image, at: point,
+                                                     description: "\(step) — \(region)")
+            let matches = dark ? brightness < 85 : brightness > 170
+            XCTAssertTrue(matches, "\(step) — \(region) expected \(dark ? "Dark" : "Light"), RGB intensity \(brightness)")
+        }
+    }
+
+    private func assertSystemAppearance(_ appearance: XCUIDevice.Appearance,
+                                        in app: XCUIApplication, step: String) throws {
+        let device = XCUIDevice.shared
+        let requestStartedAt = ProcessInfo.processInfo.systemUptime
+        device.appearance = appearance
+        let requestReturnedAt = ProcessInfo.processInfo.systemUptime
+        let deadline = requestReturnedAt + 2
+        let dark = appearance == .dark
+        let window = app.windows.firstMatch
+        let point = CGPoint(x: 0.025, y: 0.55)
+
+        var screenshot = window.screenshot()
+        let firstFrameAt = ProcessInfo.processInfo.systemUptime
+        var lastFrameAt = firstFrameAt
+        var brightness = try appearanceIntensity(in: XCTUnwrap(screenshot.image.cgImage),
+                                                 at: point, description: step)
+        let firstBrightness = brightness
+        let initialDeviceAppearance = device.appearance
+        let initial = XCTAttachment(screenshot: screenshot)
+        initial.name = "\(step) — initial frame"
+        initial.lifetime = .keepAlways
+        add(initial)
+
+        var observations = [
+            String(format: "after request return: %.3fs, intensity: %d",
+                   firstFrameAt - requestReturnedAt, brightness)
+        ]
+        // Only external system-appearance changes get this bounded observation.
+        // Appearance button selections retain their immediate post-dismissal check.
+        while !(dark ? brightness < 85 : brightness > 170),
+              ProcessInfo.processInfo.systemUptime < deadline {
+            screenshot = window.screenshot()
+            lastFrameAt = ProcessInfo.processInfo.systemUptime
+            brightness = try appearanceIntensity(in: XCTUnwrap(screenshot.image.cgImage),
+                                                at: point, description: step)
+            observations.append(String(format: "after request return: %.3fs, intensity: %d",
+                                       lastFrameAt - requestReturnedAt, brightness))
+        }
+
+        if observations.count > 1 {
+            let finalAttachment = XCTAttachment(screenshot: screenshot)
+            finalAttachment.name = "\(step) — final observed frame"
+            finalAttachment.lifetime = .keepAlways
+            add(finalAttachment)
+        }
+        let finalDeviceAppearance = device.appearance
+        let requestDuration = String(format: "%.3f", requestReturnedAt - requestStartedAt)
+        let observedDuration = String(format: "%.3f", lastFrameAt - requestReturnedAt)
+        let details = """
+        APPEARANCE_SYSTEM \(step)
+        requestedDevice=\(appearance), initialDevice=\(initialDeviceAppearance), finalDevice=\(finalDeviceAppearance)
+        requestDuration=\(requestDuration)s, finalFrameAfterReturn=\(observedDuration)s
+        initialIntensity=\(firstBrightness), finalIntensity=\(brightness), observationBudget=2s
+        \(observations.joined(separator: "\n"))
+        """
+        print(details)
+        let diagnostic = XCTAttachment(string: details)
+        diagnostic.name = "\(step) — observations"
+        diagnostic.lifetime = .keepAlways
+        add(diagnostic)
+
+        XCTAssertEqual(finalDeviceAppearance, appearance, "\(step) — device appearance")
+        let matches = dark ? brightness < 85 : brightness > 170
+        XCTAssertTrue(matches && lastFrameAt <= deadline,
+                      "\(step) — content expected \(dark ? "Dark" : "Light") within 2s after the device request returned, RGB intensity \(brightness), final frame after \(observedDuration)s")
+    }
+
+    private func appearanceIntensity(in image: CGImage, at point: CGPoint,
+                                     description: String) throws -> Int {
+        let patch = CGRect(x: point.x * CGFloat(image.width) - 2,
+                           y: point.y * CGFloat(image.height) - 2, width: 5, height: 5).integral
+        let cropped = try XCTUnwrap(image.cropping(to: patch), description)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                              bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.interpolationQuality = .high
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let pixel = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return (Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / 3
     }
 
     private enum Screen: Equatable {
