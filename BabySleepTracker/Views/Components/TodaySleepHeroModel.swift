@@ -211,7 +211,12 @@ enum HeroUITestFixture {
         let yesterday = cal.date(byAdding: .day, value: -1, to: now)!
         let usesRecentNight = scenario == "nightActive" &&
             (usesCardReferences || ProcessInfo.processInfo.environment["SLEEP_HERO_LIVE_CLOCK"] == "1")
-        let nightStart = usesRecentNight ? now.addingTimeInterval(-7200) :
+        // The Still Sleeping test opens today's detail. Before 02:00 the usual
+        // two-hour offset would instead open yesterday's historical wake editor.
+        let reference = now
+        let recentStart = reference.addingTimeInterval(-7200)
+        let startsToday = ProcessInfo.processInfo.environment["SLEEP_HERO_NIGHT_STARTS_TODAY"] == "1"
+        let nightStart = usesRecentNight ? (startsToday ? max(recentStart, cal.startOfDay(for: reference)) : recentStart) :
             cal.date(bySettingHour: 20, minute: 12, second: 0, of: yesterday)!
         var records: [SleepRecord] = []
         var wakes: [DailyWakeRecord] = []
