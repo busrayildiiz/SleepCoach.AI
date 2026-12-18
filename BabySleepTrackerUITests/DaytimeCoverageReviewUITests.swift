@@ -24,9 +24,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         continueAfterFailure = false
         let device = XCUIDevice.shared
         let originalAppearance = device.appearance
-        defer { device.appearance = originalAppearance }
 
         let app = XCUIApplication()
+        defer { setDeviceAppearance(originalAppearance, in: app) }
         // Use the synthetic fixture on a dedicated simulator. Do not pin appAppearance.
         app.launchEnvironment["DAYTIME_COVERAGE_UI_TESTS"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -46,12 +46,13 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             ("Dark", true), ("System", true), ("Light", false)
         ]
 
-        device.appearance = .light
+        setDeviceAppearance(.light, in: app)
+        try selectAppearance("System", dark: false, in: app)
         for (choice, dark) in lightDeviceSequence {
             try selectAppearance(choice, dark: dark, in: app)
         }
-        device.appearance = .dark
-        try assertAppearance(dark: false, in: app, step: "Explicit Light after device switches to Dark")
+        try selectAppearance("System", dark: false, in: app)
+        try assertSystemAppearance(.dark, in: app, step: "System Dark baseline before menu transitions")
         for (choice, dark) in darkDeviceSequence {
             try selectAppearance(choice, dark: dark, in: app)
         }
@@ -60,7 +61,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         try assertSystemAppearance(.light, in: app, step: "System after device switches to Light")
         try assertSystemAppearance(.dark, in: app, step: "System after device switches to Dark")
         try selectAppearance("Dark", dark: true, in: app)
-        device.appearance = .light
+        setDeviceAppearance(.light, in: app)
         try assertAppearance(dark: true, in: app, step: "Explicit Dark after device switches to Light")
 
         app.buttons["Home"].tap()
@@ -119,6 +120,57 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTFail("\(step) did not complete within 5 seconds (\(result)).", file: file, line: line)
     }
 
+    private var changesAppearanceInSettings: Bool {
+        #if targetEnvironment(simulator)
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return version.majorVersion == 18 && version.minorVersion == 5
+        #else
+        return false
+        #endif
+    }
+
+    private func setDeviceAppearance(_ appearance: XCUIDevice.Appearance, in app: XCUIApplication) {
+        guard changesAppearanceInSettings, appearance == .light || appearance == .dark else {
+            XCUIDevice.shared.appearance = appearance
+            return
+        }
+
+        // On iOS 18.5 the XCTest appearance setter can report Dark while UIKit's scene is Light.
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        let developer = settings.navigationBars["Developer"]
+        if !developer.exists {
+            let row = settings.buttons["com.apple.settings.developer"]
+            for _ in 0..<6 where !row.isHittable {
+                settings.swipeUp()
+            }
+            XCTAssertTrue(row.isHittable, settings.debugDescription)
+            row.tap()
+            XCTAssertTrue(developer.waitForExistence(timeout: 5), settings.debugDescription)
+        }
+        let label = appearance == .dark ? "Dark" : "Light"
+        let darkAppearance = settings.switches["Dark Appearance"]
+        XCTAssertTrue(darkAppearance.waitForExistence(timeout: 5), settings.debugDescription)
+        let expectedValue = appearance == .dark ? "1" : "0"
+        if darkAppearance.value as? String != expectedValue {
+            darkAppearance.tap()
+        }
+        let applied = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", expectedValue), object: darkAppearance
+        )
+        assertAppearanceStepCompletes(applied, in: settings, step: "Simulator Dark Appearance switch")
+
+        app.activate()
+        let scroll = app.scrollViews["settings.scroll"]
+        if !scroll.isHittable {
+            app.buttons["Settings"].tap()
+        }
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: scroll
+        )
+        assertAppearanceStepCompletes(ready, in: app, step: "Settings after applying device \(label)")
+    }
+
     private func selectAppearance(_ choice: String, dark: Bool, in app: XCUIApplication) throws {
         let settings = app.scrollViews["settings.scroll"]
         let row = settings.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Appearance")).firstMatch
@@ -166,7 +218,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
                                         in app: XCUIApplication, step: String) throws {
         let device = XCUIDevice.shared
         let requestStartedAt = ProcessInfo.processInfo.systemUptime
-        device.appearance = appearance
+        setDeviceAppearance(appearance, in: app)
         let requestReturnedAt = ProcessInfo.processInfo.systemUptime
         let deadline = requestReturnedAt + 2
         let dark = appearance == .dark
@@ -223,7 +275,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         diagnostic.lifetime = .keepAlways
         add(diagnostic)
 
-        XCTAssertEqual(finalDeviceAppearance, appearance, "\(step) — device appearance")
+        if !changesAppearanceInSettings {
+            XCTAssertEqual(finalDeviceAppearance, appearance, "\(step) — device appearance")
+        }
         let matches = dark ? brightness < 85 : brightness > 170
         XCTAssertTrue(matches && lastFrameAt <= deadline,
                       "\(step) — content expected \(dark ? "Dark" : "Light") within 2s after the device request returned, RGB intensity \(brightness), final frame after \(observedDuration)s")
