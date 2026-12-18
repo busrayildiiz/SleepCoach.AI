@@ -43,9 +43,56 @@ final class PrivacyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["privacy.delete.confirm"].waitForExistence(timeout: 3))
     }
 
+    func testHistoryRangeDrillDownAndToday() {
+        let app = launchFixture()
+        app.buttons["History"].tap()
+        func capture(_ state: String) {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "history-" + state
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let day = app.buttons["history.range.day"]
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        XCTAssertTrue(day.isSelected)
+        XCTAssertTrue(app.buttons["history.overview.date"].waitForExistence(timeout: 5))
+        capture("day")
+        app.buttons["history.range.week"].tap()
+        let bars = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.bar.'"))
+        XCTAssertTrue(bars.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(bars.count, 7)
+        XCTAssertFalse(app.buttons["history.week.coach"].exists)
+        capture("week")
+        let date = bars.firstMatch.label
+        bars.firstMatch.tap()
+        XCTAssertTrue(day.isSelected)
+        let strip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.strip.' AND label == %@", date))
+        XCTAssertTrue(strip.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(strip.firstMatch.isSelected)
+        XCTAssertTrue(app.buttons["history.records.nap"].waitForExistence(timeout: 5))
+        capture("empty")
+        app.buttons["history.range.month"].tap()
+        let monthDay = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.month.' AND label == %@", date)).firstMatch
+        XCTAssertTrue(monthDay.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["history.month.coach"].exists)
+        capture("month")
+        if !monthDay.isHittable { app.scrollViews["history.root"].swipeUp() }
+        monthDay.tap()
+        XCTAssertTrue(strip.firstMatch.isSelected)
+        app.buttons["history.picker"].tap()
+        XCTAssertTrue(app.buttons["history.today"].waitForExistence(timeout: 5))
+        if !app.buttons["history.today"].isHittable { app.swipeUp() }
+        app.buttons["history.today"].tap()
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        XCTAssertTrue(day.isSelected)
+        let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.strip.' AND selected == true")).firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(current.label, date)
+    }
+
     func testRecordingEditorReturnsToHistoryTab() {
         let app = launchFixture()
-        let weekRange = app.buttons["Week"]
+        let weekRange = app.buttons["history.range.week"]
         XCTAssertFalse(weekRange.exists, app.debugDescription)
         XCTAssertFalse(app.buttons["privacy.dataHandling"].exists, app.debugDescription)
 
@@ -62,7 +109,7 @@ final class PrivacyUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [editorDismissed], timeout: 5), .completed)
 
-        let weekView = app.staticTexts["Week view coming soon"]
+        let weekView = app.buttons["history.week.period"]
         XCTAssertFalse(weekView.exists)
         XCTAssertTrue(weekRange.isHittable)
         weekRange.tap()

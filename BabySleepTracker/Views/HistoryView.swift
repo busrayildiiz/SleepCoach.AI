@@ -1,1067 +1,407 @@
 import SwiftUI
-import Charts
+import Combine
 
 struct HistoryView: View {
-    @Environment(\.isTabActive) private var isTabActive
-    
-    // MARK: - Range Picker (tüm sayfayı filtreleyecek)
+    var confirmation: StillSleepingConfirmation? = nil
+    @Environment(\.isTabActive) private var visible
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var calendar = Calendar.current
+    @State private var now = Date()
+    @State private var selected = Calendar.current.startOfDay(for: Date())
+    @State private var stripEnd: Date?
+    @State private var weekEnd: Date?
+    @State private var month: Date?
+    @State private var range = Range.day
+    @State private var days: [HistoryDay] = []
+    @State private var snapshot = LearningEvidenceSnapshot(sleeps: [], wakes: [], storageIsReadable: false)
+    @State private var picker = false
+    @State private var picked = Date()
+    @State private var pickingWeek = false
+    @State private var editor: SleepListView.ActiveSheet?
+    @State private var pause: SleepRecord?
+    @State private var coach: HomeCoachDestination?
+    @State private var comparison: HistoryComparison?
+    @State private var comparisonProfile: ScopedSleepGuidance.Profile?
+    @State private var error = false
+    @State private var linkedNight: SleepRecord?
+    @AccessibilityFocusState private var coachFocus: Bool
 
-    private enum HistoryRange: String, CaseIterable {
-        case day = "Day"
-        case week = "Week"
-        case month = "Month"
-        case overview = "Overview"
-    }
+    private enum Range: String, CaseIterable { case day = "Day", week = "Week", month = "Month" }
 
-    @State private var records: [SleepRecord] = []
-    @State private var calculationDate = Date()
-    @State private var selectedRange: HistoryRange = .day
-    @State private var referenceDate: Date = Date()
-    @State private var selectedDate: Date = Date()
-    @State private var currentWeekOffset: Int = 0
-    @State private var animateChart = false
-    
-    @State private var selectedTimelineRecord: SleepRecord? = nil
-
-    @SecureStorage("babyName") private var babyName: String = "Baby"
-
-    private let calendar = Calendar.current
-    private let nowTimer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
-
-
-    private func loadRecords() {
-        if let decoded = SleepRecordPersistence().load() {
-            records = decoded
+    private var period: HistoryPeriod { .init(now: now, calendar: calendar) }
+    private var today: Date { period.today }
+    private var accounting: SleepAccounting { .init(records: snapshot.sleeps.map(\.record), now: now, calendar: calendar) }
+    private var end: Date { weekEnd ?? min(selected, period.shift(today, -1)) }
+    private var displayed: Date {
+        switch range {
+        case .day: return selected
+        case .week: return end
+        case .month: return month ?? selected
         }
     }
-        
 
-    // MARK: - Week days
-
-    private var weekDays: [Date] {
-        let today = calendar.startOfDay(for: Date())
-        let weekday = calendar.component(.weekday, from: today)
-        // Pazartesi başlangıç (1=Sun → offset 2, 2=Mon → offset 1 ...)
-        let mondayOffset = (weekday == 1 ? -6 : -(weekday - 2))
-        let monday = calendar.date(byAdding: .day, value: mondayOffset + (currentWeekOffset * 7), to: today)!
-        return (0..<7).map { calendar.date(byAdding: .day, value: $0, to: monday)! }
+    private var changes: some Publisher<Notification, Never> {
+        let names: [Notification.Name] = [.observationProvenanceDidChange, .sleepRecordsDidChange,
+            .dailyWakeRecordsDidChange, .secureDataStoreDidChange, .NSSystemTimeZoneDidChange,
+            .NSCalendarDayChanged, UIApplication.significantTimeChangeNotification,
+            UIApplication.didBecomeActiveNotification, UIApplication.protectedDataDidBecomeAvailableNotification,
+            UIApplication.protectedDataWillBecomeUnavailableNotification, NSLocale.currentLocaleDidChangeNotification]
+        return Publishers.MergeMany(names.map { NotificationCenter.default.publisher(for: $0) })
+            .receive(on: RunLoop.main)
     }
 
-    private var monthYearTitle: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US")
-        formatter.dateFormat = "MMMM yyyy"
-        return formatter.string(from: weekDays[3])
-    }
-
-    // MARK: - Selected day data
-
-    private var selectedDayRecords: [SleepRecord] {
-        SleepAccounting(records: records, now: calculationDate, calendar: calendar).records(on: selectedDate)
-    }
-
-    private var selectedDayNaps: [SleepRecord] {
-        selectedDayRecords.filter { $0.kind != .break }.sorted { $0.date < $1.date }
-    }
-
-    private var selectedDayBreaks: [SleepRecord] {
-        selectedDayRecords.filter { $0.kind == .break }
-    }
-
-    private var accounting: SleepAccounting {
-        SleepAccounting(records: records, now: calculationDate, calendar: calendar)
-    }
-
-    private var selectedDaySubtotal: CompletedRecordedSubtotal { accounting.completedSubtotal(on: selectedDate) }
-
-    private var selectedDayWakePeriods: Int {
-        selectedDayBreaks.count
-    }
-
-    // MARK: - Sleep Timeline
-
-        private var timelineWindowStart: Date {
-            let startOfSelected = calendar.startOfDay(for: selectedDate)
-            return calendar.date(byAdding: .hour, value: -6, to: startOfSelected) ?? startOfSelected
-        }
-
-        private var timelineWindowEnd: Date {
-            calendar.date(byAdding: .hour, value: 24, to: timelineWindowStart) ?? timelineWindowStart
-        }
-
-        private var timelineRecords: [SleepRecord] {
-            records.filter { record in
-                guard record.date < timelineWindowEnd, record.date <= calculationDate else { return false }
-                if let end = record.completedEnd(at: calculationDate) { return end > timelineWindowStart }
-                return record.needsEndReview(at: calculationDate) && record.date >= timelineWindowStart
-            }
-        }
-
-        private var timelineNightSegments: [SleepRecord] { timelineRecords.filter { $0.kind == .nightSleep } }
-        private var timelineNapSegments: [SleepRecord]   { timelineRecords.filter { $0.kind == .dayNap } }
-        private var timelineBreakSegments: [SleepRecord] { timelineRecords.filter { $0.kind == .break } }
-
-        private var timelineWindow: DateInterval {
-            DateInterval(start: timelineWindowStart, end: timelineWindowEnd)
-        }
-
-        private var timelineSubtotal: CompletedRecordedSubtotal { accounting.completedSubtotal(in: timelineWindow) }
-
-        private var timelineNapCount: Int { timelineNapSegments.count }
-
-        private var timelineLongestStretchMinutes: Int? {
-            guard !timelineSubtotal.isIncomplete else { return nil }
-            return accounting.completedIntervals(sleepIDs: Set(timelineRecords.map(\.id)), window: timelineWindow)
-                .map(\.duration).max().map { Int($0 / 60) }
-        }
-
-        private var timelineDateLabel: String {
-            if calendar.isDateInToday(selectedDate) { return "Today, \(shortDay(selectedDate))" }
-            if calendar.isDateInYesterday(selectedDate) { return "Yesterday, \(shortDay(selectedDate))" }
-            return shortDay(selectedDate)
-        }
-
-        private func shortDay(_ date: Date) -> String {
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US")
-            f.dateFormat = "d MMM"
-            return f.string(from: date)
-        }
-
-        private func fraction(for date: Date) -> Double {
-            let total = timelineWindowEnd.timeIntervalSince(timelineWindowStart)
-            guard total > 0 else { return 0 }
-            let clamped = min(max(date, timelineWindowStart), timelineWindowEnd)
-            return clamped.timeIntervalSince(timelineWindowStart) / total
-        }
-
-        /// "now" çizgisi sadece pencere bugünü kapsıyorsa gösterilir
-        private var shouldShowNowLine: Bool {
-            let now = Date()
-            return now >= timelineWindowStart && now <= timelineWindowEnd
-        }
-
-        private var sleepTimelineCard: some View {
-            VStack(alignment: .leading, spacing: 16) {
-
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("SLEEP TIMELINE")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(HistoryColor.purple)
-                            .tracking(0.4)
-
-                        HStack(spacing: 14) {
-                            legendDot(color: HistoryColor.purple, label: "Night sleep")
-                            legendDot(color: HistoryColor.green, label: "Nap")
-                            legendDot(color: HistoryColor.sun.opacity(0.55), label: "Awake")
-                        }
-                    }
-
-                    Spacer()
-
-                    Menu {
-                        Button("Today") {
-                            selectedDate = Date()
-                            referenceDate = Date()
-                        }
-                        Button("Yesterday") {
-                            let date = calendar.date(byAdding: .day, value: -1, to: Date()) ?? Date()
-                            selectedDate = date
-                            referenceDate = date
-                        }
-                        Button("Go back a day") {
-                            let date = calendar.date(byAdding: .day, value: -1, to: selectedDate) ?? selectedDate
-                            selectedDate = date
-                            referenceDate = date
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(timelineDateLabel)
-                                .font(.system(size: 13, weight: .semibold))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .bold))
-                        }
-                        .foregroundStyle(HistoryColor.purple)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(HistoryColor.purple.opacity(0.10)))
-                        .overlay(Capsule().stroke(HistoryColor.purple.opacity(0.14), lineWidth: 1))
-                    }
-                }
-
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    VStack(alignment: .leading, spacing: 10) {
-                        timelineRow(
-                            icon: "moon.stars.fill", iconColor: HistoryColor.purple.opacity(0.72),
-                            segments: timelineNightSegments, barStyle: AnyShapeStyle(
-                                LinearGradient(
-                                    colors: [HistoryColor.purple.opacity(0.72), HistoryColor.purpleDeep.opacity(0.82)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            ),
-                            rowHeight: 34, now: context.date
-                        )
-                        timelineRow(
-                            icon: "sun.max.fill", iconColor: HistoryColor.sun.opacity(0.68),
-                            segments: timelineNapSegments, barStyle: AnyShapeStyle(
-                                LinearGradient(
-                                    colors: [HistoryColor.green.opacity(0.70), HistoryColor.green.opacity(0.86)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            ),
-                            rowHeight: 34, now: context.date
-                        )
-                        timelineRow(
-                            icon: "sun.max", iconColor: HistoryColor.sun.opacity(0.66),
-                            segments: timelineBreakSegments, barStyle: AnyShapeStyle(HistoryColor.sun.opacity(0.42)),
-                            rowHeight: 16, now: context.date
-                        )
-
-                        GeometryReader { geo in
-                            HStack(spacing: 0) {
-                                ForEach(timelineHourLabels, id: \.self) { label in
-                                    Text(label)
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(HistoryColor.muted.opacity(0.82))
-                                        .frame(maxWidth: .infinity)
-                                }
-                            }
-                        }
-                        .frame(height: 14)
-                        .padding(.leading, 30)
-                    }
-                }
-
+    private var historyContent: some View {
+        VStack(spacing: 12) {
+            header
+            ranges
+            switch range {
+            case .day:
                 HStack(spacing: 0) {
-                    timelineStat(icon: "sparkles", iconColor: HistoryColor.purple, label: "Window sleep", value: timelineSubtotal.display, valueColor: HistoryColor.purple)
-                    Divider().frame(height: 30)
-                    timelineStat(icon: nil, iconColor: HistoryColor.green, label: "Naps", value: "\(timelineNapCount)", valueColor: HistoryColor.green)
-                    Divider().frame(height: 30)
-                    timelineStat(icon: nil, iconColor: HistoryColor.purple, label: "Longest stretch", value: timelineLongestStretchMinutes.map(TimeFormat.minutes) ?? "Unavailable", valueColor: HistoryColor.purple)
-                }
-                .padding(.vertical, 12)
-                .padding(.horizontal, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [HistoryColor.purple.opacity(0.08), HistoryColor.sun.opacity(0.06)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                )
-            }
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(HistoryColor.card)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(HistoryColor.stroke, lineWidth: 1))
-            .shadow(color: HistoryColor.purpleDeep.opacity(0.07), radius: 14, x: 0, y: 6)
-        }
-
-        private var timelineHourLabels: [String] {
-            let ticks = 6
-            return (0...ticks).map { i in
-                let date = calendar.date(byAdding: .hour, value: (24 / ticks) * i, to: timelineWindowStart) ?? timelineWindowStart
-                let f = DateFormatter()
-                f.locale = Locale(identifier: "en_US_POSIX")
-                f.dateFormat = "h a"
-                return f.string(from: date)
-            }
-        }
-
-        private func legendDot(color: Color, label: String) -> some View {
-            HStack(spacing: 5) {
-                Circle().fill(color).frame(width: 7, height: 7)
-                Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            }
-        }
-
-        private func timelineRow(
-            icon: String,
-            iconColor: Color,
-            segments: [SleepRecord],
-            barStyle: AnyShapeStyle,
-            rowHeight: CGFloat,
-            now: Date
-        ) -> some View {
-            HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(iconColor)
-                    .frame(width: 20)
-
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: rowHeight / 2.4, style: .continuous)
-                            .fill(HistoryColor.track)
-                            .frame(height: rowHeight)
-
-                        ForEach(segments) { record in
-                            let end = record.completedEnd(at: now)
-                            let isUnconfirmed = end == nil
-                            let observation = record.kind == .break ? "Awake break" : "Sleep"
-                            let startX = fraction(for: record.date) * geo.size.width
-                            let endX = fraction(for: end ?? record.date) * geo.size.width
-                            let width = max(6, endX - startX)
-
-                            Button {
-                                selectedTimelineRecord = record
-                            } label: {
-                                RoundedRectangle(cornerRadius: rowHeight / 2.4, style: .continuous)
-                                    .fill(barStyle)
-                                    .frame(width: width, height: rowHeight)
-                                    .overlay(
-                                        isUnconfirmed
-                                        ? RoundedRectangle(cornerRadius: rowHeight / 2.4, style: .continuous)
-                                            .stroke(HistoryColor.purple.opacity(0.28), lineWidth: 2)
-                                            .padding(-2)
-                                        : nil
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(isUnconfirmed ? "\(observation) start recorded, end unconfirmed" : "\(observation) interval recorded")
-                            .offset(x: startX)
-                        }
-
-                        // Dikey "now" çizgisi — soluk, kesikli
-                        if shouldShowNowLine {
-                            let nowX = fraction(for: now) * geo.size.width
-                            Rectangle()
-                                .fill(HistoryColor.muted.opacity(0.35))
-                                .frame(width: 1, height: rowHeight + 6)
-                                .overlay(
-                                    Rectangle()
-                                        .stroke(style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                                        .foregroundStyle(HistoryColor.muted.opacity(0.5))
-                                )
-                                .offset(x: nowX - 0.5, y: -3)
+                    ForEach(days) { item in
+                        HistoryDateButton(day: item, selected: item.id == selected, today: item.id == today) {
+                            select(item.id)
                         }
                     }
                 }
-                .frame(height: rowHeight)
-            }
-        }
-
-        private func timelineStat(icon: String?, iconColor: Color, label: String, value: String, valueColor: Color = .primary) -> some View {
-            VStack(spacing: 4) {
-                HStack(spacing: 4) {
-                    if let icon {
-                        Image(systemName: icon).font(.system(size: 10, weight: .semibold)).foregroundStyle(iconColor)
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+                    if abs(drag.translation.width) > abs(drag.translation.height) {
+                        select(min(today, period.shift(selected, drag.translation.width < 0 ? 7 : -7)))
                     }
-                    Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(HistoryColor.muted)
+                })
+                .accessibilityAction(named: "Previous week") { select(period.shift(selected, -7)) }
+                .accessibilityAction(named: "Next week") { select(min(today, period.shift(selected, 7))) }
+                if let day = days.first(where: { $0.id == selected }) {
+                    HistoryDayCards(day: day, accounting: accounting, coachFocus: $coachFocus, action: perform)
                 }
-                Text(value)
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(valueColor)
-                    .monospacedDigit()
+            case .week:
+                HistoryWeekCard(days: days, calendar: calendar, end: end, today: today,
+                                navigate: moveWeek, pick: { openPicker(week: true) }, select: select)
+            case .month:
+                HistoryMonthCard(days: days, period: period, date: displayed, navigate: moveMonth, select: select)
             }
-            .frame(maxWidth: .infinity)
+            if range != .day {
+                if let comparison {
+                    HomeCoachInvitation(title: comparison.kind.title,
+                        subtitle: comparison.previous == nil ? "Explore recorded sleep and bedtime patterns." :
+                            "See what changed in sleep and bedtime consistency.") {
+                        guard visible, let request = periodRequest() else { refresh(); return }
+                        coach = .init(request: request, title: comparison.kind.title,
+                                      subtitle: comparison.label(comparison.dates, calendar: calendar))
+                    }
+                    .accessibilityFocused($coachFocus)
+                    .accessibilityIdentifier(range == .week ? "history.week.coach" : "history.month.coach")
+                }
+                HistoryReviewList(items: days.reversed().filter {
+                    range == .week ? $0.sample == nil : $0.status.review
+                }, week: range == .week, select: select)
+            }
         }
-
-        // MARK: - Persist helper (bar tıklama sonrası edit için)
-
-        private func upsertRecord(_ record: SleepRecord) -> Bool {
-            guard SleepRecordPersistence().saveRecording(record) else { return false }
-            loadRecords()
-            return true
-        }
-
-    // MARK: - Yesterday comparison
-
-    private var recordedDeltaFromYesterday: Int? {
-        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: selectedDate),
-              let prior = accounting.completedSubtotal(on: yesterday).comparableMinutes,
-              let selected = selectedDaySubtotal.comparableMinutes else { return nil }
-        return selected - prior
+        .padding(.horizontal, 13).padding(.vertical, 16)
     }
-
-    // MARK: - Week chart data
-
-    struct DailySleep: Identifiable {
-        let id = UUID()
-        let date: Date
-        let label: String
-        let subtotal: CompletedRecordedSubtotal
-    }
-
-    private var weekChartData: [DailySleep] {
-        let dayFormatter = DateFormatter()
-        dayFormatter.locale = Locale(identifier: "en_US")
-        dayFormatter.dateFormat = "EEE"
-        return weekDays.map { day in
-            DailySleep(
-                date: day,
-                label: dayFormatter.string(from: day),
-                subtotal: accounting.completedSubtotal(on: day)
-            )
-        }
-    }
-
-    private var weekSubtotal: CompletedRecordedSubtotal {
-        let ids = Set(records.filter { record in
-            record.kind != .break && weekDays.contains { calendar.isDate(record.date, inSameDayAs: $0) }
-        }.map(\.id))
-        let data = weekChartData.map(\.subtotal)
-        let intervals = accounting.completedIntervals(sleepIDs: ids)
-        guard data.contains(where: { $0.minutes != nil }) else {
-            return .incomplete(nil, reason: data.compactMap(\.unavailableReason).first { $0 != .missing } ?? .missing)
-        }
-        let minutes = Int(intervals.reduce(0.0) { $0 + $1.duration } / 60)
-        return data.contains(where: \.isIncomplete) ? .incomplete(minutes, reason: .incomplete) : .comparable(minutes)
-    }
-
-    private var chartMax: Int {
-        let maxVal = weekChartData.compactMap { $0.subtotal.minutes }.max() ?? 60
-        return max(120, Int(ceil(Double(maxVal) / 60.0)) * 60)
-    }
-
-    private func hasRecords(on day: Date) -> Bool {
-        records.contains { calendar.isDate($0.date, inSameDayAs: day) }
-    }
-
-    private var selectedDayTitle: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US")
-        formatter.dateFormat = "EEEE, MMM d"
-        return formatter.string(from: selectedDate)
-    }
-
-    private var dayMessage: String {
-        switch selectedDaySubtotal.unavailableReason {
-        case .missing: return "No sleep is recorded for this Sleep Day."
-        case .incomplete: return "Recorded sleep is available. Full Sleep Day coverage is unconfirmed."
-        case .unresolved: return "Review the sleep record with an unconfirmed end."
-        case .unresolvedBreak: return "Review the awake break with an unconfirmed end."
-        case .conflict: return "Review the conflicting sleep records."
-        case nil: return "Sleep Day includes naps and night sleep starting on this day."
-        }
-    }
-
-    // MARK: - Body
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-
-                // ── Header ─────────────────────────────
-                headerSection
-                rangePicker
-
-                switch selectedRange {
-                case .day:
-                    sleepTimelineCard
-                case .week, .month, .overview:
-                    comingSoonPlaceholder
-                }
-                // ── Calendar strip ─────────────────────
-                calendarStrip
-
-                // ── Selected day card ──────────────────
-                selectedDayCard
-
-                // ── Stats row ──────────────────────────
-                statsRow
-
-                // ── Today's naps ───────────────────────
-                if !selectedDayNaps.isEmpty {
-                    napsSection
-                }
-
-                // ── Comparison banner ──────────────────
-                if let delta = recordedDeltaFromYesterday {
-                    comparisonBanner(delta: delta)
-                }
-
-                // ── Week overview chart ────────────────
-                weekChartCard
-
-                // ── Tip ────────────────────────────────
-                tipCard
+            // Keep selection in HistoryView, but expose no controls from an inactive tab.
+            if visible { historyContent }
+        }
+        .id(range)
+        .accessibilityIdentifier("history.root")
+        .accessibilityHidden(!visible)
+        .background(HomeColor.stage.ignoresSafeArea())
+        .foregroundStyle(HomeColor.ink)
+        .buttonStyle(.plain)
+        .tint(HomeColor.accent)
+        .onAppear { if visible { refresh() } }
+        .onChange(of: confirmation?.date) { _ in if visible { refresh() } }
+        .onChange(of: visible) { active in
+            if active { refresh() } else { coach = nil }
+        }
+        .onReceive(changes) { _ in
+            if visible { refresh() }
+            else {
+                days = []
+                comparison = nil
+                comparisonProfile = nil
+                snapshot = .init(sleeps: [], wakes: [], storageIsReadable: false)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 32)
-            .accessibilityElement(children: .contain)
-            .accessibilityHidden(!isTabActive)
         }
-        .background(HistoryColor.background)
-        .onAppear { calculationDate = Date(); loadRecords() }
-        .onReceive(nowTimer) { calculationDate = $0 }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in calculationDate = Date() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in calculationDate = Date() }
-        .onReceive(NotificationCenter.default.publisher(for: .sleepRecordsDidChange)
-            .receive(on: RunLoop.main)) { _ in
-            loadRecords()
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+            if visible && range == .day && days.contains(where: { $0.active != nil }) { now = Date(); rebuild() }
         }
-        .sheet(item: $selectedTimelineRecord) { record in
-            if record.kind == .break {
-                if let parent = records.first(where: { $0.id == record.parentNapID && $0.kind != .break }) {
-                    AddBreakView(parent: parent, editingBreak: record,
-                                 existingBreaks: records.filter { $0.parentNapID == parent.id && $0.kind == .break },
-                                 records: records,
-                                 onSave: upsertRecord)
-                } else {
-                    NavigationStack {
-                        Text("The original sleep session is no longer available.")
-                            .padding()
-                            .toolbar {
-                                ToolbarItem(placement: .cancellationAction) {
-                                    Button("Cancel") { selectedTimelineRecord = nil }
-                                }
-                            }
-                    }
-                }
+        .sheet(isPresented: $picker) { datePicker }
+        .sheet(item: $editor, onDismiss: refresh) { destination in router(destination) }
+        .sheet(item: $pause, onDismiss: refresh) { record in
+            if let parent = accounting.records.first(where: { $0.id == record.parentNapID && $0.kind != .break }) {
+                AddBreakView(parent: parent, editingBreak: record,
+                    existingBreaks: accounting.records.filter { $0.parentNapID == parent.id && $0.kind == .break },
+                    records: accounting.records, onSave: save)
             } else {
-                AddRecordView(defaultDate: record.date, editingRecord: record,
-                              vm: AddRecordViewModel(), onSave: upsertRecord)
+                Button("Session unavailable. Close") { pause = nil }
             }
         }
+        .homeCoachSheet(item: $coach, orchestrator: SleepCoachOrchestrator.shared,
+                        onDismiss: { coachFocus = true }) { key in
+            refreshedRequest(key)
+        }
+        .confirmationDialog("This night ends at a linked morning wake", isPresented: Binding(
+            get: { linkedNight != nil }, set: { if !$0 { linkedNight = nil } }
+        ), presenting: linkedNight) { record in
+            Button("Correct linked wake and night end") {
+                guard let wake = days.first(where: { $0.id == selected })?.linkedWake,
+                      let context = MorningWakeCorrectionContext.load(wakeID: wake.id, at: Date(), calendar: calendar),
+                      context.linkedNight?.id == record.id else { error = true; return }
+                editor = .wakeCorrection(.init(context: context))
+            }
+            Button("Edit night sleep") { editor = .addSleep(editing: record, defaultDate: record.date) }
+            Button("Cancel", role: .cancel) { }
+        }
+        .alert("Could not update records", isPresented: $error) {
+            Button("Reload") { refresh() }
+        } message: { Text("Check the latest records and try again.") }
     }
 
-    // MARK: - Header
-
-    private var headerSection: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Sleep History")
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
-                    .foregroundStyle(HistoryColor.ink)
-                    .minimumScaleFactor(0.82)
-
-                Text("Track patterns over time • Every night tells a story")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(HistoryColor.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-            }
-            Spacer()
-
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(HistoryColor.card)
-                    .frame(width: 58, height: 58)
-                    .shadow(color: HistoryColor.purpleDeep.opacity(0.09), radius: 12, x: 0, y: 5)
-                Image(systemName: "calendar.badge.clock")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(HistoryColor.purple)
-            }
-        }
-    }
-    
-    // MARK: Picker View
-    
-    private var rangePicker: some View {
-            HStack(spacing: 4) {
-                ForEach(HistoryRange.allCases, id: \.self) { range in
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            selectedRange = range
-                        }
-                    } label: {
-                        Text(range.rawValue)
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(selectedRange == range ? HistoryColor.purple : HistoryColor.muted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(
-                                Capsule()
-                                    .fill(selectedRange == range ? HistoryColor.purple.opacity(0.10) : Color.clear)
-                                    .shadow(color: selectedRange == range ? HistoryColor.purpleDeep.opacity(0.06) : Color.clear, radius: 8, x: 0, y: 3)
-                            )
-                            .overlay(
-                                Capsule()
-                                    .stroke(selectedRange == range ? HistoryColor.purple.opacity(0.14) : Color.clear, lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(4)
-            .background(Capsule().fill(HistoryColor.card))
-            .overlay(Capsule().stroke(HistoryColor.stroke, lineWidth: 1))
-            .shadow(color: HistoryColor.purpleDeep.opacity(0.05), radius: 10, x: 0, y: 4)
-        }
-
-        private var comingSoonPlaceholder: some View {
-            VStack(spacing: 8) {
-                Image(systemName: "hourglass")
-                    .font(.system(size: 28))
-                    .foregroundStyle(HistoryColor.purple.opacity(0.4))
-                Text("\(selectedRange.rawValue) view coming soon")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HistoryColor.muted)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 40)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(HistoryColor.card)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(HistoryColor.stroke, lineWidth: 1)
-            )
-        }
-
-    // MARK: - Calendar Strip
-
-    private var calendarStrip: some View {
-        VStack(spacing: 12) {
-            // Month navigation
-            HStack {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        currentWeekOffset -= 1
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 32, height: 32)
-                }
-
-                Spacer()
-
-                Text(monthYearTitle)
-                    .font(.headline)
-
-                Spacer()
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        currentWeekOffset += 1
-                    }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 32, height: 32)
-                }
-            }
-
-            // Day names
-            HStack(spacing: 0) {
-                ForEach(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], id: \.self) { d in
-                    Text(d)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-
-            // Day numbers
-            HStack(spacing: 0) {
-                ForEach(weekDays, id: \.self) { day in
-                    let isSelected = calendar.isDate(day, inSameDayAs: selectedDate)
-                    let isToday = calendar.isDateInToday(day)
-                    let hasDot = hasRecords(on: day)
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            selectedDate = day
-                            referenceDate = day
-                        }
-                    } label: {
-                        VStack(spacing: 4) {
-                            ZStack {
-                                Circle()
-                                    .fill(isSelected ? Color.orange : Color.clear)
-                                    .frame(width: 38, height: 38)
-
-                                Text("\(calendar.component(.day, from: day))")
-                                    .font(.system(size: 16, weight: isSelected || isToday ? .bold : .regular))
-                                    .foregroundStyle(isSelected ? .white : (isToday ? .orange : .primary))
-                            }
-
-                            // Dot — record var mı
-                            Circle()
-                                .fill(hasDot ? (isSelected ? Color.white.opacity(0.8) : Color.orange) : Color.clear)
-                                .frame(width: 5, height: 5)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.systemBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.primary.opacity(0.05), lineWidth: 1)
-        )
+    private var header: some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            Text("History").homeFont(28, weight: .bold).foregroundStyle(HomeColor.heading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { openPicker(week: false) } label: {
+                HStack(spacing: 6) {
+                    HistoryArt("HomeSleepOverview", 30)
+                    Text(displayed, format: .dateTime.month(.wide).year()).homeFont(14, weight: .semibold)
+                    Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(HomeColor.accent)
+                }.frame(minHeight: 44)
+            }.accessibilityIdentifier("history.picker")
+        }.padding(.horizontal, 6)
     }
 
-    // MARK: - Selected Day Card
-
-    private var selectedDayCard: some View {
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color.orange.opacity(0.08), Color.indigo.opacity(0.06)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-
-            Text("🌙")
-                .font(.system(size: 70))
-                .opacity(0.20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                .padding(.trailing, 12)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text(selectedDayTitle)
-                        .font(.title3.weight(.bold))
-                    Image(systemName: "heart")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.orange)
-                }
-
-                Text(dayMessage)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(18)
-        }
-        .frame(maxWidth: .infinity, minHeight: 100)
-    }
-
-    // MARK: - Stats Row
-
-    private var statsRow: some View {
+    private var ranges: some View {
         HStack(spacing: 0) {
-            statCell(
-                icon: "moon.fill",
-                iconColor: .indigo,
-                iconBg: Color.indigo.opacity(0.12),
-                label: "Sleep Day",
-                value: selectedDaySubtotal.display
-            )
-            Divider().frame(height: 44)
-            statCell(
-                icon: "sun.max.fill",
-                iconColor: .orange,
-                iconBg: Color.orange.opacity(0.12),
-                label: "Sessions",
-                value: selectedDayNaps.isEmpty ? "–" : "\(selectedDayNaps.count) nap\(selectedDayNaps.count > 1 ? "s" : "")"
-            )
-            Divider().frame(height: 44)
-            statCell(
-                icon: "heart",
-                iconColor: .pink,
-                iconBg: Color.pink.opacity(0.10),
-                label: "Wake Periods",
-                value: selectedDayWakePeriods == 0 ? "–" : "\(selectedDayWakePeriods) times"
-            )
-        }
-        .padding(.vertical, 14)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.systemBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.primary.opacity(0.05), lineWidth: 1)
-        )
-    }
-
-    private func statCell(icon: String, iconColor: Color, iconBg: Color,
-                          label: String, value: String) -> some View {
-        VStack(spacing: 6) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(iconBg)
-                    .frame(width: 28, height: 28)
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(iconColor)
-            }
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(iconColor)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    // MARK: - Naps Section
-
-    private var napsSection: some View {
-        VStack(spacing: 0) {
-            ForEach(selectedDayNaps) { nap in
-                let napBreaks = selectedDayBreaks.filter { $0.parentNapID == nap.id }.sorted { $0.date < $1.date }
-                let napEnd = nap.completedEnd(at: calculationDate)
-                let net = accounting.completedMinutes(sleepIDs: [nap.id])
-
-                VStack(spacing: 0) {
-                    // Nap row
-                    HStack(spacing: 12) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.orange.opacity(0.15))
-                                .frame(width: 36, height: 36)
-                            Image(systemName: nap.kind.icon)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.orange)
-                        }
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(nap.kind == .nightSleep ? "Night Sleep" : "Day Nap")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.indigo)
-                            Text(TimeFormat.ampm(nap.date) + (napEnd.map { " – \(TimeFormat.ampm($0))" } ?? " · End unconfirmed"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-
-                        Spacer()
-
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(net.map(TimeFormat.minutes) ?? "–")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(.indigo)
-                            Text(net == nil ? "Net sleep unknown" : "Net Sleep")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-
-                    // Wake periods
-                    if !napBreaks.isEmpty {
-                        Divider().padding(.leading, 62)
-
-                        HStack(spacing: 12) {
-                            ZStack {
-                                Circle()
-                                    .fill(Color.indigo.opacity(0.10))
-                                    .frame(width: 36, height: 36)
-                                Image(systemName: "eye.fill")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.indigo)
+            ForEach(Range.allCases, id: \.self) { item in
+                Button {
+                    range = item
+                    rebuild()
+                } label: {
+                    Text(LocalizedStringKey(item.rawValue))
+                        .homeFont(14, weight: range == item ? .semibold : .medium)
+                        .foregroundStyle(range == item ? HomeColor.accent : HomeColor.muted)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background {
+                            if range == item {
+                                RoundedRectangle(cornerRadius: 13).fill(HomeColor.card)
+                                    .shadow(color: HomeColor.shadow, radius: 3, y: 1)
                             }
-
-                            Text("Wake Periods")
-                                .font(.subheadline)
-                                .foregroundStyle(.primary)
-
-                            Spacer()
-
-                            VStack(alignment: .trailing, spacing: 3) {
-                                ForEach(napBreaks) { br in
-                                    HStack(spacing: 8) {
-                                        Text(TimeFormat.ampm(br.date))
-                                            .monospacedDigit()
-                                        Text(br.completedEnd(at: calculationDate)
-                                            .map { TimeFormat.minutes(Int($0.timeIntervalSince(br.date) / 60)) } ?? "End unconfirmed")
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 9))
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                    }
-                }
-
-                if nap.id != selectedDayNaps.last?.id {
-                    Divider().padding(.leading, 62)
-                }
+                        }.padding(.vertical, 4).contentShape(Rectangle())
+                }.accessibilityIdentifier("history.range." + item.rawValue.lowercased())
+                    .accessibilityAddTraits(range == item ? .isSelected : [])
             }
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.systemBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.primary.opacity(0.05), lineWidth: 1)
-        )
+        }.padding(.horizontal, 4).background(HomeColor.track.opacity(0.7), in: RoundedRectangle(cornerRadius: 16))
     }
 
-    // MARK: - Comparison Banner
-
-    private func comparisonBanner(delta: Int) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: delta >= 0 ? "arrow.up.right" : "arrow.down.right")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(delta >= 0 ? .orange : .indigo)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Compared to yesterday")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text(delta == 0
-                     ? "Same as yesterday"
-                     : "\(delta > 0 ? "+" : "")\(TimeFormat.minutes(abs(delta))) \(delta > 0 ? "more" : "less") sleep")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(delta >= 0 ? .orange : .indigo)
-            }
-
-            Spacer()
-
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.orange.opacity(0.07))
-        )
+    private func openPicker(week: Bool) {
+        pickingWeek = week
+        picked = displayed
+        picker = true
     }
 
-    // MARK: - Week Chart
-
-    private var weekChartCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Week Overview")
-                    .font(.headline.weight(.semibold))
-                Spacer()
-                Text("Recorded sleep")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(weekSubtotal.display)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.indigo)
+    private var datePicker: some View {
+        NavigationStack {
+            ScrollView {
+                DatePicker("Date", selection: $picked, in: ...now, displayedComponents: .date)
+                    .datePickerStyle(.graphical).padding()
+                Button("Today") { picker = false; select(today) }.frame(minHeight: 44)
+                    .accessibilityIdentifier("history.today")
             }
-
-            Chart(weekChartData) { item in
-                let isSelected = calendar.isDate(item.date, inSameDayAs: selectedDate)
-
-                BarMark(
-                    x: .value("Day", item.label),
-                    y: .value("Min", animateChart ? (item.subtotal.minutes ?? 0) : 0)
-                )
-                .cornerRadius(8)
-                .foregroundStyle(
-                    isSelected
-                    ? AnyShapeStyle(Color.orange)
-                    : AnyShapeStyle(Color.indigo.opacity(0.20))
-                )
-                .annotation(position: .bottom) {
-                    VStack(spacing: 1) {
-                        if let minutes = item.subtotal.minutes {
-                            Text(TimeFormat.minutes(minutes))
-                                .accessibilityLabel(item.subtotal.display)
-                                .font(.system(size: 9, weight: isSelected ? .bold : .regular))
-                                .foregroundStyle(isSelected ? .orange : .secondary)
-                        } else {
-                            Text("–")
-                                .font(.system(size: 9))
-                                .foregroundStyle(.secondary.opacity(0.4))
-                        }
+            .navigationTitle(pickingWeek ? "Week ending" : "Select date")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picker = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        picker = false
+                        if pickingWeek { weekEnd = calendar.startOfDay(for: picked); rebuild() }
+                        else { select(picked) }
                     }
                 }
             }
-            .chartYScale(domain: 0...chartMax)
-            .chartYAxis {
-                AxisMarks(values: [0, chartMax / 2, chartMax]) { value in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                        .foregroundStyle(Color.primary.opacity(0.07))
-                    AxisValueLabel {
-                        if let m = value.as(Int.self) {
-                            Text("\(m / 60)h")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+        }
+    }
+
+    private func moveWeek(_ step: Int) {
+        weekEnd = min(today, period.shift(end, step * 7))
+        rebuild()
+    }
+
+    private func moveMonth(_ step: Int) {
+        guard let first = calendar.dateInterval(of: .month, for: displayed)?.start,
+              let date = calendar.date(byAdding: .month, value: step, to: first), date <= today else { return }
+        month = date
+        rebuild()
+    }
+
+    private func select(_ date: Date) {
+        let normalized = calendar.startOfDay(for: date)
+        guard normalized <= today else { return }
+        if range == .week && period.seven(ending: end).contains(normalized) { weekEnd = end }
+        else if !period.seven(ending: end).contains(normalized) { weekEnd = nil }
+        if !calendar.isDate(month ?? selected, equalTo: normalized, toGranularity: .month) { month = nil }
+        if range != .day || !days.contains(where: { $0.id == normalized }) {
+            stripEnd = nil
+        } else {
+            stripEnd = normalized == today ? nil : days.last?.id
+        }
+        selected = normalized
+        range = .day
+        rebuild()
+    }
+
+    private func refresh() {
+        let current = Calendar.current
+        let reference = Date()
+        let newToday = current.startOfDay(for: reference)
+        func remap(_ date: Date) -> Date {
+            let parts = calendar.dateComponents([.year, .month, .day], from: date)
+            return min(newToday, current.date(from: parts) ?? current.startOfDay(for: date))
+        }
+        selected = selected == today ? newToday : remap(selected)
+        stripEnd = stripEnd.map(remap)
+        month = month.map(remap)
+        weekEnd = weekEnd.map(remap)
+        calendar = current
+        now = reference
+        snapshot = TrustedObservationAdapter(defaults: SecureDataStore.shared).snapshot(calendar: current)
+        rebuild()
+        if let coach, refreshedRequest(coach.request.key)?.key != coach.request.key { self.coach = nil }
+    }
+
+    private func rebuild() {
+        let dates: [Date]
+        switch range {
+        case .day: dates = period.seven(ending: stripEnd ?? min(today, period.shift(selected, 1)))
+        case .week: dates = period.seven(ending: end)
+        case .month: dates = period.month(displayed).filter { $0 <= today }
+        }
+        let engine = accounting
+        let assessment = SleepStateCalculator.assess(records: engine.records, wakes: snapshot.wakes.map(\.record),
+            evaluation: .init(now: now, calendar: calendar, routine: .load(defaults: SecureDataStore.shared),
+                              confirmation: confirmation, instant: .now))
+        let active = assessment.active.flatMap { $0.elapsed == nil ? nil : $0.record.id }
+        days = dates.map { HistoryDay(day: $0, snapshot: snapshot, accounting: engine, activeID: active) }
+        comparison = nil
+        comparisonProfile = nil
+        if range != .day && visible && snapshot.storageIsReadable {
+            let profile = ScopedSleepGuidance.Profile(SecureDataStore.shared)
+            comparison = HistoryComparison(kind: range == .week ? .week : .month, days: days,
+                evidence: snapshot, accounting: engine, birthDate: profile.birthDate)
+            comparisonProfile = profile
+        }
+    }
+
+    private func refreshedRequest(_ key: ScopedSleepGuidance.Key) -> ScopedSleepGuidance.Request? {
+        guard visible, key.calendar == calendar else { return nil }
+        if case .period = key.scope { return periodRequest() }
+        return request(day: key.day, calendar: key.calendar)
+    }
+
+    private func periodRequest() -> ScopedSleepGuidance.Request? {
+        guard let comparison, let profile = comparisonProfile, visible else { return nil }
+        let store = SecureDataStore.shared
+        // Keep the comparison bound to the exact snapshot that produced the visible chart.
+        // The orchestrator checks this revision again before returning a cached interpretation.
+        guard profile == ScopedSleepGuidance.Profile(store) else { return nil }
+        let evaluation = SleepEvaluation(now: now, calendar: calendar, routine: .load(defaults: store))
+        let plan = HomePlanPresentation(evidence: snapshot, evaluation: evaluation, selectedDay: comparison.dates.upperBound)
+        return .init(plan: plan, evidence: snapshot, profile: profile, comparison: comparison)
+    }
+
+    private func perform(_ action: HistoryAction) {
+        guard visible, selected <= today else { return }
+        let target = SleepListView.SelectedDay(day: selected, calendar: calendar)
+        switch action {
+        case .details: editor = .dayDetail(target)
+        case .nap: editor = selected == today ? .addSleep(editing: nil, defaultDate: now) : .addHistoricalSleep(target)
+        case .night: editor = selected == today ? .addNightSleep(defaultDate: now) : .backfillNight(day: selected, calendar: calendar)
+        case .wake:
+            if let wake = DailyWakeRecord.uniqueObservation(in: snapshot.wakes.map(\.record), on: selected, at: now, calendar: calendar) {
+                guard let context = MorningWakeCorrectionContext.load(wakeID: wake.id, at: Date(), calendar: calendar),
+                      calendar.isDate(context.day, inSameDayAs: selected) else { error = true; return }
+                editor = selected < today && !context.requiresPairedConfirmation
+                    ? .historicalWake(target) : .wakeCorrection(.init(context: context))
+            } else if selected < today {
+                editor = .historicalWake(target)
+            } else {
+                let context = HomePlanPresentation(evidence: snapshot, evaluation: .current(confirmation: confirmation), selectedDay: selected)
+                editor = .wakeTime(association: context.assessment.reminderNight.map {
+                    AssociatedHomeWake(night: $0, morning: selected, calendar: calendar)
+                })
+            }
+        case .edit(let record):
+            if record.kind == .break { pause = record }
+            else if record.kind == .nightSleep && days.first(where: { $0.id == selected })?.linkedWake != nil {
+                linkedNight = record
+            } else if record.isOngoing {
+                editor = .endSleep(parent: record, review: days.first(where: { $0.id == selected })?.active?.id != record.id)
+            } else { editor = .addSleep(editing: record, defaultDate: record.date) }
+        case .coach:
+            coach = .init(request: request(day: selected, calendar: calendar),
+                          title: String(localized: "About this day"), subtitle: selected.formatted(date: .complete, time: .omitted))
+        }
+    }
+
+    private func request(day: Date, calendar: Calendar) -> ScopedSleepGuidance.Request {
+        let store = SecureDataStore.shared
+        let evidence = TrustedObservationAdapter(defaults: store).snapshot(calendar: calendar)
+        let evaluation = SleepEvaluation(now: Date(), calendar: calendar, routine: .load(defaults: store))
+        return .init(plan: HomePlanPresentation(evidence: evidence, evaluation: evaluation, selectedDay: day),
+                     evidence: evidence, profile: .init(store))
+    }
+
+    private func save(_ record: SleepRecord) -> Bool {
+        let saved = persist(record)
+        if saved { refresh() }
+        return saved
+    }
+
+    private func persist(_ record: SleepRecord) -> Bool {
+        ObservationStorage.lock.lock()
+        defer { ObservationStorage.lock.unlock() }
+        let current = TrustedObservationAdapter(defaults: SecureDataStore.shared)
+            .snapshot(includeDaytime: false, calendar: calendar)
+        let time = Date()
+        guard current.storageIsReadable,
+              HistoryEdit.fits(record, records: current.sleeps.map(\.record), now: time) else { return false }
+        return SleepRecordPersistence().saveRecording(record, now: time)
+    }
+
+    private func router(_ sheet: SleepListView.ActiveSheet) -> some View {
+        SleepListSheetRouter(sheet: sheet, records: accounting.records, todayWakeTime: nil, defaultWakeTime: now,
+            onRecordUpsert: save, onNightCompletion: { record in
+                ObservationStorage.lock.lock()
+                defer { ObservationStorage.lock.unlock() }
+                let time = Date()
+                guard HistoryEdit.fits(record, records: SleepRecordPersistence().load() ?? [], now: time) else {
+                    return .init(state: .overlappingSleep, sleepPersisted: false, wakePersisted: false, evidencePublished: false)
                 }
-            }
-            .chartXAxis {
-                AxisMarks { _ in AxisValueLabel().font(.caption2) }
-            }
-            .frame(height: 160)
-            .onAppear {
-                animateChart = false
-                withAnimation(.easeOut(duration: 0.7)) { animateChart = true }
-            }
-            .onChange(of: selectedDate) { _ in
-                animateChart = false
-                withAnimation(.easeOut(duration: 0.5)) { animateChart = true }
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.systemBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.primary.opacity(0.05), lineWidth: 1)
-        )
+                return NightSleepCompletion(submitted: record, now: Date(), calendar: record.recordingCalendar ?? .current,
+                    sleepPersistence: .init(), wakePersistence: .init()).execute()
+            }, onBackfilledNight: { record, link in
+                BackfilledNightRecording(submitted: record, now: Date(), sleepPersistence: .init(),
+                                         wakePersistence: .init()).execute(linkMorningWake: link)
+            }, onBreakSaved: save, onDeleteRecords: { ids in
+                if !SleepRecordPersistence().delete(ids: ids) { error = true }
+                refresh()
+            }, onWakeTimeSave: { time, capture, operation, cal in
+                let result = SleepWakeTimeWorkflow(selectedWakeTime: time, now: Date(), calendar: cal,
+                    wakeRecords: snapshot.wakes.map(\.record), sleepRecords: accounting.records,
+                    wakePersistence: .init(), sleepPersistence: .init(), capture: capture, homeOperation: operation).execute()
+                if let message = result.historicalRecovery?.message ?? result.homeError { return message }
+                guard result.wakePersistenceSucceeded && result.evidencePublicationSucceeded &&
+                    (result.closedNightRecord == nil || result.sleepPersistenceSucceeded) else {
+                    return "Saving did not finish. Review your wake time and try again."
+                }
+                return nil
+            }, onWakeCorrectionSave: { draft, time, confirmation in
+                draft.submit(time, confirmation: confirmation, at: Date(), calendar: .current)
+            }, onHistoricalWakeSaved: { _, _ in refresh() })
     }
-
-    // MARK: - Tip Card
-
-    private var tipCard: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(Color.orange.opacity(0.15))
-                    .frame(width: 36, height: 36)
-                Image(systemName: "lightbulb.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.orange)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Tip")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.orange)
-                Text("Naps between 11 AM – 1 PM tend to be longer and more refreshing for \(babyName).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            Text("🤍")
-                .font(.system(size: 32))
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.orange.opacity(0.06))
-        )
-    }
-}
-
-private enum HistoryColor {
-    static let background = Color(.systemGroupedBackground)
-    static let card = Color(.systemBackground)
-    static let ink = Color(red: 0.11, green: 0.09, blue: 0.20)
-    static let muted = Color(red: 0.49, green: 0.47, blue: 0.58)
-    static let purple = Color(red: 0.47, green: 0.38, blue: 0.94)
-    static let purpleDeep = Color(red: 0.28, green: 0.22, blue: 0.67)
-    static let green = Color(red: 0.20, green: 0.70, blue: 0.50)
-    static let sun = Color(red: 1.0, green: 0.72, blue: 0.32)
-    static let stroke = Color(red: 0.47, green: 0.38, blue: 0.94).opacity(0.14)
-    static let track = Color(red: 0.96, green: 0.94, blue: 1.0).opacity(0.72)
 }

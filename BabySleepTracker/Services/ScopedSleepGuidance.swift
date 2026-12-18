@@ -16,6 +16,7 @@ struct ScopedSleepGuidance {
     enum Scope: Equatable {
         case sleep(eventID: String)
         case day
+        case period(HistoryComparison)
     }
 
     // Sensitive local context only. Never logged, persisted or sent to the cloud.
@@ -47,6 +48,15 @@ struct ScopedSleepGuidance {
             hasLinkedWake = event?.recordID.map { id in
                 evidence.wakes.contains { $0.completedNightID == id && $0.source == .verifiedObservation }
             } ?? false
+        }
+
+        init(plan: HomePlanPresentation, evidence: LearningEvidenceSnapshot, profile: Profile,
+             comparison: HistoryComparison) {
+            key = Key(profile: profile, day: plan.day, calendar: plan.calendar, scope: .period(comparison),
+                      evidence: Self.revision(evidence), forecast: plan.forecast, currentEvent: nil, overview: nil)
+            self.plan = plan
+            event = nil
+            hasLinkedWake = false
         }
 
         static func revision(_ evidence: LearningEvidenceSnapshot) -> String {
@@ -130,6 +140,15 @@ extension ScopedSleepGuidance.Request {
     }
 
     var summary: ScopedSleepGuidance.Summary {
+        if case .period(let comparison) = key.scope {
+            let prior = comparison.label(comparison.previousDates, calendar: key.calendar)
+            let detail = comparison.previous.map {
+                "Previously \(TimeFormat.minutes($0.total)) per day · \($0.count) days"
+            }
+            return Summary(label: "Recorded sleep per day · \(comparison.current.count) days",
+                           value: .duration(comparison.current.total), detail: detail,
+                           basis: "Earlier period: \(prior). Only measurable recorded days are included. Missing entries may affect these averages.")
+        }
         guard let event else { return daySummary }
         switch event.state {
         case .expected:
@@ -219,6 +238,9 @@ extension InsightAgentProtocol {
     func scopedGuidance(for request: ScopedSleepGuidance.Request) -> ScopedSleepGuidance.Result {
         let plan = request.plan
         guard plan.readable else { return .unavailable }
+        if case .period(let comparison) = request.key.scope {
+            return .guidance(interpretation: comparison.interpretation, nextStep: comparison.nextStep)
+        }
         guard let event = request.event else { return dayGuidance(plan.overview) }
         if event.recordID == nil, plan.isMissingNightContext(.event(event.id)) {
             let context: String
