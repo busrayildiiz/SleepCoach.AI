@@ -31,12 +31,6 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         app.launchEnvironment["DAYTIME_COVERAGE_UI_TESTS"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        app.buttons["History"].tap()
-        app.buttons["Week"].tap()
-        let weekView = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ OR label == %@", "history.week.period", "Week view coming soon"
-        )).firstMatch
-        XCTAssertTrue(weekView.waitForExistence(timeout: 5))
         app.buttons["Settings"].tap()
 
         let lightDeviceSequence: [(String, Bool)] = [
@@ -65,6 +59,17 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         try selectAppearance("Dark", dark: true, in: app)
         setDeviceAppearance(.light, in: app)
         try assertAppearance(dark: true, in: app, step: "Explicit Dark after device switches to Light")
+
+        // Check tab state across in-app theme changes after the last visit to iOS Settings.
+        app.buttons["History"].tap()
+        app.buttons["Week"].tap()
+        let weekView = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "history.week.period", "Week view coming soon"
+        )).firstMatch
+        XCTAssertTrue(weekView.waitForExistence(timeout: 5))
+        app.buttons["Settings"].tap()
+        try selectAppearance("Light", dark: false, in: app)
+        try selectAppearance("Dark", dark: true, in: app)
 
         app.buttons["Home"].tap()
         try assertAppearance(dark: true, in: app, step: "Home after selecting Dark on a Light device")
