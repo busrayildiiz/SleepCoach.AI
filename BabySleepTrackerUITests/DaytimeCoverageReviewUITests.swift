@@ -138,20 +138,27 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         // On iOS 18.5 the XCTest appearance setter can report Dark while UIKit's scene is Light.
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.activate()
-        let display = settings.navigationBars["Display & Brightness"]
-        if !display.exists {
-            let row = settings.staticTexts["Display & Brightness"]
+        let developer = settings.navigationBars["Developer"]
+        if !developer.exists {
+            let row = settings.buttons["com.apple.settings.developer"]
             for _ in 0..<6 where !row.isHittable {
                 settings.swipeUp()
             }
             XCTAssertTrue(row.isHittable, settings.debugDescription)
             row.tap()
-            XCTAssertTrue(display.waitForExistence(timeout: 5), settings.debugDescription)
+            XCTAssertTrue(developer.waitForExistence(timeout: 5), settings.debugDescription)
         }
         let label = appearance == .dark ? "Dark" : "Light"
-        let option = settings.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
-        XCTAssertTrue(option.waitForExistence(timeout: 5), settings.debugDescription)
-        option.tap()
+        let darkAppearance = settings.switches["Dark Appearance"]
+        XCTAssertTrue(darkAppearance.waitForExistence(timeout: 5), settings.debugDescription)
+        let expectedValue = appearance == .dark ? "1" : "0"
+        if darkAppearance.value as? String != expectedValue {
+            darkAppearance.tap()
+        }
+        let applied = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", expectedValue), object: darkAppearance
+        )
+        assertAppearanceStepCompletes(applied, in: settings, step: "Simulator Dark Appearance switch")
 
         app.activate()
         let scroll = app.scrollViews["settings.scroll"]
