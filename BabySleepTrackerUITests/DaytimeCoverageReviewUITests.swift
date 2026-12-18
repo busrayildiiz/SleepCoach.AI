@@ -33,7 +33,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         app.launch()
         app.buttons["History"].tap()
         app.buttons["Week"].tap()
-        let weekView = app.staticTexts["Week view coming soon"]
+        let weekView = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "history.week.period", "Week view coming soon"
+        )).firstMatch
         XCTAssertTrue(weekView.waitForExistence(timeout: 5))
         app.buttons["Settings"].tap()
 
@@ -137,7 +139,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
         // On iOS 18.5 the XCTest appearance setter can report Dark while UIKit's scene is Light.
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        settings.activate()
+        settings.launch()
         let developer = settings.navigationBars["Developer"]
         if !developer.exists {
             let row = settings.buttons["com.apple.settings.developer"]
