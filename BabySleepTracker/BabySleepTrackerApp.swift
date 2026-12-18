@@ -1,9 +1,8 @@
 import SwiftUI
+import UIKit
 
 @main
 struct BabySleepTrackerApp: App {
-    @AppStorage("appAppearance") private var appAppearance: String = "system"
-
     init() {
         #if DEBUG && targetEnvironment(simulator)
         // Explicit opt-in only in the UI-test runner's simulator app container.
@@ -49,16 +48,62 @@ struct BabySleepTrackerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .preferredColorScheme(colorScheme)
+            AppearanceRootView()
         }
     }
+}
 
-    private var colorScheme: ColorScheme? {
+private struct AppearanceRootView: View {
+    @AppStorage("appAppearance") private var appAppearance: String = "system"
+
+    var body: some View {
+        RootView()
+            .background {
+                WindowAppearance(style: interfaceStyle)
+                    .frame(width: 0, height: 0)
+            }
+    }
+
+    private var interfaceStyle: UIUserInterfaceStyle {
         switch appAppearance {
         case "light": return .light
         case "dark":  return .dark
-        default:      return nil // sistem ayarına uy
+        default:      return .unspecified
+        }
+    }
+}
+
+private struct WindowAppearance: UIViewRepresentable {
+    let style: UIUserInterfaceStyle
+
+    func makeUIView(context: Context) -> AppearanceView {
+        let view = AppearanceView()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.style = style
+        return view
+    }
+
+    func updateUIView(_ uiView: AppearanceView, context: Context) {
+        uiView.style = style
+    }
+
+    final class AppearanceView: UIView {
+        var style: UIUserInterfaceStyle = .unspecified {
+            didSet { applyStyle() }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyStyle()
+        }
+
+        private func applyStyle() {
+            guard let window,
+                  window.overrideUserInterfaceStyle != style else {
+                return
+            }
+            window.overrideUserInterfaceStyle = style
         }
     }
 }
