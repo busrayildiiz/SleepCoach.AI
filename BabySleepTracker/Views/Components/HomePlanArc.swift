@@ -11,6 +11,7 @@ struct HomePlanArc: View {
 
     var body: some View {
         let layout = HomePlanArcLayout(plan: plan)
+        let useEventList = dynamicType.isAccessibilitySize && !plan.isEmptyDay
         let ranges = layout.markers.compactMap(\.segment)
         let prediction = plan.nextNap?.start.flatMap { layout.fraction(at: $0) }
             .flatMap { (0.16...0.84).contains($0) ? $0 : nil }
@@ -26,18 +27,25 @@ struct HomePlanArc: View {
                     markers(layout, ranges: ranges, geometry: geometry, prediction: prediction)
                 }
             } summary: {
+                if useEventList {
+                    VStack(spacing: 6) {
+                        ForEach(plan.events) { event in flowEvent(event) }
+                    }
+                }
                 focus
             } endpoint: { sun in
-                endpoint(sun ? plan.wake : plan.bedtime)
+                if !useEventList {
+                    endpoint(sun ? plan.wake : plan.bedtime)
+                }
             }
             .buttonStyle(.plain)
             .foregroundStyle(HomeColor.ink)
 
-            if dynamicType >= .xxLarge {
+            if dynamicType >= .xxLarge && !useEventList {
                 ForEach(plan.events.filter { $0.id != plan.wake.id && $0.id != plan.bedtime.id }) { event in
                     flowEvent(event)
                 }
-            } else if let next = plan.nextNap, prediction == nil {
+            } else if !useEventList, let next = plan.nextNap, prediction == nil {
                 flowEvent(next)
             }
             if plan.isEmptyHistoricalDay {
