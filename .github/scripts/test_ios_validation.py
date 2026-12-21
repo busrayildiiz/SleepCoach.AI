@@ -196,26 +196,33 @@ print("xcodebuild completed", flush=True)
 
     def test_appearance_driver_confirms_only_verified_changes_on_the_pinned_simulator(self):
         self.fake_command("xcrun", """
+from pathlib import Path
 import sys
 
 assert sys.argv[1:5] == ['simctl', 'ui', 'appearance-simulator', 'appearance']
+state = Path(__file__).with_suffix('.appearance')
 if len(sys.argv) == 5:
-    print('dark')
+    print(state.read_text() if state.exists() else 'light')
 else:
-    assert sys.argv[5] in ('dark', 'light')
+    requested = sys.argv[5]
+    with Path(__file__).with_suffix('.changes').open('a') as changes:
+        print(requested, file=changes)
+    if requested == 'dark':
+        state.write_text('dark')
 """)
         result = subprocess.run(self.build_command("""
 import os
 import socket
 
 address = ('127.0.0.1', int(os.environ['TEST_RUNNER_APPEARANCE_HOST_PORT']))
-for request, expected in [(b'D', b'D'), (b'L', b''), (b'?', b'')]:
+for request, expected in [(b'L', b'L'), (b'D', b'D'), (b'D', b'D'), (b'L', b''), (b'?', b'')]:
     with socket.create_connection(address, timeout=3) as connection:
         connection.sendall(request)
         assert connection.recv(1) == expected
 """, appearance_simulator="appearance-simulator"),
             env=self.env, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.runner_temp / "xcrun.changes").read_text().splitlines(), ["dark", "light"])
 
     def test_xcodebuild_failure_is_preserved(self):
         result = self.run_build('import sys; print("test failure"); sys.exit(65)')

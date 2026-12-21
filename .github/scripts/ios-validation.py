@@ -180,12 +180,15 @@ class SimulatorAppearanceRequest(socketserver.BaseRequestHandler):
             return
         command = ["xcrun", "simctl", "ui", self.server.simulator_udid, "appearance"]
         try:
-            subprocess.run([*command, appearance], check=True, timeout=5)
-            actual = subprocess.check_output(command, text=True, timeout=5).strip().lower()
+            previous = subprocess.check_output(command, text=True, timeout=5).strip().lower()
+            actual = previous
+            if previous != appearance:
+                subprocess.run([*command, appearance], check=True, timeout=5)
+                actual = subprocess.check_output(command, text=True, timeout=5).strip().lower()
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             print(f"Simulator appearance request failed: {error}", flush=True)
             return
-        print(f"Simulator appearance requested={appearance} actual={actual}", flush=True)
+        print(f"Simulator appearance requested={appearance} actual={actual} previous={previous}", flush=True)
         if actual == appearance:
             self.request.sendall(request)
 
