@@ -93,7 +93,23 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         assertAppearanceStepCompletes(sheetDismissed, in: app, step: "Data handling sheet dismissal")
 
         device.press(.home)
+        let backgroundStates = [XCUIApplication.State.runningBackground.rawValue,
+                                XCUIApplication.State.runningBackgroundSuspended.rawValue]
+        let suspended = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "state IN %@", backgroundStates as NSArray), object: app
+        )
+        assertAppearanceStepCompletes(suspended, in: app, step: "Application entered background", timeout: 10)
         app.activate()
+        let settingsTab = app.buttons["Settings"]
+        let appReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: settingsTab
+        )
+        assertAppearanceStepCompletes(appReady, in: app, step: "Tab bar readiness after foregrounding")
+        XCTAssertFalse(app.otherElements["privacy.windowCover"].exists)
+        try assertAppearance(dark: true, in: app, step: "App after foregrounding", checkTabBar: true)
+
+        // The privacy lifecycle can remount ContentView, which opens on Home.
+        settingsTab.tap()
         let settingsReady = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND hittable == true"),
             object: app.scrollViews["settings.scroll"]
@@ -117,8 +133,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
     private func assertAppearanceStepCompletes(_ expectation: XCTNSPredicateExpectation,
                                                in app: XCUIApplication, step: String,
+                                               timeout: TimeInterval = 5,
                                                file: StaticString = #filePath, line: UInt = #line) {
-        let result = XCTWaiter.wait(for: [expectation], timeout: 5)
+        let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
         guard result != .completed else { return }
 
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -131,7 +148,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         hierarchy.lifetime = .keepAlways
         add(hierarchy)
 
-        XCTFail("\(step) did not complete within 5 seconds (\(result)).", file: file, line: line)
+        XCTFail("\(step) did not complete within \(timeout) seconds (\(result)).", file: file, line: line)
     }
 
     private var changesAppearanceInSettings: Bool {
