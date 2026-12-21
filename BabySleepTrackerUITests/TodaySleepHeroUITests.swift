@@ -85,6 +85,21 @@ final class TodaySleepHeroUITests: XCTestCase {
         }
     }
 
+    func testCoachReasoningKeepsCurrentSleepSeparateFromAnObservedEnd() {
+        let app = launch("napActive", live: true, dark: true)
+        app.buttons["AI Coach"].tap()
+        XCTAssertTrue(app.staticTexts["coach.currentSleep"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["coach.nextSleep"].exists)
+        capture("coach-current-sleep", app: app)
+        app.buttons["Reasoning"].tap()
+        XCTAssertTrue(app.staticTexts["MEDICAL EVIDENCE"].waitForExistence(timeout: 5))
+        let context = app.staticTexts["coach.reasoning.context"]
+        reveal(context, app: app)
+        XCTAssertTrue(context.label.contains("still sleeping"))
+        XCTAssertFalse(app.staticTexts["coach.reasoning.details"].exists)
+        capture("coach-reasoning-active", app: app)
+    }
+
     func testNapEndRequiresSaveAndBreakKeepsParentRoute() {
         let app = launch("napActive", live: true)
         let finish = app.buttons["home.plan.finishNap"]
