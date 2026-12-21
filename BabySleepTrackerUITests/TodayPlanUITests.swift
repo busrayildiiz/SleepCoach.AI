@@ -260,6 +260,39 @@ final class TodayPlanUITests: XCTestCase {
         }
     }
 
+    func testTappingTheArcAfterANapShowsOneFullWidthAddNapAction() {
+        let app = launch("coach-bedtime")
+        let nap = event("record:\(parentID)", app: app)
+        reveal(nap, app: app)
+        let arc = app.descendants(matching: .any)["home.plan.arc"].firstMatch
+        let right = app.buttons["home.plan.awake.record:\(parentID)"]
+        XCTAssertTrue(right.waitForExistence(timeout: 5))
+        let point = arc.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 41))
+        point.tap()
+        XCTAssertTrue(right.isSelected)
+        XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "4h 20m")
+        XCTAssertTrue(app.staticTexts["13:25–now"].exists)
+        let add = app.buttons["home.plan.addNap"]
+        XCTAssertTrue(add.exists && add.isEnabled)
+        XCTAssertGreaterThanOrEqual(add.frame.width, arc.frame.width - 1)
+        XCTAssertFalse(app.buttons["home.plan.recordNight"].exists)
+        XCTAssertFalse(app.buttons["home.plan.resetSelection"].exists)
+        XCTAssertFalse(app.buttons["home.plan.coach"].exists)
+        TestScrollViewport.home(app).tap(add)
+        let editor = app.navigationBars["Add Nap"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["recording.awakeWindow"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["recording.save"].isEnabled)
+        app.buttons["recording.cancel"].tap()
+        waitForDismissal(editor)
+        XCTAssertTrue(right.isSelected)
+        reveal(nap, app: app)
+        point.tap()
+        XCTAssertFalse(right.isSelected)
+        XCTAssertTrue(app.buttons["home.plan.coach"].exists)
+    }
+
     func testNapArcSurvivesAddingDeletingAndReaddingNightInBothAppearances() throws {
         let calendar = Calendar.current
         // Keep the scenario in the past for the real recording editor on any CI run.

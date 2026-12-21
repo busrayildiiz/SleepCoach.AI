@@ -27,6 +27,12 @@ struct SleepListSheetRouter: View {
                 onSave: onRecordUpsert
             )
 
+        case .addNapInWindow(let window):
+            AddRecordView(defaultDate: window.start, vm: AddRecordViewModel(), napOnly: true,
+                          recordingCalendar: window.calendar, napWindow: window, onSave: onRecordUpsert)
+                .environment(\.calendar, window.calendar)
+                .environment(\.timeZone, window.calendar.timeZone)
+
         case .addHistoricalSleep(let selected):
             AddRecordView(defaultDate: selected.day, vm: AddRecordViewModel(), recordingCalendar: selected.calendar,
                           onSave: onRecordUpsert)

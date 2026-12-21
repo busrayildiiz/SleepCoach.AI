@@ -29,7 +29,7 @@ struct AddRecordView: View {
          napOnly: Bool = false,
          onNightCompletion: ((SleepRecord) -> NightSleepCompletionResult)? = nil,
          backfillCalendar: Calendar? = nil, onBackfilledNight: ((SleepRecord, Bool) -> NightSleepCompletionResult)? = nil,
-         recordingCalendar: Calendar? = nil,
+         recordingCalendar: Calendar? = nil, napWindow: NapRecordingWindow? = nil,
          onSave: @escaping (SleepRecord) -> Bool) {
         self.defaultDate = defaultDate
         self.editingRecord = editingRecord
@@ -44,7 +44,8 @@ struct AddRecordView: View {
         else if let editingRecord { vm.kind = editingRecord.kind }
         else if let initialKind { vm.kind = initialKind }
         var initialDraft = SleepRecordingDraft(defaultDate: defaultDate, editing: editingRecord,
-            requiresNapTimeConfirmation: napOnly && editingRecord == nil, backfillCalendar: backfillCalendar)
+            requiresNapTimeConfirmation: napOnly && editingRecord == nil, backfillCalendar: backfillCalendar,
+            napWindow: napWindow)
         if endingOngoing {
             let initialEnd = napOnly ? editingRecord?.date ?? defaultDate : Date()
             initialDraft.prepareForEnding(at: initialEnd, calendar: !napOnly && editingRecord?.kind == .nightSleep ? .current : nil,
@@ -66,6 +67,14 @@ struct AddRecordView: View {
                             saveEnabled: !submission.isSubmitted && draft.isReadyToSubmit && draft.validationMessage(now: Date()) == nil,
                             onCancel: cancel, onSave: save, spacing: 28,
                             cancelTitle: reviewUnconfirmed && !draft.requiresExplicitCancellation ? "Review later" : "Cancel") {
+                if let window = draft.napWindow {
+                    let format = HomeDateFormat(calendar: window.calendar, locale: .current)
+                    let until = window.nextSleep.map(format.time) ?? String(localized: "now")
+                    Label("Awake time · \(format.time(window.start))–\(until)", systemImage: "sun.max")
+                        .recordingFont(14, weight: .semibold)
+                        .foregroundStyle(RecordingColor.ink)
+                        .accessibilityIdentifier("recording.awakeWindow")
+                }
                 if !napOnly && draft.completionCalendar == nil && draft.backfillCalendar == nil {
                     RecordingKindPicker(selection: $vm.kind)
                         .padding(.horizontal, 2)
@@ -73,8 +82,9 @@ struct AddRecordView: View {
                 }
                 VStack(spacing: 24) {
                     let tracksOngoing = vm.kind == .nightSleep || editingRecord?.isOngoing == true || draft.isOngoing
+                    let liveWindow = draft.napWindow.map { $0.nextSleep == nil && $0.calendar.isDateInToday($0.start) } ?? false
                     RecordingIntervalCard(start: $draft.start, end: $draft.end,
-                                          ongoing: !napOnly && tracksOngoing ? $draft.isOngoing : nil,
+                                          ongoing: (liveWindow || (!napOnly && tracksOngoing)) ? $draft.isOngoing : nil,
                                           lockedStartCalendar: draft.completionCalendar,
                                           recordingCalendar: draft.backfillCalendar ?? recordingCalendar,
                                           feedback: feedback, validation: validation,
@@ -83,7 +93,8 @@ struct AddRecordView: View {
                         Button {
                             draft.confirmObservedNapTimes(now: Date())
                         } label: {
-                            Text(draft.hasConfirmedNapTimes ? "Nap times confirmed" : "Confirm observed start and end")
+                            Text(draft.hasConfirmedNapTimes ? "Nap times confirmed" :
+                                (draft.isOngoing ? "Confirm observed start" : "Confirm observed start and end"))
                                 .multilineTextAlignment(.center)
                                 .frame(minHeight: 44)
                         }

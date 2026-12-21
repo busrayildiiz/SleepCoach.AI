@@ -23,6 +23,24 @@ final class HistoryPresentationTests: XCTestCase {
             accounting: .init(records: records, now: at(17, 12, 41), calendar: calendar), activeID: active)
     }
 
+    func testHomeAndHistoryPlaceTheSameNapOnTheOrbit() throws {
+        let wake = DailyWakeRecord(day: at(16), wakeTime: at(16, 8, 28))
+        let nap = SleepRecord(date: at(16, 12, 20), duration: 116)
+        let night = SleepRecord(date: at(16, 20, 13), duration: 630, kind: .nightSleep)
+        let plan = HomePlanPresentation(evidence: .init(records: [nap, night], wakeRecords: [wake]),
+                                        evaluation: .init(now: at(17, 12), calendar: calendar), selectedDay: at(16))
+        let range = try XCTUnwrap(HomePlanArcLayout(plan: plan).markers.first?.segment)
+        let geometry = SleepOrbitGeometry(width: 342, labelWidth: 58, stacked: false)
+        XCTAssertEqual(range.lowerBound, 232.0 / 705, accuracy: 0.0001)
+        XCTAssertEqual(range.upperBound, 348.0 / 705, accuracy: 0.0001)
+        XCTAssertEqual(geometry.point(0.5).y, 21, accuracy: 0.01)
+        XCTAssertEqual(geometry.labelPosition(for: range).x, 135.8, accuracy: 0.2)
+        XCTAssertTrue(geometry.canPlaceLabels([range]))
+        XCTAssertFalse(geometry.canPlaceLabels([range, 0.50...0.55]))
+        XCTAssertFalse(geometry.canPlaceLabels([0.04...0.11]))
+        XCTAssertFalse(SleepOrbitGeometry(width: 342, labelWidth: 58, stacked: true).canPlaceLabels([range]))
+    }
+
     func testNightKeepsNextDayBreakAndNapEditChangesNet() {
         let night = SleepRecord(date: at(16, 20, 15), duration: 655, kind: .nightSleep)
         let pause = SleepRecord(date: at(17, 2, 10), duration: 15, kind: .break, parentNapID: night.id)

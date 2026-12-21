@@ -42,6 +42,7 @@ struct SleepListView: View {
 
     enum ActiveSheet: Identifiable {
         case addSleep(editing: SleepRecord?, defaultDate: Date)
+        case addNapInWindow(NapRecordingWindow)
         case addHistoricalSleep(SelectedDay)
         case addNightSleep(defaultDate: Date)
         case backfillNight(day: Date, calendar: Calendar)
@@ -55,7 +56,7 @@ struct SleepListView: View {
 
         var isRecording: Bool {
             switch self {
-            case .addSleep, .addHistoricalSleep, .addNightSleep, .backfillNight, .addBreak, .endSleep: return true
+            case .addSleep, .addNapInWindow, .addHistoricalSleep, .addNightSleep, .backfillNight, .addBreak, .endSleep: return true
             case .finishNap, .dayDetail, .wakeTime, .historicalWake, .wakeCorrection: return false
             }
         }
@@ -63,6 +64,7 @@ struct SleepListView: View {
         var id: String {
             switch self {
             case .addSleep(let record, let date): return "sleep-\(record?.id.uuidString ?? "new")-\(date.timeIntervalSince1970)"
+            case .addNapInWindow(let window): return "nap-after-\(window.afterID)"
             case .addHistoricalSleep(let day): return "historicalSleep-\(day.id)"
             case .addNightSleep(let date): return "night-\(date.timeIntervalSince1970)"
             case .backfillNight(let day, _): return "backfill-night-\(day.timeIntervalSince1970)"
@@ -135,7 +137,7 @@ struct SleepListView: View {
                     greeting.padding(.horizontal, 6).padding(.bottom, 2)
                     TodayPlanCard(plan: plan, selection: selected, compact: compact,
                                   onSelect: {
-                                      selection = $0.map(HomePlanPresentation.Selection.event)
+                                      selection = $0
                                       selectionDay = plan.day
                                   },
                                   onAction: { perform($0, in: plan) },
@@ -286,8 +288,9 @@ struct SleepListView: View {
         let wake = DailyWakeRecord.uniqueObservation(in: wakes, on: now, at: now, calendar: calendar)
         let suggestion = SleepRoutine.load(defaults: SecureDataStore.shared)?.wake(on: now, calendar: calendar) ?? now
         return SleepListSheetRouter(sheet: sheet, records: evidence.sleeps.map(\.record),
-            todayWakeTime: wake?.wakeTime, defaultWakeTime: suggestion, onRecordUpsert: upsert,
-            onNightCompletion: completeNight, onBackfilledNight: saveBackfilledNight, onBreakSaved: upsert, onDeleteRecords: deleteRecords,
+            todayWakeTime: wake?.wakeTime, defaultWakeTime: suggestion, onRecordUpsert: { upsert($0, from: sheet) },
+            onNightCompletion: completeNight, onBackfilledNight: saveBackfilledNight,
+            onBreakSaved: { upsert($0, from: sheet) }, onDeleteRecords: deleteRecords,
             onWakeTimeSave: saveWakeTime, onWakeCorrectionSave: saveMorningWakeCorrection,
             update: $update, retryRefresh: retryRefresh, onHistoricalWakeSaved: refreshAfterHistoricalWake)
     }
@@ -295,6 +298,9 @@ struct SleepListView: View {
     private func perform(_ action: HomePlanPresentation.Action, in plan: HomePlanPresentation) {
         switch action {
         case .addNap: activeSheet = .addSleep(editing: nil, defaultDate: Date())
+        case .addNapInWindow(let window):
+            guard plan.awakeWindows.contains(window) else { return }
+            activeSheet = .addNapInWindow(window)
         case .addHistoricalSleep: activeSheet = .addHistoricalSleep(.init(day: plan.day, calendar: plan.calendar))
         case .recordNight:
             activeSheet = plan.isEmptyToday ? .addNightSleep(defaultDate: Date()) :
@@ -380,10 +386,16 @@ struct SleepListView: View {
     }
 
     // Keep the existing editors, their acknowledgement rules and their write paths.
-    private func upsert(_ record: SleepRecord) -> Bool {
+    private func upsert(_ record: SleepRecord, from sheet: ActiveSheet) -> Bool {
         let parentDate = record.parentNapID.flatMap { id in evidence.sleeps.first { $0.record.id == id }?.record.date }
         return saveChange(.sleep(record.kind), on: parentDate ?? record.date, accepted: { $0 }) {
-            sleepPersistence.saveRecording(record)
+            if case .addNapInWindow(let window) = sheet {
+                let evaluation = sleepEvaluation(at: Date(), calendar: window.calendar)
+                let saved = window.saveNap(record, using: sleepPersistence, evaluation: evaluation)
+                if saved { selection = nil }
+                return saved
+            }
+            return sleepPersistence.saveRecording(record)
         }
     }
 
