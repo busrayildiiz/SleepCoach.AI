@@ -1,3 +1,4 @@
+import Network
 import UIKit
 import XCTest
 
@@ -49,7 +50,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         }
         try selectAppearance("System", dark: false, in: app)
         try assertSystemAppearance(.dark, in: app, step: "System Dark baseline before menu transitions",
-                                   recoverBaseline: changesAppearanceInSettings)
+                                   recoverBaseline: changesAppearanceInSettings && appearanceHostPort == nil)
         for (choice, dark) in darkDeviceSequence {
             try selectAppearance(choice, dark: dark, in: app)
         }
@@ -131,7 +132,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         assertAppearanceStepCompletes(selected, in: app, step: "History Week selection")
     }
 
-    private func assertAppearanceStepCompletes(_ expectation: XCTNSPredicateExpectation,
+    private func assertAppearanceStepCompletes(_ expectation: XCTestExpectation,
                                                in app: XCUIApplication, step: String,
                                                timeout: TimeInterval = 5,
                                                file: StaticString = #filePath, line: UInt = #line) {
@@ -160,9 +161,37 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         #endif
     }
 
+    private var appearanceHostPort: NWEndpoint.Port? {
+        guard changesAppearanceInSettings,
+              let value = ProcessInfo.processInfo.environment["APPEARANCE_HOST_PORT"],
+              let port = UInt16(value), port > 0 else { return nil }
+        return NWEndpoint.Port(rawValue: port)
+    }
+
     private func setDeviceAppearance(_ appearance: XCUIDevice.Appearance, in app: XCUIApplication) {
         guard changesAppearanceInSettings, appearance == .light || appearance == .dark else {
             XCUIDevice.shared.appearance = appearance
+            return
+        }
+
+        let label = appearance == .dark ? "Dark" : "Light"
+        if let port = appearanceHostPort {
+            let request = Data((appearance == .dark ? "D" : "L").utf8)
+            let applied = XCTestExpectation(description: "Host confirmed simulator \(label)")
+            let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+            connection.start(queue: .global())
+            defer { connection.cancel() }
+            connection.send(content: request, completion: .contentProcessed { error in
+                if let error { print("Simulator appearance request could not be sent: \(error)") }
+            })
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { reply, _, _, error in
+                if reply == request {
+                    applied.fulfill()
+                } else {
+                    print("Simulator appearance request was not confirmed: \(String(describing: error))")
+                }
+            }
+            assertAppearanceStepCompletes(applied, in: app, step: "Host simulator appearance \(label)", timeout: 12)
             return
         }
 
@@ -179,7 +208,6 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             row.tap()
             XCTAssertTrue(developer.waitForExistence(timeout: 5), settings.debugDescription)
         }
-        let label = appearance == .dark ? "Dark" : "Light"
         let darkAppearance = settings.switches["Dark Appearance"]
         XCTAssertTrue(darkAppearance.waitForExistence(timeout: 5), settings.debugDescription)
         let expectedValue = appearance == .dark ? "1" : "0"

@@ -21,6 +21,8 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       SIMULATOR_MODEL: ${{ matrix.device }}
+      TIER: focused
+      SIMULATOR_CLASS: ${{ matrix.simulator }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -41,22 +43,25 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          mkdir -p "$RUNNER_TEMP/AppearanceEvidence"
-          xcodebuild test -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+          exec python3 .github/scripts/ios-validation.py run \
+            --timeout-seconds 1200 --grace-seconds 20 --appearance-simulator "$SIMULATOR_UDID" -- \
+            xcodebuild test -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
             -configuration Debug -sdk iphonesimulator -enableCodeCoverage NO \
             -parallel-testing-enabled NO -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -onlyUsePackageVersionsFromResolvedFile \
-            -resultBundlePath "$RUNNER_TEMP/AppearanceEvidence/TestResults.xcresult" \
+            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
             -only-testing:BabySleepTrackerUITests/DaytimeCoverageReviewUITests/testAppearanceSwitchesLiveAndFollowsDeviceInSystemMode \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-            2>&1 | tee "$RUNNER_TEMP/AppearanceEvidence/test.log"
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: appearance-ios185-${{ matrix.simulator }}
-          path: ${{ runner.temp }}/AppearanceEvidence
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/TestResults.xcresult
+            ${{ runner.temp }}/CIArtifacts
           retention-days: 7

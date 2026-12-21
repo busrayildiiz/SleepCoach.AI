@@ -4,8 +4,10 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import socketserver
 import subprocess
 import tempfile
+import threading
 import time
 
 
@@ -169,6 +171,25 @@ def report(log, message):
     print(message, flush=True)
 
 
+class SimulatorAppearanceRequest(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.settimeout(5)
+        request = self.request.recv(1)
+        appearance = {b"L": "light", b"D": "dark"}.get(request)
+        if appearance is None:
+            return
+        command = ["xcrun", "simctl", "ui", self.server.simulator_udid, "appearance"]
+        try:
+            subprocess.run([*command, appearance], check=True, timeout=5)
+            actual = subprocess.check_output(command, text=True, timeout=5).strip().lower()
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            print(f"Simulator appearance request failed: {error}", flush=True)
+            return
+        print(f"Simulator appearance requested={appearance} actual={actual}", flush=True)
+        if actual == appearance:
+            self.request.sendall(request)
+
+
 def collect_evidence(runner_temp, artifacts):
     bundle = runner_temp / "TestResults.xcresult"
     status_path = artifacts / "validation-status.json"
@@ -247,6 +268,7 @@ def main():
     run = modes.add_parser("run")
     run.add_argument("--timeout-seconds", type=float, required=True)
     run.add_argument("--grace-seconds", type=float, required=True)
+    run.add_argument("--appearance-simulator")
     run.add_argument("--phase", choices=["startup"])
     run.add_argument("command", nargs=argparse.REMAINDER)
     collect = modes.add_parser("collect")
@@ -262,6 +284,19 @@ def main():
     if args.mode == "run":
         if args.command in ([], ["--"]):
             run.error("missing xcodebuild command")
+        if args.appearance_simulator:
+            # Keep the tested app in the foreground while changing its simulator's appearance.
+            with socketserver.ThreadingTCPServer(("127.0.0.1", 0), SimulatorAppearanceRequest) as server:
+                server.daemon_threads = True
+                server.simulator_udid = args.appearance_simulator
+                os.environ["TEST_RUNNER_APPEARANCE_HOST_PORT"] = str(server.server_address[1])
+                thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1})
+                thread.start()
+                try:
+                    return run_validation(args, runner_temp, artifacts)
+                finally:
+                    server.shutdown()
+                    thread.join()
         return run_validation(args, runner_temp, artifacts)
     return collect_evidence(runner_temp, artifacts)
 

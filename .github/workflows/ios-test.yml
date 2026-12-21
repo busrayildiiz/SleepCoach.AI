@@ -125,6 +125,7 @@ jobs:
           BUILD_TEST_SECONDS: ${{ inputs.tier == 'full' && 4440 || 2040 }}
         run: |
           selection=()
+          appearance_driver=()
           coverage=NO
           case "$TIER" in
             fast) selection=(-only-testing:BabySleepTrackerTests) ;;
@@ -135,9 +136,11 @@ jobs:
             full) coverage=YES ;;
             *) echo 'Unknown tier'; exit 1 ;;
           esac
+          if [[ "$TIER" != fast ]]; then appearance_driver=(--appearance-simulator "$SIMULATOR_UDID"); fi
           # Make the supervisor the step entry process so it receives Actions cancellation signals.
           exec python3 .github/scripts/ios-validation.py run --timeout-seconds "$BUILD_TEST_SECONDS" \
-            --grace-seconds 20 -- xcodebuild test -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+            --grace-seconds 20 "${appearance_driver[@]}" -- \
+            xcodebuild test -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
             -configuration Debug -sdk iphonesimulator \
             -parallel-testing-enabled NO \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
