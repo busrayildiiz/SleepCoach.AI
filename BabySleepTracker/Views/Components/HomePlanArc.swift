@@ -4,55 +4,97 @@ struct HomePlanArc: View {
     let plan: HomePlanPresentation
     let selection: HomePlanPresentation.Selection
     let copy: HomePlanCopy
-    let onSelect: (String) -> Void
+    let onSelect: (HomePlanPresentation.Selection?) -> Void
     let onAction: (HomePlanPresentation.Action) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicType
 
-    private var usesShortArc: Bool { plan.isEmptyDay && dynamicType.isAccessibilitySize }
-    private var arcHeight: CGFloat { usesShortArc ? 54 : 98 }
-    private let endpointRadius: CGFloat = 23
-
     var body: some View {
         let layout = HomePlanArcLayout(plan: plan)
-        let prediction = (plan.nextNap?.start).flatMap { layout.fraction(at: $0) }
-            .flatMap { (0.08...0.92).contains($0) ? $0 : nil }
-        Group {
-            if dynamicType.isAccessibilitySize && !plan.isEmptyDay {
-                accessibleEvents(layout, prediction: prediction)
-            } else {
-                VStack(spacing: 0) {
-                    HomeArcLabels(times: layout.markers.map(\.center)) {
-                        ForEach(layout.markers, id: \.event.id) { marker in napLabel(marker.event) }
-                    }
-                    orbit(layout, prediction: prediction)
-                    endpointCaptions
-                    if usesShortArc {
-                        HomePlanFocus(copy: copy, selection: selection).padding(.top, 8)
-                    }
-                    if plan.isEmptyHistoricalDay {
-                        Text("Tap an icon to add its record")
-                            .homeFont(11, relativeTo: .caption)
-                            .foregroundStyle(HomeColor.muted)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 6)
-                    }
-                    if let next = plan.nextNap, prediction == nil { flowEvent(next) }
-                    if layout.usesEventOrder {
-                        orderCaption
-                    } else if layout.domain == nil && !plan.isEmptyDay {
-                        Text(plan.wake.start == nil ? "A recorded morning wake is needed for the time scale."
-                             : "The time scale is pending a valid bedtime.")
-                            .homeFont(11, relativeTo: .caption)
-                            .foregroundStyle(HomeColor.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 8)
+        let ranges = layout.markers.compactMap(\.segment)
+        let prediction = plan.nextNap?.start.flatMap { layout.fraction(at: $0) }
+            .flatMap { (0.16...0.84).contains($0) ? $0 : nil }
+
+        VStack(spacing: 0) {
+            SleepOrbit(segments: ranges, dashed: plan.wake.start == nil || plan.bedtime.start == nil) { geometry in
+                ForEach(plan.awakeWindows, id: \.afterID) { window in
+                    if let range = layout.awakeRange(window) {
+                        awakeButton(window, range: range, layout: layout, geometry: geometry)
                     }
                 }
+                if !geometry.stacked {
+                    markers(layout, ranges: ranges, geometry: geometry, prediction: prediction)
+                }
+            } summary: {
+                focus
+            } endpoint: { sun in
+                endpoint(sun ? plan.wake : plan.bedtime)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(HomeColor.ink)
+
+            if dynamicType >= .xxLarge {
+                ForEach(plan.events.filter { $0.id != plan.wake.id && $0.id != plan.bedtime.id }) { event in
+                    flowEvent(event)
+                }
+            } else if let next = plan.nextNap, prediction == nil {
+                flowEvent(next)
+            }
+            if plan.isEmptyHistoricalDay {
+                Text("Tap an icon to add its record")
+                    .homeFont(11, relativeTo: .caption)
+                    .foregroundStyle(HomeColor.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
+            }
+            if layout.usesEventOrder {
+                orderCaption
+            } else if layout.domain == nil && !plan.isEmptyDay {
+                Text(plan.wake.start == nil ? "A recorded morning wake is needed for the time scale."
+                     : "The time scale is pending a valid bedtime.")
+                    .homeFont(11, relativeTo: .caption)
+                    .foregroundStyle(HomeColor.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.plan.arc")
+    }
+
+    private func awakeButton(_ window: NapRecordingWindow, range: ClosedRange<Double>,
+                             layout: HomePlanArcLayout, geometry: SleepOrbitGeometry) -> some View {
+        let selected = selection == .awake(window)
+        let path = geometry.curve(range.lowerBound, range.upperBound)
+        // Give the thin track a finger-sized hit area without covering the center or adjacent ribbons.
+        let hit = path.strokedPath(StrokeStyle(lineWidth: 44, lineCap: .butt, lineJoin: .round))
+        let bounds = hit.boundingRect
+        let elapsed = window.nextSleep == nil ? layout.fraction(at: plan.now) ?? 1 : range.upperBound
+        let inset = min(0.016, (min(elapsed, range.upperBound) - range.lowerBound) / 4)
+        let lower = max(0.045, range.lowerBound + inset)
+        let upper = min(0.955, range.upperBound - inset, elapsed)
+        let content = copy.focus(.awake(window))
+        let minutes = Int(window.end(at: plan.now).timeIntervalSince(window.start) / 60)
+        return ZStack(alignment: .topLeading) {
+            if selected && upper > lower {
+                let highlight = geometry.curve(lower, upper)
+                let amber = Color(red: 0.94, green: 0.66, blue: 0.25)
+                highlight.stroke(amber.opacity(0.19), style: StrokeStyle(lineWidth: 15, lineCap: .round))
+                    .allowsHitTesting(false)
+                highlight.stroke(amber, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .allowsHitTesting(false)
+            }
+            Button { onSelect(selected ? nil : .awake(window)) } label: {
+                Color.clear
+                    .frame(width: bounds.width, height: bounds.height)
+                    .contentShape(hit.offsetBy(dx: -bounds.minX, dy: -bounds.minY))
+            }
+            .accessibilityLabel("Awake time, \(content.detail), \(TimeFormat.minutes(minutes))")
+            .accessibilityHint(selected ? "Deselect awake time" : "Select to add a nap in this interval")
+            .accessibilityIdentifier("home.plan.awake.\(window.afterID)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .position(x: bounds.midX, y: bounds.midY)
+        }
     }
 
     private var orderCaption: some View {
@@ -67,172 +109,126 @@ struct HomePlanArc: View {
             .accessibilityIdentifier("home.plan.arc.order")
     }
 
-    private func orbit(_ layout: HomePlanArcLayout, prediction: Double?) -> some View {
-        ZStack(alignment: .top) {
-            GeometryReader { geometry in
-                let curve = HomeArcCurve(width: geometry.size.width, endpointInset: endpointRadius, height: arcHeight)
-                track(curve, layout: layout, prediction: prediction)
-                if let next = plan.nextNap, let prediction {
-                    forecastMarker(next)
-                        .position(curve.point(at: prediction))
-                }
-            }
-            .frame(height: arcHeight + 22)
-
-            if !usesShortArc {
-                HomePlanFocus(copy: copy, selection: selection)
-                    .padding(.horizontal, 50)
-                    .padding(.top, 44)
-                    .padding(.bottom, 4)
-                    .accessibilitySortPriority(-1)
-                    .allowsHitTesting(false)
-            }
-
-            HStack {
-                endpointIcon(plan.wake)
-                Spacer(minLength: 0)
-                endpointIcon(plan.bedtime)
-            }
-            .padding(.horizontal, 1)
-            .padding(.top, arcHeight - 22)
-        }
-    }
-
     @ViewBuilder
-    private func track(_ curve: HomeArcCurve, layout: HomePlanArcLayout, prediction: Double?) -> some View {
-        let solid = layout.domain != nil || layout.usesEventOrder || plan.isEmptyHistoricalDay
-        ZStack {
-            curve.path(from: 0, to: 1)
-                .stroke(HomeColor.track, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: solid ? [] : [3, 5]))
+    private func markers(_ layout: HomePlanArcLayout, ranges: [ClosedRange<Double>],
+                         geometry: SleepOrbitGeometry, prediction: Double?) -> some View {
+        let nextX = prediction.map { geometry.point($0).x }
+        let clearOfPrediction = ranges.allSatisfy { range in
+            guard let nextX else { return true }
+            return abs(geometry.labelPosition(for: range).x - nextX) > geometry.labelWidth(for: range) / 2 + 24
+        }
+        if !plan.isHistorical, plan.assessment.active == nil, plan.assessment.anchor != nil,
+           let now = layout.fraction(at: plan.now), (0.12...0.88).contains(now),
+           prediction.map({ abs($0 - now) > 0.08 }) ?? true {
+            Circle()
+                .fill(HomeColor.accent)
+                .overlay { Circle().strokeBorder(HomeColor.card, lineWidth: 2) }
+                .frame(width: 10, height: 10)
+                .position(geometry.point(now))
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
+        if ranges.count == layout.markers.count && geometry.canPlaceLabels(ranges) && clearOfPrediction {
             ForEach(layout.markers, id: \.event.id) { marker in
-                if let segment = marker.segment {
-                    curve.path(from: segment.lowerBound, to: segment.upperBound)
-                        .stroke(HomeColor.ribbon, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                if let range = marker.segment {
+                    napButton(marker.event, width: geometry.labelWidth(for: range))
+                        .position(geometry.labelPosition(for: range))
                 }
             }
-            if !plan.isHistorical, plan.assessment.active == nil, plan.assessment.anchor != nil,
-               let now = layout.fraction(at: plan.now), (0.04...0.96).contains(now),
-               prediction.map({ abs($0 - now) > 0.06 }) ?? true {
-                Circle()
-                    .fill(HomeColor.accent)
-                    .overlay { Circle().strokeBorder(HomeColor.card, lineWidth: 2) }
-                    .frame(width: 10, height: 10)
-                    .position(curve.point(at: now))
+            if let next = plan.nextNap, let prediction {
+                forecastMarker(next).position(geometry.point(prediction))
             }
-        }
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-    }
-
-    private var endpointCaptions: some View {
-        HStack(alignment: .top) {
-            endpointCaption(plan.wake, alignment: .leading)
-            Spacer(minLength: 8)
-            endpointCaption(plan.bedtime, alignment: .trailing)
-        }
-        .padding(.top, 2)
-        .accessibilityHidden(true)
-    }
-
-    private func endpointIcon(_ event: HomePlanPresentation.Event) -> some View {
-        Button { openEndpoint(event) } label: {
-            endpointArt(event).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .modifier(eventAccessibility(event, interval: event.kind != .wake))
-    }
-
-    @ViewBuilder
-    private func endpointArt(_ event: HomePlanPresentation.Event) -> some View {
-        let selected = selection == .event(event.id)
-        if event.kind == .wake {
-            HomeArt.morningWake.image(size: 44)
-                .opacity(event.recordID == nil && !selected ? 0.65 : 1)
-        } else if event.state == .missing && plan.hasIncompleteNight {
-            HomeArt.bedtimePlanned.image(size: 44)
-                .mask { HomeArt.bedtime.image(size: 44) }
-                .opacity(0.58)
-        } else if event.state == .missing {
-            HomeArt.bedtime.image(size: 44).opacity(0.55)
         } else {
-            HomeArt.bedtime.image(size: 44)
-                .opacity(event.recordID == nil && !selected ? (event.state == .expected ? 0.72 : 0.55) : 1)
-                .overlay {
-                    if event.recordID == nil && !plan.isEmptyHistoricalDay {
-                        Circle().strokeBorder(HomeColor.accent.opacity(selected ? 1 : 0.65),
-                                              style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [3, 3]))
-                            .padding(1)
-                    }
+            // Keep each event selectable when labels overlap or a sleep has no confirmed end.
+            let buttons = HStack(spacing: 10) {
+                ForEach(layout.markers, id: \.event.id) { marker in
+                    napButton(marker.event, width: nil)
                 }
+                if let next = plan.nextNap, prediction != nil { forecastMarker(next) }
+            }
+            ViewThatFits(in: .horizontal) {
+                buttons.fixedSize(horizontal: true, vertical: false)
+                ScrollView(.horizontal) { buttons }
+            }
+            .frame(width: geometry.width, height: 44)
+            .offset(y: -20)
         }
     }
 
-    private func endpointCaption(_ event: HomePlanPresentation.Event, alignment: HorizontalAlignment) -> some View {
-        let time = copy.startTime(event)
-        let status = copy.state(event)
-        return Button { openEndpoint(event) } label: {
-            VStack(alignment: alignment, spacing: 3) {
-                Text(copy.title(event))
-                    .homeFont(11, relativeTo: .caption)
-                    .foregroundStyle(event.kind == .wake && !plan.isEmptyHistoricalDay ? HomeColor.warm : HomeColor.muted)
-                eventTime(time, event: event)
-                if status != time {
-                    Text(status)
-                        .homeFont(12, relativeTo: .footnote)
-                        .foregroundStyle(status == String(localized: "Tap to add") ? HomeColor.accent : HomeColor.muted)
-                }
+    private func napButton(_ event: HomePlanPresentation.Event, width: CGFloat?) -> some View {
+        let minutes = event.state == .active ? event.elapsed : event.minutes
+        let duration = minutes.map(TimeFormat.minutes) ?? copy.startTime(event)
+        return Button { onSelect(.event(event.id)) } label: {
+            if let width {
+                SleepOrbitLabel(text: duration, width: width)
+            } else {
+                Text(event.state == .review ? "\(copy.title(event)) · \(copy.state(event))" : duration)
+                    .homeFont(12.5, weight: .semibold, relativeTo: .caption)
+                    .foregroundStyle(HomeColor.accent)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
-            .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(minHeight: 44, alignment: .top)
-            .frame(maxWidth: plan.isEmptyDay ? .infinity : 116, alignment: alignment == .leading ? .leading : .trailing)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .modifier(eventAccessibility(event, interval: true))
+    }
+
+    private var focus: some View {
+        let content = copy.focus(selection)
+        let isSummary = selection == .summary && !plan.isEmptyDay && plan.overview.recordedMinutes != nil
+        let daytimeOnly = plan.overview.nightMinutes == nil && plan.overview.napCount > 0
+        let caption = isSummary ? (daytimeOnly ? "Daytime sleep only" : "Recorded sleep") : content.title
+        return VStack(spacing: 3) {
+            SleepOrbitSummary(caption: caption) {
+                focusValue(content.value)
+                    .accessibilityIdentifier("home.plan.focus.value")
+            }
+            if !isSummary {
+                Text(content.detail).homeFont(12, weight: selection.isAwakeWindow ? .semibold : .regular, relativeTo: .footnote)
+                    .foregroundStyle(selection.isAwakeWindow ? HomeColor.warm : HomeColor.muted)
+            }
+        }
+        .multilineTextAlignment(isSummary ? .leading : .center)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.plan.focus")
+        .accessibilitySortPriority(-1)
+        .contentShape(Rectangle())
+        .onTapGesture { if selection.isAwakeWindow { onSelect(nil) } }
+        .allowsHitTesting(selection.isAwakeWindow)
+    }
+
+    @ViewBuilder private func focusValue(_ value: HomePlanCopy.FocusValue) -> some View {
+        switch value {
+        case .duration(let minutes):
+            HistoryAmount(minutes: minutes).accessibilityAddTraits(.isStaticText)
+        case .time(let time):
+            Text(time).homeFont(37, weight: .semibold).lineLimit(1).minimumScaleFactor(0.55)
+        case .status(let status):
+            Text(status).homeFont(18, weight: .semibold).lineLimit(2).minimumScaleFactor(0.75)
+        case .unconfirmedDuration:
+            Text("—").homeFont(18).foregroundStyle(HomeColor.empty)
+                .accessibilityLabel(Text("Duration unconfirmed"))
+        }
+    }
+
+    private func endpoint(_ event: HomePlanPresentation.Event) -> some View {
+        let sun = event.kind == .wake
+        let canAdd = plan.recordingAction(forEndpoint: event) != nil
+        let verified = event.verified && (sun || plan.otherNights.isEmpty)
+        return Button { openEndpoint(event) } label: {
+            SleepOrbitEndpoint(sun: sun, time: event.start == nil ? nil : copy.startTime(event),
+                               verified: verified, estimated: event.state == .expected,
+                               missingTitle: canAdd ? nil : (sun ? "Wake" : "Bedtime"))
+                .contentShape(Rectangle())
+        }
+        .modifier(eventAccessibility(event, interval: !sun))
     }
 
     private func openEndpoint(_ event: HomePlanPresentation.Event) {
         if let action = plan.recordingAction(forEndpoint: event) { onAction(action) }
-        else { onSelect(event.id) }
-    }
-
-    private func napLabel(_ event: HomePlanPresentation.Event) -> some View {
-        let selected = selection == .event(event.id)
-        return Button { onSelect(event.id) } label: {
-            VStack(spacing: 3) {
-                HStack(spacing: 3) {
-                    Text(copy.title(event))
-                    if event.verified && event.state == .recorded {
-                        Image(systemName: "checkmark")
-                            .homeFont(11, weight: .bold, relativeTo: .caption)
-                            .foregroundStyle(HomeColor.live)
-                            .accessibilityHidden(true)
-                    } else if event.state == .active {
-                        Text("· Live")
-                    }
-                }
-                .homeFont(11, relativeTo: .caption)
-                .foregroundStyle(HomeColor.muted)
-                eventTime(copy.interval(event), event: event)
-                if event.state == .review || (event.state == .active && event.elapsed == nil) {
-                    Text("End unconfirmed")
-                        .homeFont(11, relativeTo: .caption)
-                        .foregroundStyle(HomeColor.muted)
-                }
-            }
-            .multilineTextAlignment(.center)
-            .padding(.vertical, 3)
-            .frame(minHeight: 44)
-            .frame(maxWidth: .infinity)
-            .background(selected ? HomeColor.inset : .clear, in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .modifier(eventAccessibility(event, interval: true))
+        else { onSelect(.event(event.id)) }
     }
 
     private func forecastMarker(_ event: HomePlanPresentation.Event) -> some View {
-        Button { onSelect(event.id) } label: {
+        Button { onSelect(.event(event.id)) } label: {
             forecastSymbol(selected: selection == .event(event.id))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -251,21 +247,6 @@ struct HomePlanArc: View {
             .opacity(selected ? 1 : 0.75)
     }
 
-    private func accessibleEvents(_ layout: HomePlanArcLayout, prediction: Double?) -> some View {
-        VStack(spacing: 6) {
-            if layout.domain != nil || layout.usesEventOrder {
-                GeometryReader { geometry in
-                    track(HomeArcCurve(width: geometry.size.width, endpointInset: endpointRadius, height: 50),
-                          layout: layout, prediction: prediction)
-                }
-                .frame(height: 56)
-            }
-            ForEach(plan.events) { event in flowEvent(event) }
-            HomePlanFocus(copy: copy, selection: selection).padding(.top, 8)
-            if layout.usesEventOrder { orderCaption }
-        }
-    }
-
     private func flowEvent(_ event: HomePlanPresentation.Event) -> some View {
         let selected = selection == .event(event.id)
         let time = copy.interval(event)
@@ -273,21 +254,18 @@ struct HomePlanArc: View {
         return Button { openEndpoint(event) } label: {
             HStack(spacing: 9) {
                 switch event.kind {
-                case .wake, .night: endpointArt(event)
+                case .wake, .night: HistoryArt(event.kind == .wake ? "TodayPlanWakeTime" : "TodayPlanBedtime", 44)
                 case .nap:
                     if event.state == .expected { forecastSymbol(selected: selected).frame(width: 44) }
-                    else if event.verified && event.state == .recorded {
-                        Image(systemName: "checkmark")
-                            .homeFont(11, weight: .bold, relativeTo: .caption)
-                            .foregroundStyle(HomeColor.live)
-                            .frame(width: 44)
-                    } else {
+                    else {
                         Capsule().fill(HomeColor.ribbon).frame(width: 26, height: 8).frame(width: 44)
                     }
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(copy.title(event)).homeFont(13, weight: .semibold, relativeTo: .subheadline)
-                    eventTime(time, event: event)
+                    Text(time).homeFont(12, weight: .medium, relativeTo: .footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(selected ? HomeColor.accent : HomeColor.value)
                     if status != time {
                         Text(status).homeFont(12, relativeTo: .footnote)
                             .foregroundStyle(HomeColor.muted)
@@ -304,17 +282,6 @@ struct HomePlanArc: View {
         }
         .buttonStyle(.plain)
         .modifier(eventAccessibility(event, interval: true))
-    }
-
-    private func eventTime(_ time: String, event: HomePlanPresentation.Event) -> some View {
-        let hasTime = event.start != nil
-        let isEndpointTime = event.kind != .nap && (hasTime || plan.isEmptyDay)
-        let color = selection == .event(event.id) ? HomeColor.accent : HomeColor.value
-        return Text(time)
-            .homeFont(isEndpointTime ? 15 : 12, weight: hasTime || (isEndpointTime && plan.isEmptyToday) ? .medium : .regular,
-                      relativeTo: isEndpointTime ? .subheadline : .footnote)
-            .monospacedDigit()
-            .foregroundStyle(hasTime ? color : HomeColor.empty)
     }
 
     private func eventAccessibility(_ event: HomePlanPresentation.Event, interval: Bool) -> HomeEventAccessibility {
@@ -348,94 +315,5 @@ private struct HomeEventAccessibility: ViewModifier {
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilitySortPriority(priority)
             .accessibilityIdentifier(identifier)
-    }
-}
-
-/// Sample the ellipse once and place timestamps by cumulative path length.
-private struct HomeArcCurve {
-    let samples: [CGPoint]
-    let lengths: [CGFloat]
-
-    init(width: CGFloat, endpointInset: CGFloat, height: CGFloat) {
-        let width = width.isFinite ? max(0, width) : 0
-        let height = height.isFinite ? max(0, height) : 0
-        let horizontalRadius = max(0, width / 2 - endpointInset)
-        let verticalRadius = max(0, height - 8)
-        samples = (0...120).map { step in
-            let angle = CGFloat(step) * .pi / 120
-            return CGPoint(x: width / 2 - horizontalRadius * cos(angle), y: height - verticalRadius * sin(angle))
-        }
-        var lengths: [CGFloat] = [0]
-        for (previous, next) in zip(samples, samples.dropFirst()) {
-            lengths.append((lengths.last ?? 0) + hypot(next.x - previous.x, next.y - previous.y))
-        }
-        self.lengths = lengths
-    }
-
-    func point(at fraction: Double) -> CGPoint {
-        let distance = CGFloat(min(1, max(0, fraction))) * (lengths.last ?? 0)
-        guard let index = lengths.firstIndex(where: { $0 >= distance }), index > 0 else { return samples[0] }
-        let length = lengths[index] - lengths[index - 1]
-        let amount = length > 0 ? (distance - lengths[index - 1]) / length : 0
-        let previous = samples[index - 1]
-        let next = samples[index]
-        return CGPoint(x: previous.x + (next.x - previous.x) * amount, y: previous.y + (next.y - previous.y) * amount)
-    }
-
-    func path(from start: Double, to end: Double) -> Path {
-        let lower = min(1, max(0, start))
-        let upper = min(1, max(0, end))
-        return Path { path in
-            guard lower < upper else { return }
-            path.move(to: point(at: lower))
-            let total = lengths.last ?? 0
-            for (position, length) in zip(samples, lengths) where length > lower * total && length < upper * total {
-                path.addLine(to: position)
-            }
-            path.addLine(to: point(at: upper))
-        }
-    }
-}
-
-private struct HomeArcLabels: Layout {
-    let times: [Double?]
-    private let gap: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 320
-        return CGSize(width: width, height: slots(width: width, subviews: subviews).last?.maxY ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard bounds.width.isFinite, bounds.width >= 0, bounds.origin.x.isFinite, bounds.origin.y.isFinite else { return }
-        for (view, slot) in zip(subviews, slots(width: bounds.width, subviews: subviews)) {
-            view.place(at: CGPoint(x: bounds.minX + slot.midX, y: bounds.minY + slot.minY),
-                       anchor: .top, proposal: ProposedViewSize(width: slot.width, height: nil))
-        }
-    }
-
-    private func slots(width: CGFloat, subviews: Subviews) -> [CGRect] {
-        let labelWidth = min(104, max(width, 0))
-        let columns = max(1, Int((width + gap) / (labelWidth + gap)))
-        let curve = HomeArcCurve(width: width, endpointInset: 23, height: 98)
-        var result: [CGRect] = []
-        var top: CGFloat = 0
-        for start in stride(from: 0, to: subviews.count, by: columns) {
-            let end = min(start + columns, subviews.count)
-            let rowHeight = (start..<end).map {
-                subviews[$0].sizeThatFits(ProposedViewSize(width: labelWidth, height: nil)).height
-            }.max() ?? 0
-            var nextX: CGFloat = 0
-            for index in start..<end {
-                let preferred = times[index].map { curve.point(at: $0).x - labelWidth / 2 }
-                    ?? CGFloat(index - start) * (labelWidth + gap)
-                let latest = width - labelWidth - CGFloat(end - index - 1) * (labelWidth + gap)
-                let x = min(max(nextX, preferred), latest)
-                result.append(CGRect(x: x, y: top, width: labelWidth, height: rowHeight))
-                nextX = x + labelWidth + gap
-            }
-            top += rowHeight
-        }
-        return result
     }
 }
