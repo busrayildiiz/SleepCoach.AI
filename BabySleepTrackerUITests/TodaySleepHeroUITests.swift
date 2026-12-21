@@ -3,13 +3,14 @@ import XCTest
 @MainActor
 final class TodaySleepHeroUITests: XCTestCase {
     private func launch(_ scenario: String, live: Bool = false, large: Bool = false, dark: Bool = false,
-                        xxl: Bool = false, historicalNightStart: Date? = nil, cardReference: Bool = false) -> XCUIApplication {
+                        nightStartsToday: Bool = false, xxl: Bool = false, historicalNightStart: Date? = nil, cardReference: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM agent.
         app.launchEnvironment["SLEEP_HERO_UI_TESTS"] = "1"
         app.launchEnvironment["SLEEP_HERO_SCENARIO"] = scenario
         if live { app.launchEnvironment["SLEEP_HERO_LIVE_CLOCK"] = "1" }
+        if nightStartsToday { app.launchEnvironment["SLEEP_HERO_NIGHT_STARTS_TODAY"] = "1" }
         if dark { app.launchEnvironment["SLEEP_HERO_DARK"] = "1" }
         if xxl { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"] }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
@@ -280,7 +281,7 @@ extension TodaySleepHeroUITests {
 
 extension TodaySleepHeroUITests {
     func testHomeEndNightStillSleepingConfirmsWithoutRecordingWake() {
-        let app = launch("nightActive", live: true, large: true)
+        let app = launch("nightActive", live: true, large: true, nightStartsToday: true)
         let end = app.buttons["home.plan.endSleep"]
         reveal(end, app: app); end.tap()
         let editor = app.navigationBars["Edit Night Sleep"]
