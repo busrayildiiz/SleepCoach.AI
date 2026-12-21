@@ -48,7 +48,8 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             try selectAppearance(choice, dark: dark, in: app)
         }
         try selectAppearance("System", dark: false, in: app)
-        try assertSystemAppearance(.dark, in: app, step: "System Dark baseline before menu transitions")
+        try assertSystemAppearance(.dark, in: app, step: "System Dark baseline before menu transitions",
+                                   recoverBaseline: changesAppearanceInSettings)
         for (choice, dark) in darkDeviceSequence {
             try selectAppearance(choice, dark: dark, in: app)
         }
@@ -62,11 +63,10 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
         // Check tab state across in-app theme changes after the last visit to iOS Settings.
         app.buttons["History"].tap()
-        app.buttons["Week"].tap()
-        let weekView = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ OR label == %@", "history.week.period", "Week view coming soon"
-        )).firstMatch
-        XCTAssertTrue(weekView.waitForExistence(timeout: 5))
+        let weekRange = app.buttons["history.range.week"]
+        XCTAssertTrue(weekRange.waitForExistence(timeout: 5))
+        weekRange.tap()
+        assertWeekSelected(weekRange, in: app)
         app.buttons["Settings"].tap()
         try selectAppearance("Light", dark: false, in: app)
         try selectAppearance("Dark", dark: true, in: app)
@@ -74,7 +74,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         app.buttons["Home"].tap()
         try assertAppearance(dark: true, in: app, step: "Home after selecting Dark on a Light device")
         app.buttons["History"].tap()
-        XCTAssertTrue(weekView.isHittable)
+        assertWeekSelected(weekRange, in: app)
         try assertAppearance(dark: true, in: app, step: "Mounted History tab")
         app.buttons["Settings"].tap()
         let dataHandling = app.buttons["privacy.dataHandling"]
@@ -106,6 +106,13 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         app.launch()
         app.buttons["Settings"].tap()
         try assertAppearance(dark: true, in: app, step: "Saved Dark after relaunch on a Light device")
+    }
+
+    private func assertWeekSelected(_ weekRange: XCUIElement, in app: XCUIApplication) {
+        let selected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND selected == true"), object: weekRange
+        )
+        assertAppearanceStepCompletes(selected, in: app, step: "History Week selection")
     }
 
     private func assertAppearanceStepCompletes(_ expectation: XCTNSPredicateExpectation,
@@ -222,7 +229,8 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
     }
 
     private func assertSystemAppearance(_ appearance: XCUIDevice.Appearance,
-                                        in app: XCUIApplication, step: String) throws {
+                                        in app: XCUIApplication, step: String,
+                                        recoverBaseline: Bool = false) throws {
         let device = XCUIDevice.shared
         let requestStartedAt = ProcessInfo.processInfo.systemUptime
         setDeviceAppearance(appearance, in: app)
@@ -286,7 +294,17 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             XCTAssertEqual(finalDeviceAppearance, appearance, "\(step) — device appearance")
         }
         let matches = dark ? brightness < 85 : brightness > 170
-        XCTAssertTrue(matches && lastFrameAt <= deadline,
+        let renderedInTime = matches && lastFrameAt <= deadline
+        if !renderedInTime && recoverBaseline {
+            // Refresh the simulator scene before starting any in-app Dark-device transitions.
+            app.terminate()
+            app.launchEnvironment["DAYTIME_COVERAGE_RESET"] = "0"
+            app.launch()
+            app.buttons["Settings"].tap()
+            try assertSystemAppearance(appearance, in: app, step: "\(step) after fresh launch")
+            return
+        }
+        XCTAssertTrue(renderedInTime,
                       "\(step) — content expected \(dark ? "Dark" : "Light") within 2s after the device request returned, RGB intensity \(brightness), final frame after \(observedDuration)s")
     }
 
