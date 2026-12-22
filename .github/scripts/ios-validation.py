@@ -171,6 +171,29 @@ def report(log, message):
     print(message, flush=True)
 
 
+def ensure_simulator_appearance(command, appearance):
+    deadline = time.monotonic() + 45
+
+    def run(args):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(args, 45)
+        return subprocess.check_output(args, text=True, timeout=min(15, remaining)).strip().lower()
+
+    for attempt in range(2):
+        try:
+            previous = run(command)
+            if previous == appearance:
+                return previous, previous
+            run([*command, appearance])
+            return previous, run(command)
+        except subprocess.TimeoutExpired:
+            if attempt == 1 or time.monotonic() >= deadline:
+                raise
+            # A timed-out setter may have applied the request. Read the current mode again.
+            print(f"Simulator appearance request for {appearance} timed out. Reading again.", flush=True)
+
+
 class SimulatorAppearanceRequest(socketserver.BaseRequestHandler):
     def handle(self):
         self.request.settimeout(5)
@@ -180,11 +203,7 @@ class SimulatorAppearanceRequest(socketserver.BaseRequestHandler):
             return
         command = ["xcrun", "simctl", "ui", self.server.simulator_udid, "appearance"]
         try:
-            previous = subprocess.check_output(command, text=True, timeout=5).strip().lower()
-            actual = previous
-            if previous != appearance:
-                subprocess.run([*command, appearance], check=True, timeout=5)
-                actual = subprocess.check_output(command, text=True, timeout=5).strip().lower()
+            previous, actual = ensure_simulator_appearance(command, appearance)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             print(f"Simulator appearance request failed: {error}", flush=True)
             return
