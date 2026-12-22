@@ -125,6 +125,26 @@ struct ScopedSleepGuidance {
 extension ScopedSleepGuidance.Request {
     private typealias Summary = ScopedSleepGuidance.Summary
 
+    // Read local context separately from generated text and its cache. A day's
+    // answers must never describe an individual past recording or a whole period.
+    func checkInGuidance(store: SecureDataStore) -> String? {
+        guard key.profile.generation == store.generation, store.isAvailable else { return nil }
+        switch key.scope {
+        case .period: return nil
+        case .sleep:
+            guard selectedEstimate != nil, key.calendar.isDate(key.day, inSameDayAs: plan.now),
+                  event?.kind == .nap || event?.kind == .night else { return nil }
+        case .day: break
+        }
+        guard let input = try? CheckInSession(day: key.day, calendar: key.calendar, store: store).saved,
+              !input.answers.isEmpty else { return nil }
+        guard key.calendar.isDate(key.day, inSameDayAs: plan.now) else { return input.recap }
+        let yesterday = key.calendar.date(byAdding: .day, value: -1, to: key.day).flatMap {
+            try? CheckInSession(day: $0, calendar: key.calendar, store: store).saved
+        }
+        return input.guidance(comparedWith: yesterday)
+    }
+
     var selectedEstimate: HomePlanForecast.Estimate? {
         guard let event, event.state == .expected, event.recordID == nil, let estimate = event.estimate,
               [.ageGuidance, .recordedEstimate, .activityEstimate, .routine].contains(estimate.source),

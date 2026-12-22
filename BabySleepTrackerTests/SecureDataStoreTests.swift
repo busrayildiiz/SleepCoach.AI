@@ -13,6 +13,65 @@ final class SecureDataStoreTests: XCTestCase {
         SecureDataStore(files: files, keys: keys, legacyDefaults: defaults)
     }
 
+    @MainActor func testCoachUsesOnlyTheImmediatelyPrecedingLocalDateForRepeatedChanges() throws {
+        let store = makeStore()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/New_York")!
+        let now = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 13)))
+        let evidence = LearningEvidenceSnapshot(records: [], wakeRecords: [])
+        let plan = HomePlanPresentation(evidence: evidence, evaluation: .init(now: now, calendar: cal), selectedDay: now)
+        let request = ScopedSleepGuidance.Request(plan: plan, evidence: evidence, profile: .init(store))
+        var input = DailySleepCheckIn()
+        input.set(.movement, for: .practice)
+        input.set(.extraAllDay, for: .closeness)
+        input.set(.didNotSettle, for: .settling)
+        func save(_ offset: Int, _ draft: DailySleepCheckIn) throws {
+            let date = try XCTUnwrap(cal.date(byAdding: .day, value: offset, to: now))
+            try CheckInSession(day: date, calendar: cal, store: store).save(draft, now: date, calendar: cal, store: store)
+        }
+        try save(-2, input)
+        try save(0, input)
+        XCTAssertEqual(request.checkInGuidance(store: store), input.guidance)
+        try save(-1, input)
+        XCTAssertTrue(try XCTUnwrap(request.checkInGuidance(store: store)).contains("Yesterday"))
+        try save(0, .init())
+        XCTAssertNil(request.checkInGuidance(store: store))
+    }
+
+    @MainActor func testCheckInAddsLocalContextToDayAndUpcomingEstimatesOnly() throws {
+        let store = makeStore()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .gmt
+        let day = cal.startOfDay(for: Date(timeIntervalSince1970: 1_800_057_600))
+        let now = day.addingTimeInterval(12 * 3600)
+        let nap = SleepRecord(date: day.addingTimeInterval(9 * 3600), duration: 45)
+        let evidence = LearningEvidenceSnapshot(records: [nap], wakeRecords: [
+            DailyWakeRecord(day: day, wakeTime: day.addingTimeInterval(7 * 3600))
+        ])
+        let forecast = HomePlanForecast(nextNap: .init(time: now.addingTimeInterval(3600), source: .ageGuidance))
+        let plan = HomePlanPresentation(evidence: evidence, evaluation: .init(now: now, calendar: cal),
+                                        selectedDay: day, forecast: forecast)
+        let profile = ScopedSleepGuidance.Profile(store)
+        func request(_ event: HomePlanPresentation.Event?) -> ScopedSleepGuidance.Request {
+            .init(plan: plan, evidence: evidence, profile: profile, event: event)
+        }
+        let next = request(try XCTUnwrap(plan.nextNap))
+        XCTAssertNil(next.checkInGuidance(store: store))
+        var input = DailySleepCheckIn()
+        input.set(.early, for: .cues)
+        try CheckInSession(day: day, calendar: cal, store: store).save(input, now: now, calendar: cal, store: store)
+        XCTAssertEqual(next.checkInGuidance(store: store), input.guidance)
+        XCTAssertEqual(request(nil).checkInGuidance(store: store), input.guidance)
+        XCTAssertNil(request(try XCTUnwrap(plan.naps.first)).checkInGuidance(store: store))
+        XCTAssertEqual(next.selectedEstimate, forecast.nextNap)
+        let later = HomePlanPresentation(evidence: evidence, evaluation: .init(now: now.addingTimeInterval(86400),
+            calendar: cal), selectedDay: day)
+        let past = ScopedSleepGuidance.Request(plan: later, evidence: evidence, profile: profile)
+        XCTAssertEqual(past.checkInGuidance(store: store), input.recap)
+        store.reload()
+        XCTAssertNil(next.checkInGuidance(store: store))
+    }
+
     func testLateNightReusesObservedMorningWakeAndKeepsItsStartDayOnRetry() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/Istanbul")!
