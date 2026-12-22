@@ -221,6 +221,11 @@ enum HeroUITestFixture {
         var records: [SleepRecord] = []
         var wakes: [DailyWakeRecord] = []
         switch scenario {
+        case "coachNapActive":
+            // Coach needs a dated profile to generate its snapshot, even mid-nap.
+            let start = reference.addingTimeInterval(-30 * 60)
+            SecureDataStore.shared.set(cal.date(byAdding: .month, value: -8, to: reference), forKey: "babyBirthDate")
+            records = [SleepRecord(id: parentID, date: start, duration: 0, kind: .dayNap, isOngoing: true, createdAt: start)]
         case "napActive", "napNetUnknown":
             let start = scenario == "napNetUnknown" ? max(now.addingTimeInterval(-4320), cal.startOfDay(for: now))
                 : now.addingTimeInterval(-4320)

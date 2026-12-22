@@ -86,9 +86,10 @@ final class TodaySleepHeroUITests: XCTestCase {
     }
 
     func testCoachReasoningKeepsCurrentSleepSeparateFromAnObservedEnd() {
-        let app = launch("napActive", live: true, dark: true)
+        let app = launch("coachNapActive", live: true, dark: true)
         app.buttons["AI Coach"].tap()
         XCTAssertTrue(app.staticTexts["coach.currentSleep"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["coach.currentSleep"].label, "Sleeping now")
         XCTAssertFalse(app.staticTexts["coach.nextSleep"].exists)
         capture("coach-current-sleep", app: app)
         app.buttons["Reasoning"].tap()
