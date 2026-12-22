@@ -134,6 +134,10 @@ private struct HomeCoachSheet: View {
                 summaryPanel(summary, calendar: request.key.calendar, isForecast: request.selectedEstimate != nil)
             }
             content
+            if let request = displayedRequest, let note = request.checkInGuidance(store: .shared) {
+                paragraph("From your daily check-in", note)
+                    .accessibilityIdentifier("home.coach.checkIn")
+            }
             if let summary {
                 Text(summary.basis)
                     .homeFont(12, relativeTo: .footnote)

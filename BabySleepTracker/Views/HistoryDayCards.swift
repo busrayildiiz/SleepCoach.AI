@@ -107,6 +107,10 @@ struct HistoryDayCards: View {
             }
         }
         if day.status != .unavailable {
+            if day.id == accounting.calendar.startOfDay(for: accounting.now) {
+                DailyCheckInInvitation(day: day.id, calendar: accounting.calendar, hasNaps: !day.naps.isEmpty)
+                    .id(day.id)
+            }
             HistoryCard {
                 HStack {
                     HistoryHeading(art: "TodayPlanHeader", title: empty ? "Add a record" : "Sleep records")
