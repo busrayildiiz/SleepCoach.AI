@@ -191,8 +191,8 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
                     print("Simulator appearance request was not confirmed: \(String(describing: error))")
                 }
             }
-            // The host can read, set, and verify with a five-second limit per command.
-            assertAppearanceStepCompletes(applied, in: app, step: "Host simulator appearance \(label)", timeout: 17)
+            // Allow the host's 45-second request budget before checking the rendered frame.
+            assertAppearanceStepCompletes(applied, in: app, step: "Host simulator appearance \(label)", timeout: 50)
             return
         }
 

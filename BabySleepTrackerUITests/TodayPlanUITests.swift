@@ -410,9 +410,15 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     private func deleteNight(_ recordID: String, in app: XCUIApplication) {
-        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
+        let details = app.buttons["home.overview.details"]
+        TestScrollViewport.home(app).reveal(details)
+        details.tap()
         let detail = app.navigationBars["Day detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        guard detail.waitForExistence(timeout: 5) else {
+            capture("nap-arc-day-detail-missing", app: app)
+            XCTFail("Expected Day detail after opening the sleep overview.\n\(app.debugDescription)")
+            return
+        }
         let record = app.descendants(matching: .any)["history.sleep.record.\(recordID)"].firstMatch
         TestScrollViewport.dayDetail(app).reveal(record)
         record.press(forDuration: 0.6)

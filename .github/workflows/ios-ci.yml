@@ -1,4 +1,4 @@
-name: iOS 18.5 Appearance regression
+name: iOS 18.5 Appearance and TodayPlan regressions
 
 on:
   workflow_dispatch:
@@ -38,7 +38,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/SourcePackages
           key: spm-${{ runner.os }}-${{ runner.arch }}-xcode-16.4-16F6-${{ hashFiles('BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - name: Run Appearance regression only
+      - name: Run Appearance and TodayPlan regressions
         timeout-minutes: 22
         shell: bash
         run: |
@@ -53,6 +53,7 @@ jobs:
             -onlyUsePackageVersionsFromResolvedFile \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
             -only-testing:BabySleepTrackerUITests/DaytimeCoverageReviewUITests/testAppearanceSwitchesLiveAndFollowsDeviceInSystemMode \
+            -only-testing:BabySleepTrackerUITests/TodayPlanUITests/testNapArcSurvivesAddingDeletingAndReaddingNightInBothAppearances \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
             DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=

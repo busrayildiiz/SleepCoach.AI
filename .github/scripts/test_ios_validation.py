@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("ios-validation.py")
@@ -223,6 +225,19 @@ for request, expected in [(b'L', b'L'), (b'D', b'D'), (b'D', b'D'), (b'L', b''),
             env=self.env, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.runner_temp / "xcrun.changes").read_text().splitlines(), ["dark", "light"])
+
+    def test_appearance_driver_rechecks_the_mode_after_a_simctl_timeout(self):
+        ensure_appearance = runpy.run_path(str(SCRIPT))["ensure_simulator_appearance"]
+        read = ["xcrun", "simctl", "ui", "appearance-simulator", "appearance"]
+        set_dark = [*read, "dark"]
+
+        with patch("subprocess.check_output", side_effect=[subprocess.TimeoutExpired(read, 15), "dark\n"]) as simctl:
+            self.assertEqual(ensure_appearance(read, "dark"), ("dark", "dark"))
+            self.assertEqual([call.args[0] for call in simctl.call_args_list], [read, read])
+
+        with patch("subprocess.check_output", side_effect=["light\n", subprocess.TimeoutExpired(set_dark, 15), "dark\n"]) as simctl:
+            self.assertEqual(ensure_appearance(read, "dark"), ("dark", "dark"))
+            self.assertEqual([call.args[0] for call in simctl.call_args_list], [read, set_dark, read])
 
     def test_xcodebuild_failure_is_preserved(self):
         result = self.run_build('import sys; print("test failure"); sys.exit(65)')
