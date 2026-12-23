@@ -23,6 +23,86 @@ final class HistoryPresentationTests: XCTestCase {
             accounting: .init(records: records, now: at(17, 12, 41), calendar: calendar), activeID: active)
     }
 
+    private func liveDay(_ records: [SleepRecord], now: Date, day: Date? = nil,
+                         confirmation: StillSleepingConfirmation? = nil) -> HistoryDay {
+        let wake = DailyWakeRecord(day: at(23), wakeTime: at(23, 8, 32))
+        let snapshot = LearningEvidenceSnapshot(records: records, wakeRecords: [wake])
+        let evaluation = SleepEvaluation(now: now, calendar: calendar, confirmation: confirmation)
+        let assessment = SleepStateCalculator.assess(records: records, wakes: [wake], evaluation: evaluation)
+        let active = assessment.active.flatMap { $0.elapsed == nil ? nil : $0.record.id }
+        return HistoryDay(day: day ?? at(23), snapshot: snapshot,
+                          accounting: .init(records: records, now: now, calendar: calendar), activeID: active)
+    }
+
+    func testLiveNapProgressIgnoresArchivedOpenSessionWithoutClosingIt() {
+        let archived = SleepRecord(date: at(17, 20), duration: 0, kind: .nightSleep, isOngoing: true)
+        let nap = SleepRecord(date: at(23, 12, 18), duration: 0, isOngoing: true)
+        let records = [archived, nap]
+        let now = at(23, 14, 21)
+        let day = liveDay(records, now: now)
+        XCTAssertEqual(day.status, .inProgress)
+        XCTAssertEqual(day.active?.id, nap.id)
+        XCTAssertEqual(day.activeNapMinutes, 123)
+        XCTAssertEqual(day.total, 123)
+        XCTAssertEqual(day.daytime, 123)
+        XCTAssertNil(day.sample)
+        XCTAssertNil(day.night)
+        XCTAssertEqual(liveDay(records, now: at(23, 14, 22)).total, 124)
+        let old = liveDay(records, now: now, day: at(17))
+        XCTAssertEqual(old.status, .nightEnd)
+        XCTAssertNil(old.total)
+        XCTAssertNil(old.active)
+        let home = HomePlanPresentation(evidence: .init(records: records,
+            wakeRecords: [.init(day: at(23), wakeTime: at(23, 8, 32))]),
+            evaluation: .init(now: now, calendar: calendar), selectedDay: at(23))
+        XCTAssertEqual(home.overview.recordedMinutes, 123)
+        XCTAssertEqual(home.overview.recordedMinutes, day.total)
+        let segments = day.napSegments(accounting: .init(records: records, now: now, calendar: calendar))
+        XCTAssertEqual(segments.map(\.minutes), [123])
+        XCTAssertEqual(segments.first?.range, HomePlanArcLayout(plan: home).markers.first?.segment)
+        XCTAssertNil(segments.first?.record.observedEnd)
+    }
+
+    func testLiveNapWithBreakAndEarlierNapStopsAdvancingOnFinish() {
+        let first = SleepRecord(date: at(23, 10), duration: 35)
+        let nap = SleepRecord(date: at(23, 12, 18), duration: 0, isOngoing: true)
+        let pause = SleepRecord(date: at(23, 13), duration: 10, kind: .break, parentNapID: nap.id)
+        let day = liveDay([first, nap, pause], now: at(23, 14, 21))
+        XCTAssertEqual(day.activeNapMinutes, 113)
+        XCTAssertEqual(day.awake, 10)
+        XCTAssertEqual(day.total, 148)
+        XCTAssertEqual(day.daytime, 148)
+        let ended = SleepRecord(id: nap.id, date: nap.date, duration: 123)
+        let finished = liveDay([first, ended, pause], now: at(23, 14, 40))
+        XCTAssertNil(finished.active)
+        XCTAssertNil(finished.activeNapMinutes)
+        XCTAssertEqual(finished.daytime, 148)
+        XCTAssertEqual(finished.total, 148)
+        let engine = SleepAccounting(records: [first, ended, pause], now: at(23, 14, 40), calendar: calendar)
+        XCTAssertEqual(finished.napSegments(accounting: engine).map(\.minutes), [35, 113])
+    }
+
+    func testLiveNapDoesNotHideActualOverlapOrCountUnconfirmedElapsedTime() {
+        let nap = SleepRecord(date: at(23, 12, 18), duration: 0, isOngoing: true)
+        let now = at(23, 14, 21)
+        let overlapping = SleepRecord(date: at(23, 12), duration: 45)
+        let sameDay = liveDay([overlapping, nap], now: now)
+        XCTAssertEqual(sameDay.status, .conflict)
+        XCTAssertNil(sameDay.total)
+        let previous = SleepRecord(date: at(22, 22), duration: 900, kind: .nightSleep)
+        let crossDay = liveDay([previous, nap], now: now)
+        // A later observed night end disqualifies the nap as a live candidate.
+        XCTAssertNil(crossDay.active)
+        let accounting = SleepAccounting(records: [previous, nap], now: now, calendar: calendar)
+        XCTAssertEqual(accounting.recordedProgress(on: at(23), active: nap).unavailableReason, .conflict)
+        XCTAssertNil(crossDay.daytime)
+        let overdue = at(23, 16, 18)
+        let review = liveDay([nap], now: overdue, confirmation: .init(record: nap, date: overdue))
+        XCTAssertNil(review.active)
+        XCTAssertNil(review.total)
+        XCTAssertEqual(review.status, .napEnd)
+    }
+
     func testHomeAndHistoryPlaceTheSameNapOnTheOrbit() throws {
         let wake = DailyWakeRecord(day: at(16), wakeTime: at(16, 8, 28))
         let nap = SleepRecord(date: at(16, 12, 20), duration: 116)
@@ -31,6 +111,10 @@ final class HistoryPresentationTests: XCTestCase {
                                         evaluation: .init(now: at(17, 12), calendar: calendar), selectedDay: at(16))
         let range = try XCTUnwrap(HomePlanArcLayout(plan: plan).markers.first?.segment)
         let geometry = SleepOrbitGeometry(width: 342, labelWidth: 58, stacked: false)
+        let engine = SleepAccounting(records: [nap, night], now: at(17, 12), calendar: calendar)
+        let day = HistoryDay(day: at(16), snapshot: .init(records: [nap, night], wakeRecords: [wake]),
+                             accounting: engine, activeID: nil)
+        XCTAssertEqual(day.napSegments(accounting: engine).first?.range, range)
         XCTAssertEqual(range.lowerBound, 232.0 / 705, accuracy: 0.0001)
         XCTAssertEqual(range.upperBound, 348.0 / 705, accuracy: 0.0001)
         XCTAssertEqual(geometry.point(0.5).y, 21, accuracy: 0.01)
