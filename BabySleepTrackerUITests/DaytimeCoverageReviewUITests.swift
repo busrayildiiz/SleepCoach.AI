@@ -260,6 +260,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         reveal(add, in: app, screen: .review)
         add.tap()
         XCTAssertTrue(app.navigationBars["Add Nap"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
+        XCTAssertFalse(app.switches["recording.ongoing"].exists)
+        XCTAssertFalse(app.buttons["recording.kind.night"].exists)
         let saveNap = app.buttons["recording.save"]
         XCTAssertTrue(saveNap.waitForExistence(timeout: 5))
         XCTAssertFalse(saveNap.isEnabled)
@@ -303,6 +306,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         edit.tap()
         let editor = app.navigationBars["Edit Nap"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
+        XCTAssertFalse(app.buttons["recording.kind.night"].exists)
+        XCTAssertFalse(app.switches["recording.ongoing"].exists)
         let end = app.buttons["recording.end.edit"]
         reveal(end, in: app)
         end.tap()
@@ -493,6 +499,10 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         first.tap()
         let editor = app.navigationBars["Edit Nap"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["recording.kind.nap"].isSelected)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
+        XCTAssertTrue(app.buttons["recording.addBreak"].exists)
+        captureReview("day-detail-edit-nap")
         app.buttons["recording.cancel"].tap()
         waitForDetail(after: editor, app: app)
         XCTAssertTrue(first.label.contains("9:00") && first.label.contains("9:45"), first.label)
@@ -557,9 +567,13 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         dismissSavedPlanUpdate(in: app)
         let dayRecords = app.scrollViews["history.day.scroll"]
         XCTAssertTrue(dayRecords.waitForExistence(timeout: 5), app.debugDescription)
-        let removed = dayRecords.descendants(matching: .any).matching(identifier: unchangedID).firstMatch
-        let deleted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: removed)
-        XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 12), .completed, app.debugDescription)
+        // The save confirmation has closed. Read the surviving IDs in a single
+        // query to avoid XCTest retrying the lookup of a deliberately absent row.
+        let remaining = dayRecords.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "history.sleep.record."))
+            .allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(remaining, ["history.sleep.record.\(recordID)"])
+        XCTAssertFalse(remaining.contains(unchangedID))
         XCTAssertTrue(first.label.contains("9:05") && first.label.contains("Verified"), first.label)
     }
 
