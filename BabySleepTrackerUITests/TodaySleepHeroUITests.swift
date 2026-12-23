@@ -307,6 +307,12 @@ extension TodaySleepHeroUITests {
         tapHomeButton("home.plan.endSleep", app: app)
         let editor = app.navigationBars["Edit Night Sleep"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["recording.date.edit"].exists)
+        XCTAssertFalse(app.buttons["recording.start.edit"].exists)
+        XCTAssertFalse(app.buttons["recording.kind.nap"].exists)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Sleep duration")
+        XCTAssertTrue(app.buttons["recording.end.edit"].exists)
+        capture(large ? "edit-night-end-large" : "edit-night-end", app: app)
         let save = app.buttons["recording.save"]
         reveal(save, app: app)
         XCTAssertTrue(save.isEnabled); save.tap()
@@ -684,6 +690,9 @@ extension TodaySleepHeroUITests {
         let editor = app.navigationBars["Edit Night Sleep"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["recording.start.edit"].exists)
+        XCTAssertFalse(app.buttons["recording.date.edit"].exists)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "End unconfirmed")
+        XCTAssertEqual(app.staticTexts["recording.duration"].label, "–")
         XCTAssertFalse(app.buttons["recording.save"].isEnabled)
         let deferReview = app.buttons["recording.cancel"]
         XCTAssertEqual(deferReview.label, "Review later")

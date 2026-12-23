@@ -35,6 +35,21 @@ final class RecordingIntervalPresentationTests: XCTestCase {
         XCTAssertEqual(awakeFraction, 0.5, accuracy: 0.000001)
     }
 
+    func testNightEditorListsOnlySavedBreaksInTimeOrderAcrossMidnight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let start = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-31T22:30:00Z"))
+        let night = SleepRecord(date: start, duration: 480, kind: .nightSleep)
+        let first = awake(night, offset: 85, minutes: 12)
+        let last = awake(night, offset: 240, minutes: 25)
+        let other = awake(SleepRecord(date: start, duration: 480), offset: 60, minutes: 5)
+        let session = SavedSleepSession(parent: night, records: [last, night, other, first],
+                                        now: start.addingTimeInterval(9 * 3600), calendar: calendar)
+        XCTAssertEqual(session.breaks.map(\.id), [first.id, last.id])
+        XCTAssertEqual(session.end, start.addingTimeInterval(8 * 3600))
+        XCTAssertEqual(session.net, 443)
+    }
+
     func testMidnightCrossingUsesElapsedSessionTimeRatherThanClockModulo() throws {
         let midnight = ISO8601DateFormatter().date(from: "2023-11-15T00:00:00Z")!
         let parent = SleepRecord(date: midnight.addingTimeInterval(-3600), duration: 480, kind: .nightSleep)
