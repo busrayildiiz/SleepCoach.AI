@@ -75,6 +75,85 @@ final class RecordingNavigationTests: XCTestCase {
                        "Recording sheet did not close within 5 seconds.", file: file, line: line)
     }
 
+    func testHistoryEditNapUsesSharedCardAndCancelPreservesRecord() {
+        let app = launch()
+        let day = Calendar.current.startOfDay(for: Date().addingTimeInterval(-7200))
+        app.buttons["History"].tap()
+        let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        if !selected.isSelected { selected.tap() }
+        let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
+        let row = app.buttons["history.records.\(parentID)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        history.reveal(row)
+        let saved = row.label
+        row.tap()
+        let editor = app.navigationBars["Edit Nap"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["recording.kind.nap"].isSelected)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
+        XCTAssertTrue(app.buttons["recording.addBreak"].exists)
+        XCTAssertFalse(app.switches["recording.ongoing"].exists)
+        app.buttons["recording.cancel"].tap()
+        waitForDismissal(of: editor)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.label, saved)
+        XCTAssertTrue(selected.isSelected)
+    }
+
+    func testHistorySleepRecordsAddNapUsesTheSharedCardAndSelectedDate() throws {
+        let app = launch(referenceCapture: true)
+        let calendar = Calendar.current
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: Date()))
+        let nightEnd = try XCTUnwrap(calendar.date(bySettingHour: 6, minute: 30, second: 0, of: yesterday))
+        let day = calendar.startOfDay(for: nightEnd.addingTimeInterval(-8 * 3600))
+        app.buttons["History"].tap()
+        let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        selected.tap()
+        let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
+        let add = app.buttons["history.records.add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        history.reveal(add)
+        add.tap()
+        let nap = app.buttons["Nap"]
+        XCTAssertTrue(nap.waitForExistence(timeout: 5))
+        nap.tap()
+        let editor = app.navigationBars["Add Nap"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["recording.kind.nap"].isSelected)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
+        let format = DateFormatter()
+        format.dateFormat = "d MMM yyyy"
+        XCTAssertEqual(app.buttons["recording.date.edit"].value as? String, format.string(from: day))
+        XCTAssertFalse(app.switches["recording.ongoing"].exists)
+        app.buttons["recording.end.edit"].tap()
+        let end = app.navigationBars["End time"]
+        XCTAssertTrue(end.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["recording.time.stillSleeping"].exists)
+        app.buttons["recording.time.cancel"].tap()
+        waitForDismissal(of: end)
+        app.buttons["recording.cancel"].tap()
+        waitForDismissal(of: editor)
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(selected.isSelected)
+    }
+
+    func testHistoryEmptyTodayUsesTheSharedCardWithStillSleeping() {
+        let app = launch(referenceCapture: true)
+        app.buttons["History"].tap()
+        let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
+        let nap = app.buttons["history.records.nap"]
+        XCTAssertTrue(nap.waitForExistence(timeout: 5))
+        history.reveal(nap)
+        nap.tap()
+        XCTAssertTrue(app.navigationBars["Add Nap"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
+        setOngoing(true, in: app)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Elapsed so far")
+        XCTAssertFalse(app.buttons["recording.end.edit"].exists)
+    }
+
     func testAddNapCancelThenSaveDismissesAndPersists() {
         let app = launch()
         app.buttons["recording.addSleep"].tap()
@@ -140,7 +219,8 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Add Nap"].waitForExistence(timeout: 5))
         let start = app.buttons["recording.start.edit"]
         let original = try XCTUnwrap(start.value as? String)
-        XCTAssertFalse(app.switches["recording.ongoing"].exists)
+        XCTAssertEqual(app.switches["recording.ongoing"].value as? String, "0")
+        XCTAssertTrue(app.buttons["recording.end.edit"].exists)
         app.buttons["recording.date.edit"].tap()
         XCTAssertTrue(app.datePickers["recording.start.date"].waitForExistence(timeout: 5))
         app.buttons["recording.time.cancel"].tap()
@@ -204,6 +284,57 @@ final class RecordingNavigationTests: XCTestCase {
                        "The end-time editor did not reflect Still Sleeping.")
     }
 
+    func testEndEditorCanReturnToAnOngoingNapWithoutSavingAnEnd() throws {
+        let app = launch()
+        app.buttons["recording.addSleep"].tap()
+        XCTAssertTrue(app.navigationBars["Add Nap"].waitForExistence(timeout: 5))
+        let start = app.buttons["recording.start.edit"]
+        let end = app.buttons["recording.end.edit"]
+        let previousStart = try XCTUnwrap(start.value as? String)
+        let previousEnd = try XCTUnwrap(end.value as? String)
+        end.tap()
+        let sheet = app.navigationBars["End time"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        let ongoing = app.buttons["recording.time.stillSleeping"]
+        reveal(ongoing, in: app)
+        ongoing.tap()
+        waitForDismissal(of: sheet)
+        XCTAssertTrue(app.navigationBars["Add Nap"].exists)
+        XCTAssertEqual(start.value as? String, previousStart)
+        XCTAssertFalse(end.exists)
+        XCTAssertTrue(app.buttons["recording.save"].isEnabled)
+        setOngoing(false, in: app)
+        XCTAssertEqual(end.value as? String, previousEnd)
+    }
+
+    func testAddNapStillSleepingSavesAnActiveNapAndOffersFinish() throws {
+        let app = launch()
+        app.buttons["recording.addSleep"].tap()
+        let editor = app.navigationBars["Add Nap"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        let start = app.buttons["recording.start.edit"]
+        let original = try XCTUnwrap(start.value as? String)
+        let caption = app.staticTexts["recording.duration.caption"]
+        XCTAssertEqual(caption.label, "Nap duration")
+        setOngoing(true, in: app)
+        XCTAssertEqual(caption.label, "Elapsed so far")
+        XCTAssertTrue(app.descendants(matching: .any)["recording.ongoingNotice"].firstMatch.exists)
+        XCTAssertEqual(start.value as? String, original)
+        setOngoing(false, in: app)
+        XCTAssertEqual(caption.label, "Nap duration")
+        XCTAssertEqual(start.value as? String, original)
+        setOngoing(true, in: app)
+        let save = app.buttons["recording.save"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        waitForDismissal(of: editor)
+        let finish = app.buttons["home.plan.finishNap"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        TestScrollViewport.home(app).tap(finish)
+        XCTAssertTrue(app.navigationBars["Finish Nap"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["home.nap.start"].exists)
+    }
+
     func testOngoingNightHidesEndAndRemainsOngoingAfterSave() {
         let app = launch(accessibilitySize: true)
         app.buttons["recording.addSleep"].tap()
@@ -239,7 +370,18 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(parent.label.contains("end unconfirmed"), parent.label)
         XCTAssertFalse(app.staticTexts["recording.netSleep"].exists)
         XCTAssertFalse(app.staticTexts["recording.resultingNetSleep"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["recording.break.pending"].exists)
         capture("recording-awake-ongoing-accessibility", app: app)
+        reveal(parent, in: app)
+        parent.tap()
+        let sheet = app.navigationBars["Sleep Session"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["recording.session.caption"].label, "Time since start")
+        XCTAssertEqual(app.staticTexts["recording.session.breaks"].label, "No awake breaks saved yet")
+        capture("session-open-accessibility", app: app)
+        app.buttons["recording.parent.done"].tap()
+        waitForDismissal(of: sheet)
+        XCTAssertTrue(app.navigationBars["Add Awake Break"].exists)
         app.buttons["recording.cancel"].tap()
         waitForDismissal(of: app.navigationBars["Add Awake Break"])
         XCTAssertTrue(addBreak.waitForExistence(timeout: 5))
@@ -265,11 +407,30 @@ final class RecordingNavigationTests: XCTestCase {
             awake.tap()
             XCTAssertTrue(app.navigationBars["Add Awake Break"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["recording.save"].isHittable)
+            XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Time awake")
+            XCTAssertEqual(app.buttons["recording.start.edit"].label, "Woke up")
+            XCTAssertEqual(app.buttons["recording.end.edit"].label, "Fell back asleep")
+            XCTAssertFalse(app.switches["recording.ongoing"].exists)
+            XCTAssertTrue(app.staticTexts["recording.resultingNetSleep"].exists)
+            let endButton = app.buttons["recording.end.edit"]
+            let previous = endButton.value as? String
+            endButton.tap()
+            let picker = app.navigationBars["Fell back asleep"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["recording.time.stillSleeping"].exists)
+            app.buttons["recording.time.cancel"].tap()
+            waitForDismissal(of: picker)
+            XCTAssertEqual(endButton.value as? String, previous)
             capture("recording-awake-\(appearance)", app: app)
             app.buttons["recording.parent"].tap()
             XCTAssertTrue(app.navigationBars["Sleep Session"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts["recording.session.caption"].label, "Net sleep")
+            XCTAssertEqual(app.staticTexts["recording.session.duration"].label, "7 h 23 m")
+            XCTAssertEqual(app.staticTexts["recording.session.breaks"].label, "Saved awake breaks")
+            capture("session-completed-\(appearance)", app: app)
             app.buttons["recording.parent.done"].tap()
             waitForDismissal(of: app.navigationBars["Sleep Session"])
+            XCTAssertEqual(endButton.value as? String, previous)
             XCTAssertTrue(app.navigationBars["Add Awake Break"].exists)
             app.buttons["recording.cancel"].tap()
             waitForDismissal(of: app.navigationBars["Add Awake Break"])
@@ -279,7 +440,12 @@ final class RecordingNavigationTests: XCTestCase {
             app.buttons["recording.addSleep"].tap()
             XCTAssertTrue(app.navigationBars["Add Nap"].waitForExistence(timeout: 5))
             capture("recording-nap-\(appearance)", app: app)
-            app.buttons["recording.kind.night"].tap()
+            setOngoing(true, in: app)
+            capture("recording-nap-ongoing-\(appearance)", app: app)
+            setOngoing(false, in: app)
+            let night = app.buttons["recording.kind.night"]
+            if !night.isHittable { app.swipeDown() }
+            night.tap()
             XCTAssertTrue(app.navigationBars["Add Night Sleep"].waitForExistence(timeout: 5))
             capture("recording-night-\(appearance)", app: app)
             app.switches["recording.ongoing"].tap()

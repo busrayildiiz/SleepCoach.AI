@@ -77,6 +77,13 @@ struct SleepRecordingDraft {
         return isOngoing || !requiresEndConfirmation || hasConfirmedEnd
     }
 
+    // Only the new manual-entry screen works at minute precision. Establish the
+    // baseline here so a prefilled time never counts as an observed picker edit.
+    static func newEntry(defaultDate: Date, now: Date, calendar: Calendar) -> Self {
+        Self(defaultDate: RecordingEndpointSelection.minute(defaultDate, calendar: calendar),
+             now: RecordingEndpointSelection.minute(now, calendar: calendar))
+    }
+
     init(defaultDate: Date, editing: SleepRecord? = nil, now: Date = Date(),
          requiresNapTimeConfirmation: Bool = false, backfillCalendar: Calendar? = nil,
          napWindow: NapRecordingWindow? = nil) {
@@ -276,6 +283,10 @@ struct RecordingEndpointSelection {
     mutating func select(_ newValue: Date) {
         if value != newValue { hasChanged = true }
         value = newValue
+    }
+
+    static func minute(_ date: Date, calendar: Calendar) -> Date {
+        calendar.dateInterval(of: .minute, for: date)?.start ?? date
     }
 
     static func combine(day: Date, time: Date, preserving existing: Date, calendar: Calendar) -> Date? {

@@ -171,6 +171,7 @@ final class TodayPlanUITests: XCTestCase {
                 home.tap(app.buttons["home.plan.addSleep"])
                 let sleepEditor = app.navigationBars["Add Nap"]
                 XCTAssertTrue(sleepEditor.waitForExistence(timeout: 5))
+                XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
                 let sleepDate = app.buttons["recording.date.edit"].value as? String
                 XCTAssertTrue(sleepDate?.contains(recordingDateFormat.string(from: expectedDay)) == true)
                 app.buttons["recording.cancel"].tap()
@@ -283,6 +284,8 @@ final class TodayPlanUITests: XCTestCase {
         let editor = app.navigationBars["Add Nap"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["recording.awakeWindow"].firstMatch.exists)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
+        XCTAssertFalse(app.buttons["recording.kind.night"].exists)
         XCTAssertFalse(app.buttons["recording.save"].isEnabled)
         app.buttons["recording.cancel"].tap()
         waitForDismissal(editor)
