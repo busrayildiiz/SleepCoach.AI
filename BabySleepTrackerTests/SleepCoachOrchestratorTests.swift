@@ -248,6 +248,22 @@ final class SleepCoachOrchestratorTests: XCTestCase {
         )
     }
 
+    func testCoachExplainsRecordedNapUsingActualAgeWindowAndRecommendation() throws {
+        let nap = SleepRecord(date: planningTime(10, 5), duration: 65)
+        let snapshot = try planningSnapshot(records: [nap], at: planningTime(12), ageMonths: 8)
+        let decision = CoachDecision(snapshot)
+        XCTAssertFalse(decision.bedtime)
+        XCTAssertEqual(decision.source, .recordedEstimate)
+        XCTAssertEqual(decision.start, planningTime(11, 10))
+        XCTAssertEqual(decision.range, 150...210)
+        XCTAssertEqual(decision.minutes, 180)
+        XCTAssertEqual(decision.minutes, snapshot.daytime.wakeWindowUsed)
+        XCTAssertEqual(decision.target, planningTime(14, 10))
+        XCTAssertEqual(snapshot.daytime.windowStart, planningTime(13, 50))
+        XCTAssertEqual(snapshot.daytime.windowEnd, planningTime(14, 30))
+        XCTAssertTrue(decision.detail.contains("without averaging"))
+    }
+
     func testTwoRecordedNapsAtNineMonthsSelectBedtimeWithIncompleteCoverage() throws {
         let naps = [SleepRecord(date: planningTime(9), duration: 60), SleepRecord(date: planningTime(13), duration: 60)]
         let snapshot = try planningSnapshot(records: naps, at: planningTime(14, 15))
@@ -259,6 +275,12 @@ final class SleepCoachOrchestratorTests: XCTestCase {
         XCTAssertEqual(snapshot.sleepAssessment?.anchor?.date, planningTime(14))
         XCTAssertEqual(snapshot.night.recommendation.value, planningTime(17, 30))
         XCTAssertEqual(snapshot.night.optimalBedtimeEnd, planningTime(18))
+        let decision = CoachDecision(snapshot)
+        XCTAssertTrue(decision.bedtime)
+        XCTAssertEqual(decision.start, planningTime(14))
+        XCTAssertEqual(decision.target, snapshot.night.optimalBedtimeStart)
+        XCTAssertEqual(decision.minutes, 210)
+        XCTAssertTrue(decision.detail.contains("incomplete"))
         XCTAssertEqual(snapshot.night.source, .recordedEstimate)
         XCTAssertEqual(snapshot.recordedDaytime, .incomplete(120, reason: .incomplete))
         XCTAssertEqual(snapshot.recordedSleepDay, .incomplete(120, reason: .incomplete))
@@ -327,6 +349,11 @@ final class SleepCoachOrchestratorTests: XCTestCase {
         let snapshot = try planningSnapshot(records: naps, at: planningTime(16, 15))
 
         XCTAssertEqual(snapshot.currentSleepKind, .dayNap)
+        let decision = CoachDecision(snapshot)
+        XCTAssertEqual(decision.source, .currentActivity)
+        XCTAssertNil(decision.target)
+        XCTAssertNil(decision.start)
+        XCTAssertNil(decision.minutes)
         XCTAssertEqual(snapshot.nextSleepKind, .nap)
         XCTAssertNil(snapshot.night.recommendation.value)
         XCTAssertTrue(snapshot.recordedDaytime.isIncomplete)
@@ -533,6 +560,10 @@ final class SleepCoachOrchestratorTests: XCTestCase {
         defer { defaults.removeObject(forKey: "typicalBedHour") }
         local.generate(now: now, requestCoaching: false)
         let routine = try XCTUnwrap(local.snapshot)
+        XCTAssertNil(CoachDecision(missing).target)
+        XCTAssertEqual(CoachDecision(routine).source, .routine)
+        XCTAssertNil(CoachDecision(routine).start)
+        XCTAssertNil(CoachDecision(routine).minutes)
         let routinePrompt = builder.buildPrompt(snapshot: routine, records: [], trigger: .manualRefresh)
         XCTAssertTrue(routinePrompt.contains("Nap planning source: Routine-based guidance"))
         XCTAssertTrue(routinePrompt.contains("Bedtime planning source: Routine-based guidance"))
@@ -647,10 +678,11 @@ final class SleepCoachOrchestratorTests: XCTestCase {
         planningCalendar.date(from: DateComponents(year: 2026, month: 11, day: 19, hour: hour, minute: minute))!
     }
 
-    private func planningSnapshot(records: [SleepRecord], wakes: [DailyWakeRecord] = [], at time: Date) throws -> OrchestratedSnapshot {
+    private func planningSnapshot(records: [SleepRecord], wakes: [DailyWakeRecord] = [], at time: Date,
+                                  ageMonths: Int = 9) throws -> OrchestratedSnapshot {
         saveRecords(records)
         saveWakeRecords(wakes)
-        let birth = planningCalendar.date(byAdding: .month, value: -9, to: planningTime(0))!
+        let birth = planningCalendar.date(byAdding: .month, value: -ageMonths, to: planningTime(0))!
         defaults.set(birth, forKey: "babyBirthDate")
         let real = SleepCoachOrchestrator(llmAgent: llmAgent, calendar: planningCalendar, defaults: defaults)
         real.generate(now: time, requestCoaching: false)
