@@ -43,7 +43,7 @@ struct HistoryView: View {
     }
 
     private var showLiveProgress: Bool {
-        visible && scenePhase == .active && range == .day && days.contains { $0.id == selected && $0.active != nil }
+        visible && scenePhase == .active && range == .day && days.contains { $0.id == selected && $0.showsLiveProgress }
     }
 
     private var changes: some Publisher<Notification, Never> {
@@ -139,7 +139,9 @@ struct HistoryView: View {
                 let remaining = 60 - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
                 do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
                 guard !Task.isCancelled, showLiveProgress else { return }
-                rebuild()
+                let tick = Date()
+                if calendar.isDate(tick, inSameDayAs: today) { rebuild(at: tick) }
+                else { refresh() }
             }
         }
         .sheet(isPresented: $picker) { datePicker }
@@ -333,6 +335,7 @@ struct HistoryView: View {
         guard visible, selected <= today else { return }
         let target = SleepListView.SelectedDay(day: selected, calendar: calendar)
         switch action {
+        case .showDay(let date): select(date)
         case .details: editor = .dayDetail(target)
         case .nap:
             sleepEditor = selected == today ? .addSleep(editing: nil, defaultDate: Date()) : .addHistoricalSleep(target)

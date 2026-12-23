@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum HistoryAction {
-    case details, nap, night, wake, edit(SleepRecord), coach
+    case showDay(Date), details, nap, night, wake, edit(SleepRecord), coach
 }
 
 struct HistoryArt: View {
@@ -94,13 +94,23 @@ struct HistoryDayCards: View {
             if day.status == .unavailable {
                 Text(day.status.explanation).fixedSize(horizontal: false, vertical: true)
             } else {
-                HistoryOrbit(day: day, accounting: accounting, action: action)
+                if day.status == .overnight, let night = day.overnight {
+                    HistoryArt("TodaySleepNightActive", 54)
+                    if let minutes = night.minutes {
+                        HistoryAmount(minutes: minutes)
+                        Text("Sleep since midnight").homeFont(14).foregroundStyle(HomeColor.muted)
+                    }
+                    Text(night.record.isOngoing ? "Night sleep in progress" : "Night sleep from yesterday")
+                        .homeFont(16, weight: .semibold)
+                } else {
+                    HistoryOrbit(day: day, accounting: accounting, action: action)
+                }
                 if empty {
                     Text("Add any sleep you remember for \(shortDate).")
                         .homeFont(13, weight: .semibold).foregroundStyle(HomeColor.warm)
                         .frame(maxWidth: .infinity).padding(12)
                         .background(HomeColor.breakTile, in: RoundedRectangle(cornerRadius: 14))
-                } else {
+                } else if day.status != .overnight {
                     metrics
                     if day.status.review || day.status == .unverified { review }
                 }
@@ -128,7 +138,18 @@ struct HistoryDayCards: View {
                             }
                     }
                 }
-                if day.sleeps.isEmpty {
+                if let night = day.overnight {
+                    let dates = HomeDateFormat(calendar: accounting.calendar, locale: locale)
+                    let end = night.record.completedEnd(at: accounting.now).map { dates.time($0) } ?? "Ongoing"
+                    row("TodaySleepNightActive", "Night sleep · continued",
+                        dates.time(day.id) + " – " + end,
+                        night.minutes.map(TimeFormat.minutes) ?? "Review",
+                        .showDay(night.record.date), "overnight")
+                    Text("Started \(dates.day(night.record.date)) at \(dates.time(night.record.date)). Counted on that day.")
+                        .homeFont(12.5).foregroundStyle(HomeColor.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if day.sleeps.isEmpty && day.overnight == nil {
                     if day.wake == nil {
                         row("TodayPlanWakeTime", "Morning wake", "When did the day start?", "", .wake, "wake")
                     }

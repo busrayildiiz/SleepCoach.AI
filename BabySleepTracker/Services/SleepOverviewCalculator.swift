@@ -164,6 +164,37 @@ struct SleepAccounting {
     let now: Date
     let calendar: Calendar
 
+
+    // Calendar context only. Keep the original night and its breaks on their Sleep Day.
+    struct Overnight {
+        let record: SleepRecord
+        let minutes: Int?
+    }
+
+    func overnight(on day: Date, activeID: UUID?) -> Overnight? {
+        guard let bounds = calendar.dateInterval(of: .day, for: day), bounds.start <= now else { return nil }
+        let nights = records.filter { record in
+            guard record.kind == .nightSleep, record.date < bounds.start else { return false }
+            if let end = record.completedEnd(at: now) { return end > bounds.start }
+            return record.isOngoing && record.id == activeID
+        }
+        guard nights.count == 1, let night = nights.first else { return nil }
+        let end = min(bounds.end, night.completedEnd(at: now) ?? now)
+        let window = DateInterval(start: bounds.start, end: end)
+        let uncertain = records.contains { record in
+            if record.kind == .break {
+                guard record.parentNapID == night.id, record.date < end else { return false }
+                guard let stop = record.completedEnd(at: now) else { return true }
+                return stop > bounds.start && (record.date < night.date || stop > (night.completedEnd(at: now) ?? now))
+            }
+            guard record.id != night.id, record.date < end else { return false }
+            return (record.completedEnd(at: now) ?? record.date) > bounds.start || record.date >= bounds.start
+        }
+        let minutes = uncertain ? nil : Self.netMinutes(records: records, now: now, window: window,
+                                                        sleepIDs: [night.id], completedBreaksOnly: true)
+        return Overnight(record: night, minutes: minutes)
+    }
+
     func records(on day: Date) -> [SleepRecord] {
         let sleeps = records.filter { $0.kind != .break && calendar.isDate($0.date, inSameDayAs: day) }
         let ids = Set(sleeps.map(\.id))
