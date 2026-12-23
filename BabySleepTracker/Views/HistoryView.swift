@@ -4,6 +4,7 @@ import Combine
 struct HistoryView: View {
     var confirmation: StillSleepingConfirmation? = nil
     @Environment(\.isTabActive) private var visible
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var type
     @State private var calendar = Calendar.current
     @State private var now = Date()
@@ -39,6 +40,10 @@ struct HistoryView: View {
         case .week: return end
         case .month: return month ?? selected
         }
+    }
+
+    private var showLiveProgress: Bool {
+        visible && scenePhase == .active && range == .day && days.contains { $0.id == selected && $0.active != nil }
     }
 
     private var changes: some Publisher<Notification, Never> {
@@ -127,8 +132,15 @@ struct HistoryView: View {
                 snapshot = .init(sleeps: [], wakes: [], storageIsReadable: false)
             }
         }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
-            if visible && range == .day && days.contains(where: { $0.active != nil }) { now = Date(); rebuild() }
+        .task(id: showLiveProgress) { @MainActor in
+            guard showLiveProgress else { return }
+            while !Task.isCancelled {
+                // Tick on the same minute boundary as Home, independent of tab entry.
+                let remaining = 60 - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
+                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+                guard !Task.isCancelled, showLiveProgress else { return }
+                rebuild()
+            }
         }
         .sheet(isPresented: $picker) { datePicker }
         .sheet(item: $editor, onDismiss: refresh) { destination in router(destination) }
@@ -270,13 +282,14 @@ struct HistoryView: View {
         month = month.map(remap)
         weekEnd = weekEnd.map(remap)
         calendar = current
-        now = reference
         snapshot = TrustedObservationAdapter(defaults: SecureDataStore.shared).snapshot(calendar: current)
-        rebuild()
+        rebuild(at: reference)
         if let coach, refreshedRequest(coach.request.key)?.key != coach.request.key { self.coach = nil }
     }
 
-    private func rebuild() {
+    private func rebuild(at reference: Date = Date()) {
+        // A selection can return from an untimed past day, week or month.
+        now = reference
         let dates: [Date]
         switch range {
         case .day: dates = period.seven(ending: stripEnd ?? min(today, period.shift(selected, 1)))

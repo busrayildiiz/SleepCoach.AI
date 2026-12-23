@@ -101,6 +101,37 @@ final class TodaySleepHeroUITests: XCTestCase {
         capture("coach-reasoning-active", app: app)
     }
 
+    func testLiveNapAppearsInHistoryBeforeBedtimeAndStopsOnFinish() {
+        let app = launch("napActive", live: true)
+        let finish = app.buttons["home.plan.finishNap"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        app.buttons["History"].tap()
+        // The fixture starts 72 minutes ago and can belong to yesterday.
+        let owner = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'history.strip.' AND value CONTAINS 'Day in progress'"
+        )).firstMatch
+        XCTAssertTrue(owner.waitForExistence(timeout: 5))
+        if !owner.isSelected { owner.tap() }
+        let segment = app.buttons["history.arc.22222222-2222-2222-2222-222222222222"]
+        let total = app.buttons["history.overview.total"]
+        XCTAssertTrue(segment.waitForExistence(timeout: 5))
+        XCTAssertTrue(total.label.contains("Live"), total.label)
+        XCTAssertFalse(app.buttons["history.overview.review"].exists)
+        capture("history-live-nap", app: app)
+
+        app.buttons["Home"].tap()
+        tapHomeButton("home.plan.finishNap", app: app)
+        let editor = app.navigationBars["Finish Nap"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        app.buttons["recording.save"].tap()
+        dismissed(editor)
+        assertUpdateFeedback(app, screenshot: "history-finish-nap-update")
+        app.buttons["History"].tap()
+        XCTAssertTrue(segment.waitForExistence(timeout: 5))
+        XCTAssertFalse(total.label.contains("Live"), total.label)
+        XCTAssertFalse(total.label.contains("Unavailable"), total.label)
+    }
+
     func testNapEndRequiresSaveAndBreakKeepsParentRoute() {
         let app = launch("napActive", live: true)
         let finish = app.buttons["home.plan.finishNap"]
@@ -563,9 +594,21 @@ extension TodaySleepHeroUITests {
         let wheels = app.datePickers["recording.end.time"].pickerWheels
         let hours = wheels.element(boundBy: 0)
         reveal(hours, app: app)
-        hours.adjust(toPickerWheelValue: "7")
-        wheels.element(boundBy: 1).adjust(toPickerWheelValue: "21")
-        if wheels.count == 3 { wheels.element(boundBy: 2).adjust(toPickerWheelValue: "AM") }
+        // A wheel may still be decelerating when adjust returns on compact
+        // devices. Let each selection settle before moving the next wheel.
+        func select(_ wheel: XCUIElement, _ target: String) {
+            for _ in 0..<2 {
+                wheel.adjust(toPickerWheelValue: target)
+                let ready = XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value == %@ OR value BEGINSWITH %@", target, target + " "),
+                    object: wheel)
+                if XCTWaiter.wait(for: [ready], timeout: 3) == .completed { return }
+            }
+            XCTFail("The time picker did not settle on \(target). Current value: \(String(describing: wheel.value))")
+        }
+        if wheels.count == 3 { select(wheels.element(boundBy: 2), "AM") }
+        select(hours, "7")
+        select(wheels.element(boundBy: 1), "21")
     }
 
     private func selectedMinute(in wheel: XCUIElement) throws -> Int {

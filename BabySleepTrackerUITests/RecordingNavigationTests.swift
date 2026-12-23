@@ -336,7 +336,9 @@ final class RecordingNavigationTests: XCTestCase {
     }
 
     func testOngoingNightHidesEndAndRemainsOngoingAfterSave() {
-        let app = launch(accessibilitySize: true)
+        // The default nap ends seconds after the minute-aligned start of the
+        // new night. Use the completed historical fixture for a clean live interval.
+        let app = launch(accessibilitySize: true, referenceCapture: true)
         app.buttons["recording.addSleep"].tap()
         app.buttons["recording.kind.night"].tap()
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].waitForExistence(timeout: 5))
