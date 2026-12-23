@@ -499,6 +499,15 @@ struct HomePlanUpdate: Identifiable {
     let days: [Date]
     let calendar: Calendar
     var result: Result? = nil
+
+    /// One day is already named in the header. Adjacent-day changes retain their ownership in each row.
+    var includesChangeDates: Bool {
+        var affectedDays = days
+        if case .some(.complete(let changes, _)) = result {
+            affectedDays += changes.map(\.day)
+        }
+        return Set(affectedDays.map { calendar.startOfDay(for: $0) }).count > 1
+    }
 }
 
 /// Differences between the actual Home projections at a shared evaluation time.
@@ -568,6 +577,138 @@ struct HomePlanChange: Equatable {
         add(.estimatedNapEnd, before.forecast.napEnd.map(Value.time) ?? .estimateUnavailable,
             after.forecast.napEnd.map(Value.time) ?? .estimateUnavailable)
         return changes
+    }
+}
+
+/// Separates a changed value from its estimate window, source and availability explanation.
+/// A window-only or source-only change must not become an identical-time arrow.
+struct HomePlanChangePresentation {
+    struct Comparison: Equatable {
+        let previous: String?
+        let current: String
+
+        init(previous: String? = nil, current: String) {
+            self.previous = previous == current ? nil : previous
+            self.current = current
+        }
+    }
+
+    let title: String
+    let symbol: String
+    let value: Comparison
+    let window: Comparison?
+    let source: Comparison?
+    let explanation: String?
+    let isUnavailable: Bool
+
+    init(change: HomePlanChange, format: HomeDateFormat, includesDay: Bool) {
+        let name = change.field.updateTitle
+        title = includesDay ? String(localized: "\(name) · \(format.day(change.day))") : name
+        symbol = change.field.updateSymbol
+
+        func text(_ value: HomePlanChange.Value) -> String {
+            switch value {
+            case .time(let time): return format.end(time, after: change.day)
+            case .duration(let minutes): return TimeFormat.minutes(minutes)
+            case .estimate(let estimate): return format.end(estimate.time, after: change.day)
+            case .coverage(.confirmedComplete): return String(localized: "Daytime recording reviewed")
+            case .coverage(.incomplete): return String(localized: "Daytime recording marked incomplete")
+            case .coverage(.unknown): return String(localized: "Daytime recording needs review")
+            case .timeUnconfirmed: return String(localized: "Time unconfirmed")
+            case .durationUnavailable(.missing): return String(localized: "No recorded sleep")
+            case .durationUnavailable: return String(localized: "Total unavailable")
+            case .estimateUnavailable: return String(localized: "Estimate unavailable")
+            }
+        }
+        let previous = change.before.flatMap { before in
+            before.hasComparableValue && change.after.hasComparableValue ? text(before) : nil
+        }
+        value = Comparison(previous: previous, current: text(change.after))
+
+        func windowText(_ range: ClosedRange<Date>) -> String {
+            "\(format.end(range.lowerBound, after: change.day))–\(format.end(range.upperBound, after: change.day))"
+        }
+        if case .estimate(let estimate) = change.after {
+            let previousEstimate: HomePlanForecast.Estimate?
+            if case .some(.estimate(let old)) = change.before { previousEstimate = old }
+            else { previousEstimate = nil }
+
+            if let range = estimate.window {
+                window = Comparison(previous: previousEstimate?.window.map(windowText), current: windowText(range))
+            } else if let oldRange = previousEstimate?.window {
+                window = Comparison(previous: windowText(oldRange), current: String(localized: "Window unavailable"))
+            } else {
+                window = nil
+            }
+            source = Comparison(previous: previousEstimate?.source.updateExplanation,
+                                current: estimate.source.updateExplanation)
+        } else {
+            window = nil
+            source = nil
+        }
+
+        switch change.after {
+        case .durationUnavailable(let reason):
+            isUnavailable = true
+            switch reason {
+            case .missing: explanation = String(localized: "A total will appear when sleep duration is recorded.")
+            case .unresolved: explanation = String(localized: "Confirm the sleep end to update this total.")
+            case .unresolvedBreak: explanation = String(localized: "Confirm the awake break end to update this total.")
+            case .conflict: explanation = String(localized: "Some sleep records overlap.")
+            case .incomplete: explanation = String(localized: "Some sleep durations need confirmation.")
+            case nil: explanation = String(localized: "Recorded sleep could not be totaled.")
+            }
+        case .timeUnconfirmed, .estimateUnavailable:
+            isUnavailable = true
+            explanation = nil
+        default:
+            isUnavailable = false
+            explanation = nil
+        }
+    }
+}
+
+private extension HomePlanChange.Field {
+    var updateTitle: String {
+        switch self {
+        case .napStart: return String(localized: "Nap start")
+        case .napEnd: return String(localized: "Nap end")
+        case .nightStart: return String(localized: "Night sleep start")
+        case .nightEnd: return String(localized: "Night sleep end")
+        case .recordedSleep: return String(localized: "Recorded sleep")
+        case .morningWake: return String(localized: "Morning wake")
+        case .followingWake: return String(localized: "Wake ending this sleep day")
+        case .daytimeCoverage: return String(localized: "Daytime review")
+        case .nextNap: return String(localized: "Next nap")
+        case .bedtime: return String(localized: "Expected bedtime")
+        case .expectedMorningWake: return String(localized: "Expected morning wake")
+        case .estimatedNapEnd: return String(localized: "Estimated nap end")
+        }
+    }
+
+    var updateSymbol: String {
+        switch self {
+        case .napStart, .nextNap: return "bed.double"
+        case .napEnd: return "sun.max"
+        case .nightStart, .nightEnd, .bedtime: return "moon"
+        case .morningWake, .followingWake, .expectedMorningWake: return "sunrise"
+        case .recordedSleep: return "clock"
+        case .estimatedNapEnd: return "alarm"
+        case .daytimeCoverage: return "checklist"
+        }
+    }
+}
+
+private extension SleepPlanningSource {
+    var updateExplanation: String {
+        switch self {
+        case .ageGuidance: return String(localized: "Based on age guidance.")
+        case .recordedEstimate: return String(localized: "Based on age and recorded sleep.")
+        case .activityEstimate: return String(localized: "Based on age and the current sleep.")
+        case .routine: return String(localized: "From your saved routine.")
+        case .recorded: return String(localized: "From a recorded sleep.")
+        case .currentActivity: return String(localized: "Based on the current sleep.")
+        }
     }
 }
 

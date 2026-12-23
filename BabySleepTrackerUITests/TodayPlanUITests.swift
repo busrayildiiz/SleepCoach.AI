@@ -604,6 +604,57 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(app.buttons["sleep.addBreak.\(parentID)"].waitForExistence(timeout: 5))
     }
 
+    func testHomeRecordUpdateShowsSingleDayComparisonInLightAndDark() {
+        for dark in [false, true] {
+            let app = launch("morning-wake-verified", dark: dark)
+            let home = TestScrollViewport.home(app)
+            let wake = event("record:\(wakeID)", app: app)
+            home.tap(wake)
+            let edit = app.buttons["home.plan.editWake"]
+            home.tap(edit)
+            let editor = app.navigationBars["Edit Morning Wake"]
+            XCTAssertTrue(editor.waitForExistence(timeout: 5))
+            assertWakeSelection("8:20", app: app)
+            selectWakeMinute("35", app: app)
+            app.buttons["home.wake.save"].tap()
+            waitForDismissal(editor)
+
+            dismissSavedPlanUpdate(in: app) {
+                assertCenteredPlanUpdate(in: app, blocking: app.buttons["home.plan.date"])
+                XCTAssertFalse(app.navigationBars["Day detail"].exists)
+                XCTAssertEqual(app.staticTexts["home.update.status"].label, "Record saved")
+
+                let calendar = Calendar.current
+                let dateFormat = Date.FormatStyle(date: .omitted, time: .omitted, locale: .current,
+                                                 calendar: calendar, timeZone: calendar.timeZone)
+                    .day().month(.abbreviated)
+                let day = Date().formatted(dateFormat)
+                let context = app.staticTexts["home.update.context"].label
+                XCTAssertEqual(context.components(separatedBy: day).count - 1, 1, context)
+
+                let rows = app.descendants(matching: .any).matching(identifier: "home.update.change")
+                    .allElementsBoundByIndex.map(\.label)
+                let wakeRow = rows.first { $0.contains("Morning wake") }
+                XCTAssertNotNil(wakeRow, rows.joined(separator: "\n"))
+                XCTAssertTrue(wakeRow?.contains("08:20 → 08:35") == true, wakeRow ?? "Missing wake change")
+                XCTAssertFalse(wakeRow?.contains(day) == true, "A one-day result must not repeat its date in every row.")
+
+                let guidance = app.descendants(matching: .any)["home.update.guidance"].firstMatch
+                XCTAssertTrue(guidance.exists)
+                XCTAssertTrue(guidance.label.contains("Coach guidance needs a refresh."), guidance.label)
+                XCTAssertFalse(app.descendants(matching: .any)["home.update.progress"].firstMatch.exists)
+                capture("record-update-home-\(dark ? "dark" : "light")", app: app)
+            }
+
+            home.reveal(wake)
+            XCTAssertTrue(wake.label.contains("08:35"), wake.label)
+            home.reveal(app.buttons["home.plan.date"])
+            XCTAssertTrue(app.buttons["home.plan.date"].isHittable)
+            XCTAssertFalse(app.navigationBars["Day detail"].exists)
+            app.terminate()
+        }
+    }
+
     func testStandaloneMorningWakeEditPrefillsCancelsAndSavesRecordedAndVerifiedWake() {
         for scenario in ["morning-wake-recorded", "morning-wake-verified"] {
             let app = launch(scenario)

@@ -597,49 +597,49 @@ private struct HomePlanUpdatePanel: View {
     }
 
     private func changeRow(_ change: HomePlanChange) -> some View {
-        let current = description(change.after, on: change.day)
+        let row = HomePlanChangePresentation(change: change, format: format, includesDay: update.includesChangeDates)
         return HStack(alignment: .top, spacing: 10) {
-            Image(systemName: change.field.symbol)
+            Image(systemName: row.symbol)
                 .homeFont(15)
                 .foregroundStyle(HomeColor.accent)
                 .frame(width: 18)
+                .padding(.top, 1)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                Text("\(change.field.title) · \(format.day(change.day))").homeFont(14)
-                if let previous = change.before {
-                    Text("\(description(previous, on: change.day)) → \(current)")
-                        .homeFont(14).monospacedDigit().foregroundStyle(HomeColor.value)
-                } else {
-                    Text(current).homeFont(14).monospacedDigit().foregroundStyle(HomeColor.value)
+                Text(row.title)
+                    .homeFont(14, weight: .medium)
+                Text(comparisonText(row.value))
+                    .homeFont(14)
+                    .monospacedDigit()
+                    .foregroundStyle(row.isUnavailable ? HomeColor.muted : HomeColor.value)
+                if row.window != nil || row.source != nil || row.explanation != nil {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let window = row.window {
+                            Text("Suggested window: \(comparisonText(window))")
+                                .monospacedDigit()
+                        }
+                        if let source = row.source {
+                            Text(comparisonText(source))
+                        }
+                        if let explanation = row.explanation {
+                            Text(explanation)
+                        }
+                    }
+                    .homeFont(12, relativeTo: .footnote)
+                    .foregroundStyle(HomeColor.muted)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("home.update.change")
     }
 
-    private func description(_ value: HomePlanChange.Value, on day: Date) -> String {
-        switch value {
-        case .time(let time): return format.end(time, after: day)
-        case .duration(let minutes): return TimeFormat.minutes(minutes)
-        case .estimate(let estimate):
-            let time = format.end(estimate.time, after: day)
-            let window = estimate.window.map { range in
-                "\(format.end(range.lowerBound, after: day))–\(format.end(range.upperBound, after: day))"
-            }
-            return [time, window, estimate.source.homeLabel].compactMap { $0 }.joined(separator: " · ")
-        case .coverage(.confirmedComplete): return String(localized: "Daytime recording reviewed")
-        case .coverage(.incomplete): return String(localized: "Daytime recording marked incomplete")
-        case .coverage(.unknown): return String(localized: "Daytime recording needs review")
-        case .timeUnconfirmed: return String(localized: "Time unconfirmed")
-        case .durationUnavailable(.missing): return String(localized: "No recorded sleep total")
-        case .durationUnavailable(.unresolved): return String(localized: "Total not available · Sleep duration needs confirmation")
-        case .durationUnavailable(.unresolvedBreak): return String(localized: "Total not available · An awake break needs confirmation")
-        case .durationUnavailable(.conflict): return String(localized: "Total not available · Some records overlap")
-        case .durationUnavailable: return String(localized: "Sleep total not available")
-        case .estimateUnavailable: return String(localized: "Estimate no longer available")
-        }
+    private func comparisonText(_ value: HomePlanChangePresentation.Comparison) -> String {
+        guard let previous = value.previous else { return value.current }
+        return String(localized: "\(previous) → \(value.current)")
     }
 
     private func notice(_ title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {
@@ -661,33 +661,5 @@ private struct HomePlanUpdatePanel: View {
         Button("Done", action: onDismiss)
             .buttonStyle(HomeActionStyle(primary: true, minHeight: 46))
             .accessibilityIdentifier("home.update.done")
-    }
-}
-
-private extension HomePlanChange.Field {
-    var title: String {
-        switch self {
-        case .napStart: return String(localized: "Nap start")
-        case .napEnd: return String(localized: "Nap end")
-        case .nightStart: return String(localized: "Night sleep start")
-        case .nightEnd: return String(localized: "Night sleep end")
-        case .recordedSleep: return String(localized: "Recorded sleep")
-        case .morningWake: return String(localized: "Morning wake")
-        case .followingWake: return String(localized: "Wake ending this sleep day")
-        case .daytimeCoverage: return String(localized: "Daytime review")
-        case .nextNap: return String(localized: "Next nap")
-        case .bedtime: return String(localized: "Expected bedtime")
-        case .expectedMorningWake: return String(localized: "Expected morning wake")
-        case .estimatedNapEnd: return String(localized: "Estimated nap end")
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .nightStart, .nightEnd, .bedtime: return "moon"
-        case .morningWake, .followingWake, .expectedMorningWake: return "sunrise"
-        case .daytimeCoverage: return "checklist"
-        default: return "clock"
-        }
     }
 }

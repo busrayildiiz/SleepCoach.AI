@@ -213,6 +213,134 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertEqual(confirmedTotal, .init(day: day, field: .recordedSleep, before: nil, after: .duration(45)))
     }
 
+    private var updateFormat: HomeDateFormat {
+        .init(calendar: calendar, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    private func updateRow(_ change: HomePlanChange, includesDay: Bool = false) -> HomePlanChangePresentation {
+        .init(change: change, format: updateFormat, includesDay: includesDay)
+    }
+
+    func testRecordUpdateNewNapHasNoInventedComparisonOrRepeatedDate() throws {
+        let now = at(8, 14)
+        let morning = wake(on: 8)
+        let nap = SleepRecord(date: at(8, 12, 18), duration: 30)
+        let before = plan(at: now, records: [], wakes: [morning])
+        let after = plan(at: now, records: [nap], wakes: [morning])
+        let change = try XCTUnwrap(HomePlanChange.changes(from: before, to: after).first { $0.field == .napStart })
+        let row = updateRow(change)
+
+        XCTAssertEqual(row.title, "Nap start")
+        XCTAssertEqual(row.value, .init(current: "12:18"))
+        XCTAssertNil(row.window)
+        XCTAssertNil(row.source)
+        XCTAssertFalse(row.isUnavailable)
+        XCTAssertEqual(row.symbol, "bed.double")
+    }
+
+    func testRecordUpdateFormatsRealNightAndTotalComparisons() {
+        let night = updateRow(.init(day: at(8, 0), field: .nightStart,
+                                    before: .time(at(8, 20, 50)), after: .time(at(8, 20, 45))))
+        let total = updateRow(.init(day: at(8, 0), field: .recordedSleep,
+                                    before: .duration(448), after: .duration(453)))
+
+        XCTAssertEqual(night.value, .init(previous: "20:50", current: "20:45"))
+        XCTAssertEqual(total.value, .init(previous: "7h 28m", current: "7h 33m"))
+        XCTAssertNotEqual(night.symbol, total.symbol)
+    }
+
+    func testRecordUpdateKeepsWindowOnlyEstimateChangeWithoutIdenticalTimeArrow() throws {
+        let now = at(8, 12, 45)
+        let nap = SleepRecord(date: at(8, 12, 18), duration: 0, isOngoing: true)
+        let old = HomePlanForecast.Estimate(time: at(8, 20, 4), window: at(8, 19, 44)...at(8, 20, 24),
+                                           source: .activityEstimate)
+        let revised = HomePlanForecast.Estimate(time: old.time, window: at(8, 19, 54)...at(8, 20, 14),
+                                               source: old.source)
+        let before = plan(at: now, records: [nap], wakes: [wake(on: 8)], forecast: .init(nextNap: old))
+        let after = plan(at: now, records: [nap], wakes: [wake(on: 8)], forecast: .init(nextNap: revised))
+        let changes = HomePlanChange.changes(from: before, to: after)
+        XCTAssertEqual(changes.map(\.field), [.nextNap])
+        let row = updateRow(try XCTUnwrap(changes.first))
+
+        XCTAssertEqual(row.title, "Next nap", "A late next-nap estimate must retain its domain meaning.")
+        XCTAssertEqual(row.value, .init(current: "20:04"))
+        XCTAssertEqual(row.window, .init(previous: "19:44–20:24", current: "19:54–20:14"))
+        XCTAssertEqual(row.source, .init(current: "Based on age and the current sleep."))
+        XCTAssertTrue(HomePlanChange.changes(from: after, to: after).isEmpty)
+    }
+
+    func testRecordUpdateKeepsSourceOnlyEstimateChangeSeparateFromTime() {
+        let old = HomePlanForecast.Estimate(time: at(8, 19), source: .ageGuidance)
+        let revised = HomePlanForecast.Estimate(time: old.time, source: .recordedEstimate)
+        let row = updateRow(.init(day: at(8, 0), field: .bedtime,
+                                   before: .estimate(old), after: .estimate(revised)))
+
+        XCTAssertEqual(row.value, .init(current: "19:00"))
+        XCTAssertNil(row.window)
+        XCTAssertEqual(row.source, .init(previous: "Based on age guidance.",
+                                         current: "Based on age and recorded sleep."))
+    }
+
+    func testRecordUpdateNewAndRemovedEstimateWindowsStayExplicit() {
+        let estimate = HomePlanForecast.Estimate(time: at(8, 19), window: at(8, 18, 45)...at(8, 19, 15),
+                                                source: .recordedEstimate)
+        let new = updateRow(.init(day: at(8, 0), field: .bedtime, before: nil, after: .estimate(estimate)))
+        XCTAssertEqual(new.value, .init(current: "19:00"))
+        XCTAssertEqual(new.window, .init(current: "18:45–19:15"))
+        XCTAssertNil(new.source?.previous)
+
+        let noWindow = HomePlanForecast.Estimate(time: estimate.time, source: estimate.source)
+        let revised = updateRow(.init(day: at(8, 0), field: .bedtime,
+                                      before: .estimate(estimate), after: .estimate(noWindow)))
+        XCTAssertNil(revised.value.previous)
+        XCTAssertEqual(revised.window, .init(previous: "18:45–19:15", current: "Window unavailable"))
+
+        let removed = updateRow(.init(day: at(8, 0), field: .bedtime,
+                                      before: .estimate(estimate), after: .estimateUnavailable))
+        XCTAssertEqual(removed.value, .init(current: "Estimate unavailable"))
+        XCTAssertTrue(removed.isUnavailable)
+        XCTAssertNil(removed.window)
+        XCTAssertNil(removed.source)
+    }
+
+    func testRecordUpdateSeparatesUnknownTotalFromItsReasonWithoutZeroOrArrow() {
+        let reasons: [SleepPlanningUnavailable?] = [.missing, .unresolved, .unresolvedBreak, .conflict, .incomplete, nil]
+        for reason in reasons {
+            let row = updateRow(.init(day: at(8, 0), field: .recordedSleep,
+                                      before: .duration(60), after: .durationUnavailable(reason)))
+            XCTAssertTrue(row.isUnavailable)
+            XCTAssertNil(row.value.previous)
+            XCTAssertNotEqual(row.value.current, "0m")
+            XCTAssertFalse(row.explanation?.isEmpty ?? true)
+            XCTAssertFalse(row.value.current.contains(" · "))
+        }
+        let overlap = updateRow(.init(day: at(8, 0), field: .recordedSleep, before: nil,
+                                      after: .durationUnavailable(.conflict)))
+        XCTAssertEqual(overlap.value.current, "Total unavailable")
+        XCTAssertEqual(overlap.explanation, "Some sleep records overlap.")
+    }
+
+    func testRecordUpdateDatesAppearOnlyWhenNeededAndKeepCrossDayOwnership() {
+        let nightChange = HomePlanChange(day: at(8, 0), field: .nightEnd, before: .time(at(9, 7, 20)),
+                                        after: .time(at(9, 7, 35)))
+        let wakeChange = HomePlanChange(day: at(9, 0), field: .morningWake, before: .time(at(9, 7, 20)),
+                                       after: .time(at(9, 7, 35)))
+        var update = HomePlanUpdate(id: UUID(), surface: .dayDetail, subject: .morningWake,
+                                    days: [at(9, 0), at(9, 12)], calendar: calendar)
+        update.result = .complete([wakeChange], guidanceNeedsRefresh: true)
+        XCTAssertFalse(update.includesChangeDates, "Times on one owning day must not produce repeated row dates.")
+        XCTAssertEqual(updateRow(wakeChange, includesDay: update.includesChangeDates).title, "Morning wake")
+
+        update.result = .complete([nightChange, wakeChange], guidanceNeedsRefresh: true)
+        XCTAssertTrue(update.includesChangeDates)
+        let night = updateRow(nightChange, includesDay: update.includesChangeDates)
+        let morning = updateRow(wakeChange, includesDay: update.includesChangeDates)
+        XCTAssertEqual(night.title, "Night sleep end · \(updateFormat.day(at(8, 0)))")
+        XCTAssertEqual(morning.title, "Morning wake · \(updateFormat.day(at(9, 0)))")
+        XCTAssertEqual(night.value.current, "07:35 · \(updateFormat.day(at(9, 0)))")
+        XCTAssertEqual(morning.value.current, "07:35")
+    }
+
     func testSelectingCompletedNapOrRecordedWakeDoesNotTargetOngoingNap() {
         let morning = wake(on: 8)
         let completed = SleepRecord(date: at(8, 9), duration: 65)
