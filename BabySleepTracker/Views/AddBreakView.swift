@@ -11,6 +11,12 @@ struct AddBreakView: View {
     @State private var cancellationFailed = false
     @State private var showsParent = false
 
+    @Environment(\.calendar) private var calendar
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var endpoint: RecordingEndpoint?
+
     init(parent: SleepRecord, editingBreak: SleepRecord? = nil, existingBreaks: [SleepRecord] = [],
          records: [SleepRecord]? = nil, onSave: @escaping (SleepRecord) -> Bool) {
         self.existingBreaks = existingBreaks
@@ -19,50 +25,17 @@ struct AddBreakView: View {
         _draft = State(initialValue: AwakeBreakDraft(parent: parent, editing: editingBreak))
     }
 
+    private var format: HomeDateFormat { HomeDateFormat(calendar: calendar, locale: locale) }
+    private var parentTitle: String { draft.parent.kind == .nightSleep ? "Night Sleep" : "Nap" }
+
     var body: some View {
         NavigationStack {
-            RecordingScreen(
-                title: draft.editing == nil ? "Add Awake Break" : "Edit Awake Break",
-                saveTitle: draft.editing == nil ? "Save Awake Break" : "Save Changes",
-                saveEnabled: !submission.isSubmitted && draft.validationMessage(existing: existingBreaks, now: Date()) == nil,
-                onCancel: cancel, onSave: save
-            ) {
-                parentContext
-                VStack(alignment: .leading, spacing: 10) {
-                    RecordingSectionLabel(title: "Awake Interval")
-                    RecordingIntervalCard(start: $draft.start, end: $draft.end, style: .awake,
-                                          feedback: feedback, validation: validation)
-                    if let message = draft.validationMessage(existing: existingBreaks, now: Date()) {
-                        RecordingValidation(message: message)
-                    }
-                }
-                AwakeBreakFeedback(draft: draft, existing: existingBreaks, records: records)
+            TimelineView(.everyMinute) { _ in
+                form(now: Date())
             }
+            .sheet(item: $endpoint) { timeEditor($0) }
             .sheet(isPresented: $showsParent) {
-                NavigationStack {
-                    ScrollView {
-                        RecordingCard {
-                            Text(parentDates).recordingFont(14).foregroundStyle(RecordingColor.secondary)
-                            if draft.parent.completedEnd(at: Date()) != nil {
-                                let net = SleepAccounting(records: records, now: Date(), calendar: .current)
-                                    .completedMinutes(sleepIDs: [draft.parent.id])
-                                Text(net.map { "Saved net sleep: \(RecordingFormat.duration($0))" } ?? "Saved net sleep unknown")
-                                    .recordingFont(15, weight: .semibold)
-                            }
-                        }
-                        .padding(16)
-                    }
-                    .background(RecordingColor.background)
-                    .navigationTitle("Sleep Session")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showsParent = false }
-                                .accessibilityIdentifier("recording.parent.done")
-                        }
-                    }
-                }
-                .tint(RecordingColor.accent)
+                SleepSessionSheet(parent: draft.parent, records: records) { showsParent = false }
             }
             .alert(cancellationFailed ? "Could Not Cancel" : "Could Not Save", isPresented: $saveFailed) {
                 Button("OK", role: .cancel) { }
@@ -72,76 +45,100 @@ struct AddBreakView: View {
                      : "The sleep session may have changed or this interval is already recorded. Your changes are still here; review the record and try again.")
             }
         }
-        .tint(RecordingColor.accent)
+        .tint(HomeColor.accent)
         .onDisappear { if !showsParent { _ = draft.abandon() } }
         .interactiveDismissDisabled(draft.requiresExplicitCancellation)
     }
+
     private func cancel() {
         if draft.abandon() { dismiss() } else { cancellationFailed = true; saveFailed = true }
     }
 
-    private var parentContext: some View {
-        Button { showsParent = true } label: {
-            HStack(spacing: 16) {
-                Image(systemName: draft.parent.kind == .nightSleep ? "moon" : "bed.double")
-                    .recordingFont(23, weight: .regular)
-                    .foregroundStyle(RecordingColor.secondary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(draft.parent.kind == .nightSleep ? "Night Sleep" : "Nap")
-                        .recordingFont(15, weight: .semibold)
-                        .foregroundStyle(RecordingColor.ink)
-                    Text(parentDates)
-                        .recordingFont(13)
-                        .foregroundStyle(RecordingColor.secondary)
+    private func form(now: Date) -> some View {
+        let result = AwakeBreakPreview(draft: draft, existing: existingBreaks, records: records, now: now, calendar: calendar)
+        let sessionEnd = draft.parent.completedEnd(at: now) ?? now
+        let showDates = !calendar.isDate(draft.parent.date, inSameDayAs: sessionEnd) ||
+            !calendar.isDate(draft.start, inSameDayAs: draft.parent.date) || !calendar.isDate(draft.start, inSameDayAs: draft.end)
+        return RecordingScreen(
+            title: draft.editing == nil ? "Add Awake Break" : "Edit Awake Break",
+            saveTitle: draft.editing == nil ? "Save Awake Break" : "Save Changes",
+            saveEnabled: !submission.isSubmitted && draft.validationMessage(existing: existingBreaks, now: now) == nil,
+            onCancel: cancel, onSave: save, spacing: 16, usesEntryCard: true
+        ) {
+            RecordingEntryCard(kind: .break, start: draft.start, end: draft.end, now: now,
+                               ongoingBinding: nil, showsDates: showDates,
+                               editStart: { endpoint = .start }, editEnd: { endpoint = .end }) {
+                parentButton(now: now)
+            }
+            AwakeBreakSummary(preview: result, start: draft.parent.date, format: format)
+        }
+    }
+
+    private func parentButton(now: Date) -> some View {
+        let dates = interval(draft.parent, now: now)
+        return Button { showsParent = true } label: {
+            HStack(spacing: 10) {
+                HistoryArt(draft.parent.kind == .nightSleep ? "TodaySleepNightActive" : "TodaySleepNapActive", 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(parentTitle).homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
+                    Text(dates).homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").recordingFont(13, weight: .medium)
-                    .foregroundStyle(RecordingColor.secondary)
+                Image(systemName: "chevron.right").homeFont(12, weight: .semibold).foregroundStyle(HomeColor.muted)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
-            .background(RecordingSurface())
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Shows the parent sleep session")
+        .accessibilityLabel("\(parentTitle), \(dates)")
+        .accessibilityHint("Shows the sleep session and saved awake breaks")
         .accessibilityIdentifier("recording.parent")
     }
 
-    private var parentDates: String {
-        let start = RecordingFormat.date(draft.parent.date, year: false) + ", " + draft.parent.date.formatted(date: .omitted, time: .shortened)
-        guard let end = draft.parent.completedEnd(at: Date()) else {
-            return start + " · end unconfirmed"
-        }
-        let sameDay = Calendar.current.isDate(draft.parent.date, inSameDayAs: end)
-        return start + " – " + (sameDay ? "" : RecordingFormat.date(end, year: false) + ", ") + end.formatted(date: .omitted, time: .shortened)
+    private func interval(_ record: SleepRecord, now: Date) -> String {
+        let start = format.day(record.date) + ", " + format.time(record.date)
+        guard let end = record.completedEnd(at: now) else { return start + " · end unconfirmed" }
+        let day = calendar.isDate(record.date, inSameDayAs: end) ? "" : format.day(end) + ", "
+        return start + " – " + day + format.time(end)
     }
 
-    private func preview(start: Date, end: Date) -> AwakeBreakDraft {
-        var preview = draft
-        preview.start = start
-        preview.end = end
-        return preview
+    private func timeEditor(_ endpoint: RecordingEndpoint) -> some View {
+        func candidate(_ value: Date) -> AwakeBreakDraft {
+            var copy = draft
+            if endpoint == .start { copy.start = value } else { copy.end = value }
+            return copy
+        }
+        return RecordingTimeEditor(
+            title: endpoint == .start ? "Woke up" : "Fell back asleep",
+            identifier: "recording.\(endpoint.rawValue)",
+            initialValue: endpoint == .start ? draft.start : draft.end,
+            newEntry: endpoint, onStillSleeping: nil, isBreak: true,
+            feedback: { value in feedback(candidate(value), now: Date()) },
+            validation: { value in
+                let now = Date()
+                if endpoint == .start {
+                    return AwakeBreakPreview.startValidation(candidate(value), existing: existingBreaks, now: now)
+                }
+                return candidate(value).validationMessage(existing: existingBreaks, now: now)
+            },
+            onDone: { selection in
+                if endpoint == .start { draft.start = selection.value } else { draft.end = selection.value }
+            }
+        )
+        .presentationDetents(type.isAccessibilitySize || verticalSizeClass == .compact ? [.large] : [.height(450), .large])
+        .presentationDragIndicator(.visible)
     }
 
-    private func feedback(start: Date, end: Date) -> String {
-        let preview = preview(start: start, end: end)
-        let minutes = max(0, Int(end.timeIntervalSince(start) / 60))
-        let now = Date()
-        guard draft.parent.completedEnd(at: now) != nil else {
-            return "Awake \(TimeFormat.minutes(minutes)) · Sleep end unconfirmed"
+    private func feedback(_ candidate: AwakeBreakDraft, now: Date) -> String {
+        guard candidate.validationMessage(existing: existingBreaks, now: now) == nil else {
+            return "Next, choose when your baby fell back asleep."
         }
-        guard preview.validationMessage(existing: existingBreaks, now: now) == nil else {
-            return "Awake \(TimeFormat.minutes(minutes)) · Choose valid times to preview net sleep"
-        }
-        let net = preview.netMinutes(existing: existingBreaks, records: records, now: now)
-        return "Awake \(TimeFormat.minutes(minutes)) · \(net.map { "Net sleep \(TimeFormat.minutes($0))" } ?? "Net sleep unknown")"
-    }
-
-    private func validation(start: Date, end: Date) -> String? {
-        preview(start: start, end: end).validationMessage(existing: existingBreaks, now: Date())
+        let minutes = Int(candidate.end.timeIntervalSince(candidate.start) / 60)
+        let awake = "Awake \(TimeFormat.minutes(minutes))"
+        guard candidate.parent.completedEnd(at: now) != nil else { return awake }
+        let net = candidate.netMinutes(existing: existingBreaks, records: records, now: now, calendar: calendar)
+        return net.map { awake + " · Net sleep \(TimeFormat.minutes($0))" } ?? awake
     }
 
     private func save() {
@@ -154,81 +151,245 @@ struct AddBreakView: View {
     }
 }
 
-private struct AwakeBreakFeedback: View {
-    let draft: AwakeBreakDraft
-    let existing: [SleepRecord]
-    let records: [SleepRecord]
-    @Environment(\.dynamicTypeSize) private var dynamicType
+/// Only the stored session is shown here. The draft belongs to the underlying editor.
+struct SavedSleepSession {
+    let parent: SleepRecord
+    let now: Date
+    let end: Date?
+    let elapsed: Int?
+    let net: Int?
+    let breaks: [SleepRecord]
 
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            summary(now: context.date)
+    init(parent: SleepRecord, records: [SleepRecord], now: Date, calendar: Calendar) {
+        self.parent = parent
+        self.now = now
+        breaks = records.filter { $0.kind == .break && $0.parentNapID == parent.id }
+            .sorted { $0.date < $1.date }
+        end = parent.completedEnd(at: now)
+        if end != nil {
+            net = SleepAccounting(records: records, now: now, calendar: calendar)
+                .completedMinutes(sleepIDs: [parent.id])
+            elapsed = nil
+        } else {
+            net = nil
+            let active = SleepStateCalculator.assess(records: records, wakes: [],
+                evaluation: .init(now: now, calendar: calendar)).active
+            if parent.isOngoing, let active, active.record.id == parent.id, active.record.date == parent.date {
+                elapsed = active.elapsed
+            } else {
+                elapsed = nil
+            }
         }
     }
+}
 
-    @ViewBuilder private func summary(now: Date) -> some View {
-        let proposed = draft.record(existing: existing, now: now)
-        let presentation = proposed.flatMap { candidate in
-            RecordingIntervalPresentation(parent: draft.parent, existing: existing,
-                                          proposed: candidate, editingID: draft.editing?.id, records: records, now: now)
-        }
-        let net = presentation?.netMinutes ?? draft.netMinutes(existing: existing, records: records, now: now)
-        VStack(alignment: .leading, spacing: 10) {
-            RecordingSectionLabel(title: "Sleep Summary")
-            RecordingCard(padding: 20) {
-                if let net {
-                    if let presentation, !dynamicType.isAccessibilitySize {
-                        ViewThatFits(in: .horizontal) {
-                            ringSummary(presentation, net: net, proposed: proposed != nil, diameter: 144)
-                            ringSummary(presentation, net: net, proposed: proposed != nil, diameter: 112)
-                        }
-                    } else {
-                        summaryValues(net: net, proposed: proposed != nil)
-                        if let presentation { RecordingIntervalStrip(presentation: presentation) }
-                    }
-                } else {
-                    awakeDuration
-                    Text(draft.parent.completedEnd(at: now) == nil ? "Sleep end unconfirmed" : "Net sleep unknown")
-                        .recordingFont(13).foregroundStyle(RecordingColor.secondary)
+private struct SleepSessionSheet: View {
+    let parent: SleepRecord
+    let records: [SleepRecord]
+    let done: () -> Void
+    @Environment(\.calendar) private var calendar
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.verticalSizeClass) private var heightClass
+    @State private var contentHeight: CGFloat = 290
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                TimelineView(.everyMinute) { _ in
+                    SleepSessionContent(session: SavedSleepSession(parent: parent, records: records,
+                        now: Date(), calendar: calendar), format: HomeDateFormat(calendar: calendar, locale: locale))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { height in
+                    if height > 0 { contentHeight = height }
+                }
+            }
+            .background(HomeColor.stage.ignoresSafeArea())
+            .navigationTitle("Sleep Session")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: done).accessibilityIdentifier("recording.parent.done")
                 }
             }
         }
+        .tint(HomeColor.accent)
+        .presentationDetents(type.isAccessibilitySize || heightClass == .compact ? [.large] :
+            [.height(min(560, contentHeight + 76)), .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+private struct SleepSessionContent: View {
+    let session: SavedSleepSession
+    let format: HomeDateFormat
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var night: Bool { session.parent.kind == .nightSleep }
+    private var stacked: Bool { type >= .xxLarge }
+    private var open: Bool { session.end == nil }
+    private var lastTime: Date? { session.end ?? (session.elapsed == nil ? nil : session.now) }
+    private var crossesMidnight: Bool {
+        guard let lastTime else { return false }
+        return !format.calendar.isDate(lastTime, inSameDayAs: session.parent.date)
     }
 
-    private func ringSummary(_ presentation: RecordingIntervalPresentation, net: Int,
-                             proposed: Bool, diameter: CGFloat) -> some View {
-        HStack(spacing: diameter < 144 ? 10 : 16) {
-            RecordingIntervalRing(presentation: presentation, diameter: diameter)
-            Rectangle().fill(RecordingColor.border).frame(width: 1, height: 120).accessibilityHidden(true)
-            summaryValues(net: net, proposed: proposed, ringVisible: true).frame(minWidth: diameter < 144 ? 112 : 116, alignment: .leading)
-        }
-    }
-
-    private func summaryValues(net: Int, proposed: Bool, ringVisible: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
-            awakeDuration
-            summaryValue(proposed ? "Resulting net sleep" : "Saved net sleep",
-                         minutes: net, color: RecordingColor.accent, identifier: ringVisible ? "recording.resultingNetSleep" : "recording.netSleep")
-        }
-    }
-
-    private var awakeDuration: some View {
-        summaryValue("Awake duration", minutes: max(0, Int(draft.end.timeIntervalSince(draft.start) / 60)),
-                     color: CoachColor.sun, identifier: "recording.awakeDuration")
-    }
-
-    private func summaryValue(_ title: String, minutes: Int, color: Color, identifier: String) -> some View {
-        HStack(alignment: .top, spacing: 9) {
-            Circle().fill(color).frame(width: 10, height: 10).padding(.top, 4).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title).recordingFont(13).foregroundStyle(RecordingColor.secondary)
-                Text(RecordingFormat.duration(minutes))
-                    .recordingFont(20, weight: .semibold, rounded: true)
-                    .foregroundStyle(RecordingColor.ink)
-                    .monospacedDigit()
-                    .accessibilityIdentifier(identifier)
+    var body: some View {
+        VStack(spacing: 14) {
+            HistoryCard(hero: true) {
+                header
+                if lastTime == nil {
+                    HStack {
+                        Text("Started").homeFont(14).foregroundStyle(HomeColor.muted)
+                        Spacer()
+                        Text(format.time(session.parent.date)).homeFont(19, weight: .semibold)
+                            .monospacedDigit().foregroundStyle(HomeColor.heading)
+                    }
+                    .accessibilityElement(children: .combine)
+                } else if stacked {
+                    metric
+                    clockRow
+                } else {
+                    metric.background { connectors }
+                    clockRow.padding(.top, -10)
+                }
             }
+            savedBreaks
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var header: some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                             : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            HStack(spacing: 10) {
+                HistoryArt(night ? "TodaySleepNightActive" : "TodaySleepNapActive", 54)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(night ? "Night Sleep" : "Nap").homeFont(18, weight: .semibold)
+                        .foregroundStyle(HomeColor.heading)
+                    ViewThatFits(in: .horizontal) {
+                        Text(format.fullDay(session.parent.date)).fixedSize()
+                        Text(session.parent.date.formatted(format.base.day().month(.abbreviated).year()))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Label(open ? "End pending" : "Completed", systemImage: open ? "clock" : "checkmark.circle.fill")
+                .homeFont(12, weight: .semibold, relativeTo: .caption)
+                .foregroundStyle(open ? HomeColor.warm : HomeColor.live)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(open ? HomeColor.breakTile : HomeColor.liveBackground, in: Capsule())
+                .fixedSize(horizontal: !stacked, vertical: true)
+                .accessibilityIdentifier("recording.session.status")
+        }
+    }
+
+    private var metric: some View {
+        VStack(spacing: 3) {
+            HomeDuration((session.elapsed ?? session.net).map(RecordingFormat.duration) ?? "—", number: 35, unit: 20)
+                .monospacedDigit()
+                .accessibilityIdentifier("recording.session.duration")
+            Text(session.elapsed != nil ? "Time since start" : (session.net == nil ? "Net sleep unavailable" : "Net sleep"))
+                .homeFont(13, weight: .medium, relativeTo: .footnote)
+                .foregroundStyle(HomeColor.muted)
+                .accessibilityIdentifier("recording.session.caption")
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var connectors: some View {
+        Canvas { context, size in
+            for trailing in [false, true] {
+                let sign: CGFloat = trailing ? 1 : -1
+                let center = size.width / 2
+                let x = center + sign * (center - 30)
+                let dot = CGPoint(x: x, y: size.height - 8)
+                let pending = open && trailing
+                let color = pending ? HomeColor.warm : HomeColor.accent
+                if center > 130 {
+                    var line = Path()
+                    line.move(to: CGPoint(x: center + sign * 83, y: 19))
+                    line.addQuadCurve(to: dot, control: CGPoint(x: x, y: 20))
+                    context.stroke(line, with: .color(HomeColor.ribbon.opacity(0.85)),
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: pending ? [3, 5] : []))
+                }
+                for radius: CGFloat in [8, 4] {
+                    let rect = CGRect(x: x - radius, y: dot.y - radius, width: 2 * radius, height: 2 * radius)
+                    context.fill(Path(ellipseIn: rect), with: .color(color.opacity(radius == 8 ? 0.14 : 1)))
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var clockRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            clock(session.parent.date, label: "Started")
+            Spacer(minLength: 0)
+            clock(lastTime, label: session.elapsed != nil ? "Now" : "Ended")
+        }
+    }
+
+    private func clock(_ date: Date?, label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(date.map(format.time) ?? "—").homeFont(17, weight: .semibold)
+                .monospacedDigit().foregroundStyle(HomeColor.heading)
+            Text(label).homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted)
+            if crossesMidnight, let date {
+                Text(format.day(date)).homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted)
+            }
+        }
+        .frame(minWidth: 60)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var savedBreaks: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 9) {
+                HomeArt.morningWake.image(size: 34)
+                Text(session.breaks.isEmpty ? "No awake breaks saved yet" : "Saved awake breaks")
+                    .homeFont(14, weight: .semibold, relativeTo: .subheadline)
+                    .foregroundStyle(HomeColor.heading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("recording.session.breaks")
+            }
+            ForEach(session.breaks) { record in
+                Divider()
+                breakRow(record)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 21))
+        .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(HomeColor.coachLine) }
+    }
+
+    private func breakRow(_ record: SleepRecord) -> some View {
+        let end = record.completedEnd(at: session.now)
+        let times = format.time(record.date) + " – " + (end.map(format.time) ?? "—")
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(times).homeFont(15, weight: .medium).monospacedDigit().foregroundStyle(HomeColor.heading)
+                if crossesMidnight || !format.calendar.isDate(record.date, inSameDayAs: session.parent.date) ||
+                    end.map({ !format.calendar.isDate(record.date, inSameDayAs: $0) }) == true {
+                    let days = end.flatMap { format.calendar.isDate(record.date, inSameDayAs: $0) ? nil : format.day($0) }
+                    Text(format.day(record.date) + (days.map { " – " + $0 } ?? ""))
+                        .homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(end.map { RecordingFormat.duration(Int($0.timeIntervalSince(record.date) / 60)) } ?? "End pending")
+                .homeFont(15, weight: .semibold).foregroundStyle(HomeColor.warm)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("recording.session.break.\(record.id)")
     }
 }

@@ -272,7 +272,13 @@ final class TodaySleepHeroUITests: XCTestCase {
         tapHomeButton("home.plan.event.bedtime", app: app)
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].waitForExistence(timeout: 5), app.debugDescription)
         let ongoing = app.switches["recording.ongoing"]
-        reveal(ongoing, app: app)
+        // The switch is the final control above the fixed Save footer.
+        // A partially covered SwiftUI row can still report itself as hittable.
+        let form = app.scrollViews.containing(.switch, identifier: "recording.ongoing").firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 5))
+        form.swipeUp()
+        XCTAssertTrue(ongoing.isHittable)
+        XCTAssertLessThanOrEqual(ongoing.frame.maxY, app.buttons["recording.save"].frame.minY - 12)
         XCTAssertEqual(ongoing.value as? String, "0")
         ongoing.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -20, dy: 0)).tap()
@@ -588,9 +594,21 @@ extension TodaySleepHeroUITests {
         let wheels = app.datePickers["recording.end.time"].pickerWheels
         let hours = wheels.element(boundBy: 0)
         reveal(hours, app: app)
-        hours.adjust(toPickerWheelValue: "7")
-        wheels.element(boundBy: 1).adjust(toPickerWheelValue: "21")
-        if wheels.count == 3 { wheels.element(boundBy: 2).adjust(toPickerWheelValue: "AM") }
+        // A wheel may still be decelerating when adjust returns on compact
+        // devices. Let each selection settle before moving the next wheel.
+        func select(_ wheel: XCUIElement, _ target: String) {
+            for _ in 0..<2 {
+                wheel.adjust(toPickerWheelValue: target)
+                let ready = XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value == %@ OR value BEGINSWITH %@", target, target + " "),
+                    object: wheel)
+                if XCTWaiter.wait(for: [ready], timeout: 3) == .completed { return }
+            }
+            XCTFail("The time picker did not settle on \(target). Current value: \(String(describing: wheel.value))")
+        }
+        if wheels.count == 3 { select(wheels.element(boundBy: 2), "AM") }
+        select(hours, "7")
+        select(wheels.element(boundBy: 1), "21")
     }
 
     private func selectedMinute(in wheel: XCUIElement) throws -> Int {

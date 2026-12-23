@@ -19,6 +19,7 @@ struct HistoryView: View {
     @State private var picked = Date()
     @State private var pickingWeek = false
     @State private var editor: SleepListView.ActiveSheet?
+    @State private var sleepEditor: SleepListView.ActiveSheet?
     @State private var pause: SleepRecord?
     @State private var coach: HomeCoachDestination?
     @State private var comparison: HistoryComparison?
@@ -143,7 +144,8 @@ struct HistoryView: View {
         }
         .sheet(isPresented: $picker) { datePicker }
         .sheet(item: $editor, onDismiss: refresh) { destination in router(destination) }
-        .sheet(item: $pause, onDismiss: refresh) { record in
+        .fullScreenCover(item: $sleepEditor, onDismiss: refresh) { destination in router(destination) }
+        .fullScreenCover(item: $pause, onDismiss: refresh) { record in
             if let parent = accounting.records.first(where: { $0.id == record.parentNapID && $0.kind != .break }) {
                 AddBreakView(parent: parent, editingBreak: record,
                     existingBreaks: accounting.records.filter { $0.parentNapID == parent.id && $0.kind == .break },
@@ -332,8 +334,11 @@ struct HistoryView: View {
         let target = SleepListView.SelectedDay(day: selected, calendar: calendar)
         switch action {
         case .details: editor = .dayDetail(target)
-        case .nap: editor = selected == today ? .addSleep(editing: nil, defaultDate: now) : .addHistoricalSleep(target)
-        case .night: editor = selected == today ? .addNightSleep(defaultDate: now) : .backfillNight(day: selected, calendar: calendar)
+        case .nap:
+            sleepEditor = selected == today ? .addSleep(editing: nil, defaultDate: Date()) : .addHistoricalSleep(target)
+        case .night:
+            if selected == today { sleepEditor = .addNightSleep(defaultDate: Date()) }
+            else { editor = .backfillNight(day: selected, calendar: calendar) }
         case .wake:
             if let wake = DailyWakeRecord.uniqueObservation(in: snapshot.wakes.map(\.record), on: selected, at: now, calendar: calendar) {
                 guard let context = MorningWakeCorrectionContext.load(wakeID: wake.id, at: Date(), calendar: calendar),
@@ -350,7 +355,11 @@ struct HistoryView: View {
             }
         case .edit(let record):
             if record.kind == .break { pause = record }
-            else if record.kind == .nightSleep && days.first(where: { $0.id == selected })?.linkedWake != nil {
+            else if record.kind == .dayNap {
+                sleepEditor = record.isOngoing
+                    ? .endSleep(parent: record, review: days.first(where: { $0.id == selected })?.active?.id != record.id)
+                    : .addSleep(editing: record, defaultDate: record.date)
+            } else if record.kind == .nightSleep && days.first(where: { $0.id == selected })?.linkedWake != nil {
                 linkedNight = record
             } else if record.isOngoing {
                 editor = .endSleep(parent: record, review: days.first(where: { $0.id == selected })?.active?.id != record.id)
