@@ -23,6 +23,23 @@ final class HistoryPresentationTests: XCTestCase {
             accounting: .init(records: records, now: at(17, 12, 41), calendar: calendar), activeID: active)
     }
 
+    func testAddOptionsOnlyOfferMissingWakeAndNightButAlwaysAllowAnotherNap() {
+        let nap = SleepRecord(date: at(16, 11), duration: 50)
+        let night = SleepRecord(date: at(16, 20), duration: 0, kind: .nightSleep, isOngoing: true)
+        XCTAssertEqual(project([nap]).recordOptions, [.nap, .night])
+        XCTAssertEqual(project([nap, night]).recordOptions, [.nap])
+        XCTAssertTrue(project([], readable: false).recordOptions.isEmpty)
+
+        func options(_ wakes: [DailyWakeRecord]) -> [HistoryDay.RecordOption] {
+            HistoryDay(day: at(16), snapshot: .init(records: [nap], wakeRecords: wakes),
+                       accounting: .init(records: [nap], now: at(16, 15), calendar: calendar),
+                       activeID: nil).recordOptions
+        }
+        XCTAssertEqual(options([]), [.wake, .nap, .night])
+        XCTAssertEqual(options([.init(day: at(16), wakeTime: at(16, 7)),
+                                .init(day: at(16), wakeTime: at(16, 8))]), [.nap, .night])
+    }
+
     func testHomeAndHistoryPlaceTheSameNapOnTheOrbit() throws {
         let wake = DailyWakeRecord(day: at(16), wakeTime: at(16, 8, 28))
         let nap = SleepRecord(date: at(16, 12, 20), duration: 116)
