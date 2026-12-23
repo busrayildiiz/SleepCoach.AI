@@ -30,12 +30,11 @@ final class RecordingNavigationTests: XCTestCase {
                     // Keep the visible target inside the scroll area above the tab bar.
                     viewport.size.height = max(0, min(viewport.maxY, addSleep.frame.minY) - viewport.minY)
                 }
-                if element.identifier == "recording.ongoing" {
+                if element.identifier == "recording.ongoing" || element.identifier == "recording.backfill.confirm" {
                     let save = app.buttons["recording.save"]
                     if save.exists && !save.frame.isEmpty {
                         // RecordingScreen's fixed bottom inset starts 12pt above Save.
-                        // A wide AX switch can report hittable while its trailing thumb
-                        // is covered by that inset, especially with a two-date header.
+                        // A control can report hittable while partially covered by Save.
                         viewport.size.height = max(0, min(viewport.maxY, save.frame.minY - 12) - viewport.minY)
                     } else {
                         recordingDiagnostics("missing-save-viewport", element: element, app: app)
@@ -136,6 +135,45 @@ final class RecordingNavigationTests: XCTestCase {
         app.buttons["recording.cancel"].tap()
         waitForDismissal(of: editor)
         XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(selected.isSelected)
+    }
+
+    func testHistoryPastNightUsesSharedCardAndRequiresConfirmationAfterSwitchingToOngoing() throws {
+        let app = launch(appearance: "dark")
+        let calendar = Calendar.current
+        let day = try XCTUnwrap(calendar.date(byAdding: .day, value: -3, to: calendar.startOfDay(for: Date())))
+        app.buttons["History"].tap()
+        let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        selected.tap()
+        let night = app.buttons["history.records.night"]
+        XCTAssertTrue(night.waitForExistence(timeout: 5))
+        TestScrollViewport(app: app, scroll: app.scrollViews["history.root"]).tap(night)
+
+        let editor = app.navigationBars["Record Night Sleep"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        let format = DateFormatter()
+        format.dateFormat = "d MMM yyyy"
+        XCTAssertEqual(app.buttons["recording.date.edit"].value as? String, format.string(from: day))
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Sleep duration")
+        XCTAssertFalse(app.buttons["recording.kind.nap"].exists)
+        let wake = app.switches["recording.backfill.linkWake"]
+        XCTAssertEqual(wake.value as? String, "0")
+        let save = app.buttons["recording.save"]
+        XCTAssertFalse(save.isEnabled)
+        capture("record-night-history-dark", app: app)
+
+        let confirm = app.buttons["recording.backfill.confirm"]
+        reveal(confirm, in: app)
+        confirm.tap()
+        XCTAssertTrue(save.isEnabled)
+        setOngoing(true, in: app)
+        XCTAssertFalse(wake.exists)
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertEqual(confirm.label, "Confirm observed start")
+        app.buttons["recording.cancel"].tap()
+        waitForDismissal(of: editor)
+        XCTAssertTrue(night.waitForExistence(timeout: 5))
         XCTAssertTrue(selected.isSelected)
     }
 

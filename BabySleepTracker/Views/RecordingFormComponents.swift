@@ -694,7 +694,10 @@ struct RecordingEntryCard<Header: View>: View {
             }
             .padding(16)
             .modifier(HomeCardSurface())
-            if let ongoingBinding { stillSleeping(ongoingBinding) }
+            if let ongoingBinding {
+                RecordingSwitchRow(title: "Still Sleeping", art: .coach, isOn: ongoingBinding,
+                                   identifier: "recording.ongoing", hint: sleepingHintText)
+            }
         }
     }
 
@@ -756,37 +759,47 @@ struct RecordingEntryCard<Header: View>: View {
         .contentShape(Rectangle())
     }
 
-    private var sleepingHint: some View {
-        Text(ongoing ? (nap ? "Finish this nap from Home when your baby wakes." : "End this sleep from Home when your baby wakes.") :
-                "Save just the start time and add the end later.")
-            .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
-            .fixedSize(horizontal: false, vertical: true)
+    private var sleepingHintText: LocalizedStringKey {
+        ongoing ? (nap ? "Finish this nap from Home when your baby wakes." : "End this sleep from Home when your baby wakes.") :
+            "Save just the start time and add the end later."
     }
+}
 
-    private func stillSleeping(_ binding: Binding<Bool>) -> some View {
+struct RecordingSwitchRow: View {
+    let title: LocalizedStringKey
+    let art: HomeArt
+    @Binding var isOn: Bool
+    let identifier: String
+    var hint: LocalizedStringKey? = nil
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sleepingSwitch(binding)
-            if type.isAccessibilitySize { sleepingHint }
+            Toggle(isOn: $isOn) {
+                HStack(spacing: 10) {
+                    if !type.isAccessibilitySize { art.image(size: 40) }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(title).homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !type.isAccessibilitySize { detail }
+                    }
+                }
+            }
+            .toggleStyle(.switch)
+            .tint(HomeColor.live)
+            .accessibilityIdentifier(identifier)
+            if type.isAccessibilitySize { detail }
         }
         .padding(16)
         .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 21))
         .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
     }
 
-    private func sleepingSwitch(_ binding: Binding<Bool>) -> some View {
-        Toggle(isOn: binding) {
-            HStack(spacing: 10) {
-                if !type.isAccessibilitySize { HomeArt.coach.image(size: 40) }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Still Sleeping").homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !type.isAccessibilitySize { sleepingHint }
-                }
-            }
+    @ViewBuilder private var detail: some View {
+        if let hint {
+            Text(hint).homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .toggleStyle(.switch)
-        .tint(HomeColor.live)
-        .accessibilityIdentifier("recording.ongoing")
     }
 }
 

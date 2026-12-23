@@ -338,7 +338,7 @@ struct HistoryView: View {
             sleepEditor = selected == today ? .addSleep(editing: nil, defaultDate: Date()) : .addHistoricalSleep(target)
         case .night:
             if selected == today { sleepEditor = .addNightSleep(defaultDate: Date()) }
-            else { editor = .backfillNight(day: selected, calendar: calendar) }
+            else { sleepEditor = .backfillNight(day: selected, calendar: calendar) }
         case .wake:
             if let wake = DailyWakeRecord.uniqueObservation(in: snapshot.wakes.map(\.record), on: selected, at: now, calendar: calendar) {
                 guard let context = MorningWakeCorrectionContext.load(wakeID: wake.id, at: Date(), calendar: calendar),
