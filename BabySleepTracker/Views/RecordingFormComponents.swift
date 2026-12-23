@@ -696,7 +696,7 @@ struct RecordingEntryCard<Header: View>: View {
             .modifier(HomeCardSurface())
             if let ongoingBinding {
                 RecordingSwitchRow(title: "Still Sleeping", art: .coach, isOn: ongoingBinding,
-                                   identifier: "recording.ongoing", hint: sleepingHintText)
+                                   identifier: "recording.ongoing", hint: sleepingHint)
             }
         }
     }
@@ -759,18 +759,20 @@ struct RecordingEntryCard<Header: View>: View {
         .contentShape(Rectangle())
     }
 
-    private var sleepingHintText: LocalizedStringKey {
-        ongoing ? (nap ? "Finish this nap from Home when your baby wakes." : "End this sleep from Home when your baby wakes.") :
-            "Save just the start time and add the end later."
+    private var sleepingHint: some View {
+        Text(ongoing ? (nap ? "Finish this nap from Home when your baby wakes." : "End this sleep from Home when your baby wakes.") :
+                "Save just the start time and add the end later.")
+            .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-struct RecordingSwitchRow: View {
+struct RecordingSwitchRow<Hint: View>: View {
     let title: LocalizedStringKey
     let art: HomeArt
     @Binding var isOn: Bool
     let identifier: String
-    var hint: LocalizedStringKey? = nil
+    let hint: Hint
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -781,25 +783,18 @@ struct RecordingSwitchRow: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(title).homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
                             .fixedSize(horizontal: false, vertical: true)
-                        if !type.isAccessibilitySize { detail }
+                        if !type.isAccessibilitySize { hint }
                     }
                 }
             }
             .toggleStyle(.switch)
             .tint(HomeColor.live)
             .accessibilityIdentifier(identifier)
-            if type.isAccessibilitySize { detail }
+            if type.isAccessibilitySize { hint }
         }
         .padding(16)
         .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 21))
         .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
-    }
-
-    @ViewBuilder private var detail: some View {
-        if let hint {
-            Text(hint).homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 

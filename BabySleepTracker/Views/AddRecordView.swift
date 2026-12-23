@@ -8,7 +8,7 @@ struct AddRecordView: View {
     private let isNewSleep: Bool
     private let recordingCalendar: Calendar?
     private var editingNap: Bool { editingRecord?.kind == .dayNap && draft.completionCalendar == nil }
-    private var usesEntryCard: Bool { editingRecord == nil || editingNap }
+    private var usesEntryCard: Bool { isNewSleep || editingNap }
     private var endUnconfirmed: Bool {
         (draft.isOngoing && editingRecord?.isOngoing == true) ||
             (draft.requiresEndConfirmation && !draft.hasConfirmedEnd)
@@ -72,6 +72,11 @@ struct AddRecordView: View {
     }
 
     var body: some View {
+        // Historical nights share the card without adopting the new-entry draft defaults.
+        recordingScreen(usesEntryCard: draft.backfillCalendar != nil || usesEntryCard)
+    }
+
+    private func recordingScreen(usesEntryCard: Bool) -> some View {
         NavigationStack {
             RecordingScreen(title: title,
                             saveTitle: editingRecord == nil ? (vm.kind == .nightSleep ? "Save Night Sleep" : "Save Nap") : "Save Changes",
@@ -130,7 +135,8 @@ struct AddRecordView: View {
                     if draft.backfillCalendar != nil {
                         if !draft.isOngoing {
                             RecordingSwitchRow(title: "This night ended at morning wake", art: .morningWake,
-                                               isOn: $linkMorningWake, identifier: "recording.backfill.linkWake")
+                                               isOn: $linkMorningWake, identifier: "recording.backfill.linkWake",
+                                               hint: EmptyView())
                         }
                         Button {
                             draft.confirmBackfilledNightTimes(now: Date())
