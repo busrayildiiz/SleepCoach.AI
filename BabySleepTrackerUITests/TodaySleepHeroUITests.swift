@@ -101,6 +101,37 @@ final class TodaySleepHeroUITests: XCTestCase {
         capture("coach-reasoning-active", app: app)
     }
 
+    func testLiveNapAppearsInHistoryBeforeBedtimeAndStopsOnFinish() {
+        let app = launch("napActive", live: true)
+        let finish = app.buttons["home.plan.finishNap"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        app.buttons["History"].tap()
+        // The fixture starts 72 minutes ago and can belong to yesterday.
+        let owner = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'history.strip.' AND value CONTAINS 'Day in progress'"
+        )).firstMatch
+        XCTAssertTrue(owner.waitForExistence(timeout: 5))
+        if !owner.isSelected { owner.tap() }
+        let segment = app.buttons["history.arc.22222222-2222-2222-2222-222222222222"]
+        let total = app.buttons["history.overview.total"]
+        XCTAssertTrue(segment.waitForExistence(timeout: 5))
+        XCTAssertTrue(total.label.contains("Live"), total.label)
+        XCTAssertFalse(app.buttons["history.overview.review"].exists)
+        capture("history-live-nap", app: app)
+
+        app.buttons["Home"].tap()
+        tapHomeButton("home.plan.finishNap", app: app)
+        let editor = app.navigationBars["Finish Nap"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        app.buttons["recording.save"].tap()
+        dismissed(editor)
+        assertUpdateFeedback(app, screenshot: "history-finish-nap-update")
+        app.buttons["History"].tap()
+        XCTAssertTrue(segment.waitForExistence(timeout: 5))
+        XCTAssertFalse(total.label.contains("Live"), total.label)
+        XCTAssertFalse(total.label.contains("Unavailable"), total.label)
+    }
+
     func testNapEndRequiresSaveAndBreakKeepsParentRoute() {
         let app = launch("napActive", live: true)
         let finish = app.buttons["home.plan.finishNap"]

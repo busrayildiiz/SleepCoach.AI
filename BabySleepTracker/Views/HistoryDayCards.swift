@@ -298,7 +298,8 @@ struct HistoryDayCards: View {
     private func sleepRow(_ sleep: SleepRecord) -> some View {
         let nap = sleep.kind == .dayNap
         let index = (day.naps.firstIndex { $0.id == sleep.id } ?? 0) + 1
-        let amount = accounting.completedMinutes(sleepIDs: [sleep.id]).map(TimeFormat.minutes)
+        let minutes = day.active?.id == sleep.id ? day.activeNapMinutes : accounting.completedMinutes(sleepIDs: [sleep.id])
+        let amount = minutes.map(TimeFormat.minutes)
         return row(nap ? "TodaySleepNapActive" : "TodaySleepNightActive", nap ? "Nap \(index)" : "Night sleep",
                    interval(sleep), amount ?? (day.active?.id == sleep.id ? "Ongoing" : "Review"),
                    sleep.id.uuidString) { action(.edit(sleep)) }

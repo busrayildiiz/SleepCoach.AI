@@ -97,6 +97,7 @@ struct HistoryDay: Identifiable {
     let sleeps: [SleepRecord]
     let breaks: [SleepRecord]
     let active: SleepRecord?
+    let activeNapMinutes: Int?
     let total: Int?
     let daytime: Int?
     let night: Int?
@@ -105,6 +106,33 @@ struct HistoryDay: Identifiable {
     let linkedWake: DailyWakeRecord?
     var naps: [SleepRecord] { sleeps.filter { $0.kind == .dayNap } }
     var bedtime: SleepRecord? { sleeps.first { $0.kind == .nightSleep } }
+
+    struct NapSegment: Identifiable {
+        let record: SleepRecord
+        let minutes: Int
+        let range: ClosedRange<Double>
+        var id: UUID { record.id }
+    }
+
+    func napSegments(accounting: SleepAccounting) -> [NapSegment] {
+        guard status != .conflict, status != .awake else { return [] }
+        let sessions = naps
+        return sessions.enumerated().compactMap { index, nap in
+            let live = nap.id == active?.id
+            guard let minutes = live ? activeNapMinutes : accounting.completedMinutes(sleepIDs: [nap.id]),
+                  let end = live ? accounting.now : nap.completedEnd(at: accounting.now) else { return nil }
+            let range: ClosedRange<Double>
+            if let wake, let bed = bedtime?.date {
+                guard bed > wake, nap.date >= wake, end <= bed else { return nil }
+                let span = bed.timeIntervalSince(wake)
+                range = (nap.date.timeIntervalSince(wake) / span)...(end.timeIntervalSince(wake) / span)
+            } else {
+                // Use Home's event order without inventing a bedtime or a nap end.
+                range = HomePlanArcLayout.orderedPosition(index: index, count: sessions.count).segment
+            }
+            return NapSegment(record: nap, minutes: minutes, range: range)
+        }
+    }
 
     init(day: Date, snapshot: LearningEvidenceSnapshot, accounting: SleepAccounting, activeID: UUID?) {
         id = day
@@ -177,6 +205,11 @@ struct HistoryDay: Identifiable {
             return review.confirmedEvidenceIdentity == LearningDaytimeEvidence.identity(morning: a, following: b, naps: [])
         } == true
         let reliable = snapshot.storageIsReadable && !conflict && !badBreak
+        if reliable, let live, live.kind == .dayNap {
+            activeNapMinutes = live.totalMinutes(breaks: pauses.filter { $0.parentNapID == live.id }, at: now)
+        } else {
+            activeNapMinutes = nil
+        }
         daytime = reliable ? (zero ? 0 : accounting.recordedProgress(on: day, kind: .dayNap, active: live).minutes) : nil
         night = reliable ? accounting.recordedProgress(on: day, kind: .nightSleep, active: live).minutes : nil
         total = reliable ? summary.minutes : nil

@@ -6,30 +6,8 @@ struct HistoryOrbit: View {
     let action: (HistoryAction) -> Void
     @Environment(\.locale) private var locale
 
-    private struct Segment: Identifiable {
-        let record: SleepRecord
-        let minutes: Int
-        let range: ClosedRange<Double>
-        var id: UUID { record.id }
-    }
-
-    private func segments() -> [Segment] {
-        guard let wake = day.wake, let bed = day.bedtime?.date, bed > wake,
-              day.status != .conflict, day.status != .awake else { return [] }
-        let span = bed.timeIntervalSince(wake)
-        var result: [Segment] = []
-        for nap in day.naps {
-            guard let end = nap.completedEnd(at: accounting.now), nap.date >= wake, end >= nap.date, end <= bed,
-                  let minutes = accounting.completedMinutes(sleepIDs: [nap.id]) else { continue }
-            let startFraction = nap.date.timeIntervalSince(wake) / span
-            let endFraction = end.timeIntervalSince(wake) / span
-            result.append(.init(record: nap, minutes: minutes, range: startFraction...endFraction))
-        }
-        return result
-    }
-
     var body: some View {
-        let items = segments()
+        let items = day.napSegments(accounting: accounting)
         let ranges = items.map(\.range)
         SleepOrbit(segments: ranges, dashed: day.wake == nil || day.bedtime == nil) { geometry in
             if items.count == day.naps.count && geometry.canPlaceLabels(ranges) {
@@ -53,6 +31,11 @@ struct HistoryOrbit: View {
         } endpoint: { sun in
             endpoint(sun)
         }
+        if !items.isEmpty && (day.wake == nil || day.bedtime == nil) {
+            Text("Events in order · not to scale")
+                .homeFont(11, relativeTo: .caption).foregroundStyle(HomeColor.muted)
+                .frame(maxWidth: .infinity)
+        }
     }
 
     private var summary: some View {
@@ -70,6 +53,7 @@ struct HistoryOrbit: View {
 
     private var caption: String {
         if day.total == nil { return day.id.formatted(.dateTime.month().day()) }
+        if day.activeNapMinutes != nil { return "Live · Sleep so far" }
         if day.active != nil || accounting.calendar.isDate(day.id, inSameDayAs: accounting.now) { return "Sleep so far" }
         if day.night == nil && day.daytime != nil { return "Daytime sleep only" }
         if day.status == .napEnd { return "Partial record" }
