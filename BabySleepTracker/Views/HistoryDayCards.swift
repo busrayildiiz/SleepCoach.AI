@@ -119,7 +119,9 @@ struct HistoryDayCards: View {
                         Button { add = true } label: {
                             Label("Add", systemImage: "plus").homeFont(13, weight: .semibold)
                                 .foregroundStyle(HomeColor.accent).padding(.horizontal, 13).padding(.vertical, 7)
-                                .background(HomeColor.inset, in: Capsule()).frame(minHeight: 44)
+                                .background(HomeColor.inset, in: Capsule())
+                                .frame(minWidth: 44, minHeight: 46)
+                                .contentShape(Rectangle())
                         }.accessibilityIdentifier("history.records.add")
                             .sheet(isPresented: $add, onDismiss: openPendingRecord) {
                                 recordPicker
@@ -161,7 +163,7 @@ struct HistoryDayCards: View {
                     Image(systemName: "xmark").font(.subheadline.bold())
                         .foregroundStyle(HomeColor.accent)
                         .frame(width: 34, height: 34).background(HomeColor.inset, in: Circle())
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                        .frame(width: 46, height: 46).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier("history.records.close")
