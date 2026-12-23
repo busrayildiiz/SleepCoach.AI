@@ -241,7 +241,13 @@ final class TodaySleepHeroUITests: XCTestCase {
         tapHomeButton("home.plan.event.bedtime", app: app)
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].waitForExistence(timeout: 5), app.debugDescription)
         let ongoing = app.switches["recording.ongoing"]
-        reveal(ongoing, app: app)
+        // The switch is the final control above the fixed Save footer.
+        // A partially covered SwiftUI row can still report itself as hittable.
+        let form = app.scrollViews.containing(.switch, identifier: "recording.ongoing").firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 5))
+        form.swipeUp()
+        XCTAssertTrue(ongoing.isHittable)
+        XCTAssertLessThanOrEqual(ongoing.frame.maxY, app.buttons["recording.save"].frame.minY - 12)
         XCTAssertEqual(ongoing.value as? String, "0")
         ongoing.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -20, dy: 0)).tap()

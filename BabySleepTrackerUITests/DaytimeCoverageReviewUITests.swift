@@ -567,9 +567,13 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         dismissSavedPlanUpdate(in: app)
         let dayRecords = app.scrollViews["history.day.scroll"]
         XCTAssertTrue(dayRecords.waitForExistence(timeout: 5), app.debugDescription)
-        let removed = dayRecords.descendants(matching: .any).matching(identifier: unchangedID).firstMatch
-        let deleted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: removed)
-        XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 12), .completed, app.debugDescription)
+        // The save confirmation has closed. Read the surviving IDs in a single
+        // query to avoid XCTest retrying the lookup of a deliberately absent row.
+        let remaining = dayRecords.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "history.sleep.record."))
+            .allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(remaining, ["history.sleep.record.\(recordID)"])
+        XCTAssertFalse(remaining.contains(unchangedID))
         XCTAssertTrue(first.label.contains("9:05") && first.label.contains("Verified"), first.label)
     }
 

@@ -362,8 +362,8 @@ final class RecordingNavigationTests: XCTestCase {
             format: "identifier BEGINSWITH %@ AND identifier != %@",
             "sleep.addBreak.", "sleep.addBreak.\(parentID)"
         )).firstMatch
-        reveal(addBreak, in: app)
-        addBreak.tap()
+        // A full-window swipe can skip this row entirely at AX XXXL.
+        TestScrollViewport.dayDetail(app).tap(addBreak)
         XCTAssertTrue(app.navigationBars["Add Awake Break"].waitForExistence(timeout: 5))
         let parent = app.buttons["recording.parent"]
         XCTAssertTrue(parent.label.contains("Night Sleep"), parent.label)

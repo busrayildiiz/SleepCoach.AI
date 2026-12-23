@@ -938,7 +938,12 @@ final class TodayPlanUITests: XCTestCase {
             reveal(overview, app: app)
             overview.tap()
             let dayCoach = app.buttons["history.day.coach"]
-            TestScrollViewport.dayDetail(app).tap(dayCoach)
+            let detail = TestScrollViewport.dayDetail(app)
+            XCTAssertTrue(detail.scroll.waitForExistence(timeout: 5))
+            // Coach is the last action. Scroll to the footer before targeting it
+            // so a short edge drag cannot activate the adjacent Review link.
+            detail.scroll.swipeUp()
+            detail.tap(dayCoach)
             XCTAssertTrue(app.staticTexts["About this day"].waitForExistence(timeout: 5))
             capture("historical-day-coach-\(theme)", app: app)
             app.terminate()
