@@ -394,12 +394,16 @@ struct HomePlanArcLayout {
                 return Marker(event: event, center: center, segment: segment)
             }
 
-            let step = 0.88 / Double(events.count)
-            let center = 0.06 + step * (Double(index) + 0.5)
-            let halfWidth = min(0.055, 0.20 / Double(events.count))
-            let segment = interval.map { _ in (center - halfWidth)...(center + halfWidth) }
-            return Marker(event: event, center: center, segment: segment)
+            let position = Self.orderedPosition(index: index, count: events.count)
+            return Marker(event: event, center: position.center, segment: interval.map { _ in position.segment })
         }
+    }
+
+    static func orderedPosition(index: Int, count: Int) -> (center: Double, segment: ClosedRange<Double>) {
+        let step = 0.88 / Double(count)
+        let center = 0.06 + step * (Double(index) + 0.5)
+        let halfWidth = min(0.055, 0.20 / Double(count))
+        return (center, (center - halfWidth)...(center + halfWidth))
     }
 
     // Use the visible ribbons, including their not-to-scale positions when bedtime is unknown.
