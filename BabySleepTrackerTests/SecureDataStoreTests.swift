@@ -72,6 +72,77 @@ final class SecureDataStoreTests: XCTestCase {
         XCTAssertNil(next.checkInGuidance(store: store))
     }
 
+    @MainActor func testEndingAwakePersistsOnceWithoutWritingSleep() throws {
+        let files = VaultTestFiles()
+        let keys = VaultTestKeys()
+        let store = makeStore(files, keys)
+        let birth = Date(timeIntervalSince1970: 1_750_000_000)
+        try store.write(["babyBirthDate": birth])
+        let clock = SettlingClock(kind: .dayNap, started: birth.addingTimeInterval(86400))
+        try SettlingClock.replace(nil, with: clock, store: store, generation: store.generation)
+        let end = clock.started.addingTimeInterval(1800)
+        let attempt = AwakeAttempt(kind: clock.kind, start: clock.started, end: end)
+        try attempt.save(stopping: clock, now: end, store: store, generation: store.generation)
+        XCTAssertThrowsError(try attempt.save(stopping: clock, now: end, store: store, generation: store.generation))
+        let reopened = makeStore(files, keys)
+        XCTAssertNil(try SettlingClock.read(reopened))
+        XCTAssertNil(reopened.data(forKey: "sleepRecords"))
+        XCTAssertEqual(try AwakeAttempt.read(reopened, birth: birth), [attempt])
+        XCTAssertThrowsError(try attempt.delete(store: reopened, generation: store.generation))
+        try attempt.updateReason(.interruption, store: reopened, generation: reopened.generation)
+        let updated = try XCTUnwrap(AwakeAttempt.read(reopened, birth: birth).first)
+        XCTAssertEqual(updated.reason, .interruption)
+        XCTAssertEqual(updated.id, attempt.id)
+        XCTAssertEqual(updated.start, attempt.start)
+        XCTAssertEqual(updated.end, attempt.end)
+        XCTAssertThrowsError(try attempt.updateReason(.play, store: reopened, generation: reopened.generation))
+        try updated.updateReason(nil, store: reopened, generation: reopened.generation)
+        XCTAssertEqual(try AwakeAttempt.read(reopened, birth: birth), [attempt])
+        try attempt.delete(store: reopened, generation: reopened.generation)
+        XCTAssertTrue(try AwakeAttempt.read(reopened, birth: birth).isEmpty)
+    }
+
+    @MainActor func testSettlingClockReopensWithoutCreatingSleepOrAcceptingStaleChanges() throws {
+        let files = VaultTestFiles()
+        let keys = VaultTestKeys()
+        let first = makeStore(files, keys)
+        let clock = SettlingClock(kind: .nightSleep, started: Date(timeIntervalSince1970: 1_800_000_000))
+        try SettlingClock.replace(nil, with: clock, store: first, generation: first.generation)
+        let reopened = makeStore(files, keys)
+        XCTAssertEqual(try SettlingClock.read(reopened), clock)
+        XCTAssertNil(reopened.data(forKey: "sleepRecords"))
+        XCTAssertThrowsError(try SettlingClock.replace(clock, with: nil, store: reopened, generation: first.generation))
+        XCTAssertThrowsError(try SettlingClock.replace(nil, with: clock, store: reopened, generation: reopened.generation))
+        try SettlingClock.replace(clock, with: nil, store: reopened, generation: reopened.generation)
+        XCTAssertNil(try SettlingClock.read(makeStore(files, keys)))
+    }
+
+    @MainActor func testPlanHistorySurvivesReopeningEncryptedVault() throws {
+        let files = VaultTestFiles()
+        let keys = VaultTestKeys()
+        let store = makeStore(files, keys)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 10800)!
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24)))
+        let birth = try XCTUnwrap(calendar.date(byAdding: .month, value: -16, to: day))
+        let now = day.addingTimeInterval(10 * 3600)
+        let coach = SleepCoachOrchestrator(calendar: calendar, defaults: store)
+        for minutes in [495, 540] {
+            let wake = DailyWakeRecord(day: day, wakeTime: day.addingTimeInterval(Double(minutes * 60)))
+            try store.write(["babyBirthDate": birth, "dailyWakeRecords_v1": JSONEncoder().encode([wake])])
+            coach.generate(now: now, requestCoaching: false)
+        }
+        let reopened = makeStore(files, keys)
+        XCTAssertNotEqual(reopened.generationToken, store.generationToken)
+        let restored = SleepCoachOrchestrator(calendar: calendar, defaults: reopened)
+        restored.generate(now: now, requestCoaching: false)
+        XCTAssertEqual(restored.planExplanation?.previous?.wake, day.addingTimeInterval(495 * 60))
+        let history = try PlanHistory.load(day: day, calendar: calendar, birthDate: birth, store: reopened)
+        XCTAssertEqual(history.entries.count, 2)
+        XCTAssertEqual(history.entries.last?.rules, restored.planExplanation?.ruleLines)
+        XCTAssertNil(try XCTUnwrap(files.ciphertext).range(of: Data("Morning wake".utf8)))
+    }
+
     func testLateNightReusesObservedMorningWakeAndKeepsItsStartDayOnRetry() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/Istanbul")!

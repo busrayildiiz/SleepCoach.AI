@@ -330,7 +330,8 @@ struct ObservationCompletionPending: Codable {
         let duration = minutes.isFinite && minutes > 0 && minutes < Double(Int.max) ? max(1, Int(minutes)) : 0
         return SleepRecord(id: originalNight.id, date: originalNight.date, duration: duration,
             kind: originalNight.kind, parentNapID: originalNight.parentNapID,
-            isOngoing: false, createdAt: originalNight.createdAt, endDate: wake.wakeTime)
+            isOngoing: false, createdAt: originalNight.createdAt, endDate: wake.wakeTime,
+            settling: originalNight.settling)
     }
     func isValid(now: Date, calendar: Calendar) -> Bool {
         if let correction = morningWakeCorrection {
@@ -573,16 +574,26 @@ struct MorningWakeCorrectionBinding: Codable {
         return entry
     }
 
-    static func validNight(_ night: SleepRecord, in records: [SleepRecord], now: Date, calendar: Calendar) -> Bool {
-        guard let end = night.completedEnd(at: now), end.timeIntervalSince(night.date) >= 60 else { return false }
+    enum NightIssue: Equatable {
+        case invalidEnd, invalidBreak, overlappingNap, overlappingNight
+    }
+
+    func nightIssue(_ night: SleepRecord, in records: [SleepRecord], now: Date, calendar: Calendar) -> NightIssue? {
+        guard let end = night.completedEnd(at: now), end.timeIntervalSince(night.date) >= 60 else { return .invalidEnd }
         for record in records where record.kind == .break && record.parentNapID == night.id {
             guard record.completedEnd(at: now) != nil,
                   AwakeBreakDraft(parent: night, editing: record, now: now)
-                    .validationMessage(existing: records, now: now) == nil else { return false }
+                    .validationMessage(existing: records, now: now) == nil else { return .invalidBreak }
         }
+        // Only an extension can introduce sleep overlap. Use the captured wake even
+        // during recovery, when storage may already contain the corrected night.
+        guard end > originalWake.wakeTime else { return nil }
+        let extensionWindow = DateInterval(start: originalWake.wakeTime, end: end)
         let updated = records.map { $0.id == night.id ? night : $0 }
-        let conflict = SleepAccounting(records: updated, now: now, calendar: calendar).conflicts(affecting: [night])
-        return !conflict.classification && !conflict.assignment
+        let conflict = SleepAccounting(records: updated, now: now, calendar: calendar)
+            .conflicts(affecting: [night], window: extensionWindow)
+        if conflict.classification { return .overlappingNap }
+        return conflict.assignment ? .overlappingNight : nil
     }
 
     func authorizes(defaults: any PrivateDataStore, wake: DailyWakeRecord, originalNight: SleepRecord?,
@@ -606,7 +617,7 @@ struct MorningWakeCorrectionBinding: Codable {
             return originalLink == nil && state.metadata.links[wake.id.uuidString] == nil
         }
         guard let actualNight = state.sleeps.first(where: { $0.id == originalNight.id }),
-              Self.validNight(night, in: state.sleeps, now: now, calendar: calendar) else { return false }
+              nightIssue(night, in: state.sleeps, now: now, calendar: calendar) == nil else { return false }
         let nightEntry = state.metadata.sleeps[night.id.uuidString]
         let oldNight = ObservationProvenance.sleepIdentity(actualNight) == ObservationProvenance.sleepIdentity(originalNight)
         let newNight = ObservationProvenance.sleepIdentity(actualNight) == ObservationProvenance.sleepIdentity(night)

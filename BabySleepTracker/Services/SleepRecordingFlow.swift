@@ -26,8 +26,20 @@ struct NapRecordingWindow: Equatable {
     }
 }
 
-/// Transient form state; the persisted SleepRecord format is unchanged.
+/// The attempt starts before sleep. Only the observed onset counts as sleep.
 struct SleepRecordingDraft {
+    var settling: SettlingTime?
+
+    mutating func fellAsleep(started: Date, at onset: Date) -> Bool {
+        guard started <= onset, backfillCalendar == nil, completionCalendar == nil,
+              napWindow.map({ $0.allowsLiveStart(onset, now: onset) && started >= $0.start }) ?? true
+        else { return false }
+        start = onset
+        isOngoing = true
+        settling = .live(started: started)
+        return true
+    }
+
     var start: Date {
         didSet {
             if start != oldValue {
@@ -87,6 +99,7 @@ struct SleepRecordingDraft {
     init(defaultDate: Date, editing: SleepRecord? = nil, now: Date = Date(),
          requiresNapTimeConfirmation: Bool = false, backfillCalendar: Calendar? = nil,
          napWindow: NapRecordingWindow? = nil) {
+        settling = editing?.settling
         self.napWindow = napWindow
         self.requiresNapTimeConfirmation = requiresNapTimeConfirmation || napWindow != nil
         self.backfillCalendar = backfillCalendar.map(DaytimeReviewWindow.capture)
@@ -156,6 +169,9 @@ struct SleepRecordingDraft {
                 return "Choose a nap of at least one minute within the selected awake time."
             }
         }
+        if let settling, settling.start(before: start) == nil {
+            return "Check the settling time or remove it. Settling must start before or at sleep onset."
+        }
         if start > now { return "Start must not be in the future." }
         if !isOngoing && end.timeIntervalSince(start) < 60 {
             return "End must be at least one minute after start. Check both dates for overnight sleep."
@@ -179,9 +195,11 @@ struct SleepRecordingDraft {
             id: observationID, date: start,
             duration: isOngoing ? (unchangedOngoing?.duration ?? 0) : Int(end.timeIntervalSince(start) / 60),
             kind: kind, parentNapID: editing?.parentNapID, isOngoing: isOngoing,
-            createdAt: editing?.createdAt ?? now, endDate: isOngoing ? unchangedOngoing?.endDate : end
+            createdAt: editing?.createdAt ?? now, endDate: isOngoing ? unchangedOngoing?.endDate : end,
+            settling: settling
         )
         record.recordingDraft = true
+        record.settlingBaseline = editing?.settling
         record.recordingBaseline = editing.map(ObservationProvenance.sleepIdentity)
         record.recordingRevision = editing?.persistedRevision
         record.creationIntent = creationIntent
@@ -503,5 +521,162 @@ struct SleepObservationCapture {
         self.confirmsStart = confirmsStart
         content = ObservationProvenance.sleepIdentity(record)
         previousContent = previous.map(ObservationProvenance.sleepIdentity)
+    }
+}
+
+/// A running settling clock is a draft, never a sleep or an inferred onset.
+struct SettlingClock: Codable, Equatable {
+    static let key = "settlingClock_v1"
+    let kind: SleepKind
+    let started: Date
+
+    static func read(_ store: any PrivateDataStore) throws -> Self? {
+        guard store.isAvailable else { throw SecureStorageFailure.unavailable }
+        guard let raw = store.object(forKey: key) else { return nil }
+        guard let data = raw as? Data, let clock = try? JSONDecoder().decode(Self.self, from: data),
+              clock.kind != .break else { throw SecureStorageFailure.corruptData }
+        return clock
+    }
+
+    @MainActor
+    static func replace(_ old: Self?, with new: Self?, store: SecureDataStore, generation: UUID) throws {
+        guard generation == store.generation, try read(store) == old else {
+            throw SecureStorageFailure.staleOperation
+        }
+        if let new {
+            try store.write([key: JSONEncoder().encode(new)], ifGeneration: generation)
+        } else {
+            try store.write([:], removing: [key], ifGeneration: generation)
+        }
+    }
+}
+
+extension Notification.Name {
+    static let settlingAttemptsChanged = Notification.Name("settlingAttemptsChanged")
+}
+
+/// An observed attempt that ended awake. Kept outside sleep accounting and cloud prompts.
+struct AwakeAttempt: Codable, Identifiable, Equatable {
+    let id: UUID
+    let kind: SleepKind
+    let start: Date
+    let end: Date
+
+    enum Reason: String, Codable, CaseIterable {
+        case notSleepy, upset, play, interruption, feeding, caregiverStopped, unsure
+
+        var title: String {
+            switch self {
+            case .notSleepy: return "Didn’t seem sleepy"
+            case .upset: return "Cried or seemed unsettled"
+            case .play: return "Wanted to play"
+            case .interruption: return "Something interrupted us"
+            case .feeding: return "Wanted to feed"
+            case .caregiverStopped: return "I needed to stop"
+            case .unsure: return "I’m not sure"
+            }
+        }
+
+        var coachContext: String {
+            switch self {
+            case .notSleepy: return "You said your baby didn’t seem sleepy. I’ll keep that observation with this attempt."
+            case .upset: return "You noticed crying or restlessness. I can’t tell from that alone whether the timing was right."
+            case .play: return "You noticed your baby wanted to play. I haven’t moved the next sleep based on that alone."
+            case .interruption: return "I counted this as an interruption. It doesn’t tell me whether your baby was ready to sleep."
+            case .feeding: return "You stopped for a feed. I can’t judge the sleep timing from that attempt."
+            case .caregiverStopped: return "You needed to stop. I didn’t take that as a sign your baby wasn’t sleepy."
+            case .unsure: return "I left the cause open because you weren’t sure."
+            }
+        }
+    }
+
+    private(set) var reason: Reason?
+
+    init(kind: SleepKind, start: Date, end: Date, reason: Reason? = nil) {
+        self.reason = reason
+        id = UUID()
+        self.kind = kind
+        self.start = start
+        self.end = end
+    }
+
+    var durationLabel: String {
+        let minutes = Int(end.timeIntervalSince(start) / 60)
+        return minutes == 0 ? "<1 min" : "\(minutes) min"
+    }
+
+    static func key(_ birth: Date) -> String {
+        "awakeAttempts_v1_\(birth.timeIntervalSinceReferenceDate.bitPattern)"
+    }
+
+    static func read(_ store: any PrivateDataStore, birth: Date) throws -> [Self] {
+        guard store.isAvailable else { throw SecureStorageFailure.unavailable }
+        guard let raw = store.object(forKey: key(birth)) else { return [] }
+        guard let data = raw as? Data, let items = try? JSONDecoder().decode([Self].self, from: data),
+              Set(items.map(\.id)).count == items.count,
+              items.allSatisfy({ $0.kind != .break && $0.start >= birth && $0.end > $0.start &&
+                  Int(exactly: $0.end.timeIntervalSince($0.start).rounded(.down)) != nil }) else {
+            throw SecureStorageFailure.corruptData
+        }
+        let ordered = items.sorted { $0.start < $1.start }
+        guard zip(ordered, ordered.dropFirst()).allSatisfy({ $0.end <= $1.start }) else {
+            throw SecureStorageFailure.corruptData
+        }
+        return ordered
+    }
+
+    func overlaps(_ record: SleepRecord) -> Bool {
+        guard record.kind != .break else { return false }
+        let lower = record.settling?.start(before: record.date) ?? record.date
+        return lower < end && (record.observedEnd ?? .distantFuture) > start
+    }
+
+    func canAdd(to existing: [Self], records: [SleepRecord], now: Date, birth: Date) -> Bool {
+        kind != .break && start >= birth && start < end && end <= now &&
+        !existing.contains { $0.start < end && $0.end > start } &&
+        !records.contains(where: overlaps)
+    }
+
+    @MainActor
+    func save(stopping clock: SettlingClock? = nil, now: Date, store: SecureDataStore, generation: UUID) throws {
+        guard store.generation == generation, let birth = PlanHistory.birthDate(in: store),
+              try SettlingClock.read(store) == clock,
+              clock == nil || clock == SettlingClock(kind: kind, started: start)
+        else { throw SecureStorageFailure.staleOperation }
+        let items = try Self.read(store, birth: birth)
+        let records = SleepRecordPersistence(defaults: store).load()
+        guard records != nil || store.object(forKey: "sleepRecords") == nil,
+              canAdd(to: items, records: records ?? [], now: now, birth: birth)
+        else { throw SecureStorageFailure.staleOperation }
+        // A failed write must leave the active timer recoverable.
+        try store.write([Self.key(birth): JSONEncoder().encode(items + [self])],
+                        removing: clock == nil ? [] : [SettlingClock.key], ifGeneration: generation)
+        NotificationCenter.default.post(name: .settlingAttemptsChanged, object: store)
+    }
+
+    @MainActor
+    func updateReason(_ reason: Reason?, store: SecureDataStore, generation: UUID) throws {
+        guard reason != self.reason else { return }
+        var updated = self
+        updated.reason = reason
+        try replace(with: updated, store: store, generation: generation)
+    }
+
+    @MainActor
+    func delete(store: SecureDataStore, generation: UUID) throws {
+        try replace(with: nil, store: store, generation: generation)
+    }
+
+    @MainActor
+    private func replace(with replacement: Self?, store: SecureDataStore, generation: UUID) throws {
+        guard store.generation == generation, let birth = PlanHistory.birthDate(in: store) else {
+            throw SecureStorageFailure.staleOperation
+        }
+        var items = try Self.read(store, birth: birth)
+        guard let index = items.firstIndex(of: self) else { throw SecureStorageFailure.staleOperation }
+        if let replacement { items[index] = replacement }
+        else { items.remove(at: index) }
+        try store.write([Self.key(birth): JSONEncoder().encode(items)], ifGeneration: generation)
+        NotificationCenter.default.post(name: .settlingAttemptsChanged, object: store)
     }
 }

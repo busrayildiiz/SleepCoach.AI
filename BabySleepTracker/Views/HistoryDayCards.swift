@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 enum HistoryAction {
@@ -362,5 +363,221 @@ struct HistoryDayCards: View {
                 .background(HomeColor.breakTile, in: RoundedRectangle(cornerRadius: 12))
         }.padding(.leading, type.isAccessibilitySize ? 0 : 44).padding(.bottom, 4)
             .accessibilityIdentifier("history.break." + record.id.uuidString)
+    }
+}
+
+struct PlanHistoryCard: View {
+    let day: Date
+    let calendar: Calendar
+    @State private var entries: [PlanHistory.Entry] = []
+    @State private var outcomes: [SleepLearning.Outcome] = []
+    @State private var attempts: [SleepLearning.AttemptReview] = []
+    @Environment(\.locale) private var locale
+    @State private var addingAttempt = false
+    @State private var removal: AwakeAttempt?
+    @State private var attemptError: String?
+    @State private var generation = SecureDataStore.shared.generation
+    @State private var unavailable = false
+
+    var body: some View {
+        HistoryCard {
+            HistoryHeading(art: "TodayPlanHeader", title: "Plan changes")
+            if unavailable {
+                Text("I couldn’t load this day’s plan history.").foregroundStyle(HomeColor.muted)
+            } else if entries.isEmpty {
+                Text("No plans were saved for this day.").foregroundStyle(HomeColor.muted)
+            } else {
+                ForEach(entries.reversed()) { entry in
+                    PlanExplanationDisclosure(plan: entry.plan, archived: entry)
+                }
+            }
+            if !outcomes.isEmpty {
+                Divider()
+                HistoryHeading(art: "HomeSleepOverview", title: "What happened")
+                ForEach(outcomes) { outcome in
+                    SleepOutcomeRow(outcome: outcome, calendar: calendar)
+                }
+            }
+            Divider()
+            HistoryHeading(art: "HomeSleepOverview", title: "Settling attempts")
+            ForEach(attempts) { review in
+                let item = review.attempt
+                let format = HomeDateFormat(calendar: calendar, locale: locale)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(item.kind.title + " · Ended without sleep").bold()
+                        Spacer()
+                        Button { removal = item } label: {
+                            Image(systemName: "trash").frame(width: 44, height: 44)
+                        }
+                        .foregroundStyle(HomeColor.muted)
+                        .accessibilityLabel("Delete attempt")
+                    }
+                    Text(format.time(item.start) + "–" + format.time(item.end) + " · " + item.durationLabel)
+                        .monospacedDigit()
+                    if review.conflict {
+                        Text("This overlaps a sleep or settling time. I left it out of comparisons.")
+                    } else if let note = review.retryNote, let retry = review.retryStart {
+                        Text("Next attempt · " + format.time(retry)).bold()
+                        Text(note)
+                    }
+                    AttemptReasonMenu(selected: item.reason) { reason in
+                        do { try item.updateReason(reason, store: .shared, generation: generation) }
+                        catch { attemptError = "I couldn’t update the reason. Refresh History and try again." }
+                    }
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 14))
+            }
+            Button("Log an attempt without sleep") { addingAttempt = true }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("history.addAwakeAttempt")
+        }
+        .sheet(isPresented: $addingAttempt) {
+            AwakeAttemptEditor(day: day, calendar: calendar)
+        }
+        .confirmationDialog("Delete this settling attempt?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal) { item in
+            Button("Delete attempt", role: .destructive) {
+                do { try item.delete(store: .shared, generation: generation) }
+                catch { attemptError = "I couldn’t delete the attempt. Refresh History and try again." }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Couldn’t update attempt", isPresented: Binding(
+            get: { attemptError != nil }, set: { if !$0 { attemptError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(attemptError ?? "") }
+        .accessibilityIdentifier("history.planChanges")
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: .secureDataStoreDidChange)
+            .receive(on: RunLoop.main)) { _ in refresh() }
+    }
+
+    private func refresh() {
+        let store = SecureDataStore.shared
+        outcomes = []
+        attempts = []
+        if generation != store.generation {
+            removal = nil
+            generation = store.generation
+        }
+        guard let birth = PlanHistory.birthDate(in: store),
+              let history = try? PlanHistory.load(day: day, calendar: calendar, birthDate: birth, store: store) else {
+            entries = []
+            unavailable = true
+            return
+        }
+        entries = history.entries
+        unavailable = false
+        let evidence = TrustedObservationAdapter(defaults: store).snapshot(includeDaytime: false, calendar: calendar)
+        if evidence.storageIsReadable {
+            let report = SleepLearning.recent(records: evidence.sleeps.map(\.record), wakes: evidence.wakes.map(\.record),
+                now: Date(), calendar: calendar, birth: birth, store: store, selectedDay: day)
+            outcomes = report.outcomes
+            attempts = report.attempts
+            unavailable = report.unavailable
+        }
+    }
+}
+
+private struct SleepOutcomeRow: View {
+    let outcome: SleepLearning.Outcome
+    let calendar: Calendar
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let format = HomeDateFormat(calendar: calendar, locale: locale)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(outcome.kind.title + " · " + format.time(outcome.onset))
+                .font(.subheadline.bold())
+            if let match = outcome.match {
+                Text("My estimate at " + format.time(match.issued) + " · " + format.time(match.target))
+                if let window = match.window {
+                    Text((match.inWindow == true ? "Inside my window · " : "Outside my window · ") +
+                         format.time(window.lowerBound) + "–" + format.time(window.upperBound))
+                }
+                if let attempt = match.attempt {
+                    Text("Started settling · " + format.time(attempt))
+                }
+            } else {
+                Text("I couldn’t match this sleep to an earlier estimate.")
+            }
+            if let minutes = outcome.settlingMinutes {
+                Text("Time to fall asleep · \(minutes) min")
+            }
+            Text("Sleep · " + TimeFormat.minutes(outcome.netMinutes) + " · Recorded breaks: \(outcome.recordedBreaks)")
+            if outcome.routineChanged { Text("You reported a change in routine that day.") }
+        }
+        .font(.footnote)
+        .monospacedDigit()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+private struct AwakeAttemptEditor: View {
+    let day: Date
+    let calendar: Calendar
+    @Environment(\.dismiss) private var dismiss
+    @State private var start: Date
+    @State private var end: Date
+    @State private var kind = SleepKind.dayNap
+    @State private var failed = false
+    @State private var generation = SecureDataStore.shared.generation
+
+    init(day: Date, calendar: Calendar) {
+        self.day = day
+        self.calendar = calendar
+        let initial = calendar.isDateInToday(day) ? Date() : calendar.startOfDay(for: day).addingTimeInterval(12 * 3600)
+        let minute = RecordingEndpointSelection.minute(initial, calendar: calendar)
+        _end = State(initialValue: minute)
+        _start = State(initialValue: max(calendar.startOfDay(for: day), minute.addingTimeInterval(-900)))
+    }
+
+    @State private var reason: AwakeAttempt.Reason?
+
+    var body: some View {
+        NavigationStack {
+            RecordingScreen(title: "Settling attempt", saveTitle: "Save attempt",
+                            saveEnabled: end > start && end <= Date() && calendar.isDate(start, inSameDayAs: day),
+                            onCancel: { dismiss() }, onSave: save, spacing: 16, usesEntryCard: true) {
+                SleepTypeSelector(selection: $kind)
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Ended without sleep", systemImage: "timer")
+                        .font(.headline).foregroundStyle(HomeColor.heading)
+                    Text(HomeDateFormat(calendar: calendar, locale: .current).fullDay(day))
+                        .font(.footnote).foregroundStyle(HomeColor.muted)
+                    DatePicker("Started", selection: $start, displayedComponents: .hourAndMinute)
+                    DatePicker("Stopped", selection: $end, displayedComponents: [.date, .hourAndMinute])
+                    if end <= start || end > Date() {
+                        RecordingValidation(message: "Choose an end after the start and no later than now.")
+                    }
+                    Divider()
+                    AttemptReasonMenu(selected: reason) { reason = $0 }
+                }
+                .foregroundStyle(HomeColor.ink)
+                .padding(16)
+                .modifier(HomeCardSurface())
+                Text("Save each try separately, leaving out any pause. This won’t add sleep minutes.")
+                    .font(.footnote).foregroundStyle(HomeColor.muted)
+                if failed {
+                    RecordingValidation(message: "Check for a running timer, an overlapping entry, or dates before birth.")
+                }
+            }
+            .environment(\.calendar, calendar)
+            .environment(\.timeZone, calendar.timeZone)
+        }
+    }
+
+    private func save() {
+        do {
+            try AwakeAttempt(kind: kind, start: start, end: end, reason: reason)
+                .save(now: Date(), store: .shared, generation: generation)
+            dismiss()
+        } catch { failed = true }
     }
 }

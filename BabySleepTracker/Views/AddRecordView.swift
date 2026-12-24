@@ -26,6 +26,22 @@ struct AddRecordView: View {
     @State private var breakParent: SleepRecord?
     @State private var records: [SleepRecord] = []
     @State private var linkMorningWake = false
+    @State private var clock: SettlingClock?
+    @State private var clockGeneration = SecureDataStore.shared.generation
+    @State private var manualMinutes = ""
+    @State private var enteringMinutes = false
+
+    private var canTimeLive: Bool {
+        guard isNewSleep else { return false }
+        if let window = draft.napWindow {
+            return window.nextSleep == nil && window.calendar.isDateInToday(window.start)
+        }
+        return recordingCalendar == nil && !napOnly
+    }
+    private var timing: Bool { canTimeLive && clock != nil }
+    private var validSettling: Bool {
+        (!enteringMinutes || draft.settling != nil) && !(canTimeLive && clock != nil)
+    }
     private var existingBreaks: [SleepRecord] {
         records.filter { $0.kind == .break && $0.parentNapID == editingRecord?.id }
     }
@@ -72,89 +88,16 @@ struct AddRecordView: View {
 
     var body: some View {
         NavigationStack {
-            RecordingScreen(title: title,
+            RecordingScreen(title: timing ? "Settling" : title,
                             saveTitle: editingRecord == nil ? (vm.kind == .nightSleep ? "Save Night Sleep" : "Save Nap") : "Save Changes",
-                            saveEnabled: !submission.isSubmitted && draft.isReadyToSubmit && draft.validationMessage(now: Date()) == nil,
+                            saveEnabled: validSettling && !submission.isSubmitted && draft.isReadyToSubmit && draft.validationMessage(now: Date()) == nil,
                             onCancel: cancel, onSave: save, spacing: usesEntryCard ? 16 : 28, usesEntryCard: usesEntryCard,
-                            cancelTitle: reviewUnconfirmed && !draft.requiresExplicitCancellation ? "Review later" : "Cancel") {
-                if let window = draft.napWindow {
-                    let format = HomeDateFormat(calendar: window.calendar, locale: .current)
-                    let until = window.nextSleep.map(format.time) ?? String(localized: "now")
-                    Label("Awake time · \(format.time(window.start))–\(until)", systemImage: "sun.max")
-                        .recordingFont(14, weight: .semibold)
-                        .foregroundStyle(RecordingColor.ink)
-                        .accessibilityIdentifier("recording.awakeWindow")
-                }
-                if !napOnly && draft.completionCalendar == nil && draft.backfillCalendar == nil {
-                    SleepTypeSelector(selection: $vm.kind)
-                }
-                VStack(spacing: usesEntryCard ? 12 : 24) {
-                    let tracksOngoing = (isNewSleep && recordingCalendar == nil) || vm.kind == .nightSleep ||
-                        editingRecord?.isOngoing == true || draft.isOngoing
-                    let liveWindow = draft.napWindow.map { $0.nextSleep == nil && $0.calendar.isDateInToday($0.start) } ?? false
-                    RecordingIntervalCard(start: $draft.start, end: $draft.end,
-                                          ongoing: (liveWindow || (!napOnly && tracksOngoing)) ? $draft.isOngoing : nil,
-                                          entryKind: usesEntryCard ? vm.kind : nil,
-                                          editingSleep: editingRecord != nil, endUnconfirmed: endUnconfirmed,
-                                          lockedStartCalendar: draft.completionCalendar,
-                                          recordingCalendar: draft.backfillCalendar ?? recordingCalendar,
-                                          feedback: feedback, validation: validation,
-                                          onEndSelection: { draft.applyEndSelection($0) })
-                    if draft.requiresNapTimeConfirmation {
-                        Button {
-                            draft.confirmObservedNapTimes(now: Date())
-                        } label: {
-                            Text(draft.hasConfirmedNapTimes ? "Nap times confirmed" :
-                                (draft.isOngoing ? "Confirm observed start" : "Confirm observed start and end"))
-                                .multilineTextAlignment(.center)
-                                .frame(minHeight: 44)
-                        }
-                        .buttonStyle(HomeActionStyle(borderColor: HomeColor.accent))
-                        .disabled(draft.hasConfirmedNapTimes || draft.validationMessage(now: Date()) != nil)
-                        .accessibilityIdentifier("recording.napTimes.confirm")
-                    }
-                    if draft.requiresEndConfirmation && !draft.isOngoing {
-                        Button(draft.hasConfirmedEnd ? "Observed end confirmed" : "Confirm observed end") {
-                            draft.confirmObservedEnd(now: Date())
-                        }
-                        .buttonStyle(HomeActionStyle(borderColor: draft.hasConfirmedEnd ? HomeColor.line : HomeColor.accent))
-                        .disabled(draft.hasConfirmedEnd || draft.validationMessage(now: Date()) != nil)
-                        .accessibilityIdentifier("recording.end.confirm")
-                    }
-                    if draft.backfillCalendar != nil {
-                        if !draft.isOngoing {
-                            Toggle("This night ended at morning wake", isOn: $linkMorningWake)
-                                .frame(minHeight: 44)
-                                .accessibilityIdentifier("recording.backfill.linkWake")
-                        }
-                        Button {
-                            draft.confirmBackfilledNightTimes(now: Date())
-                        } label: {
-                            Text(draft.hasConfirmedBackfillTimes ? "Observed times confirmed" :
-                                (draft.isOngoing ? "Confirm observed start" : "Confirm observed start and end"))
-                                .multilineTextAlignment(.center)
-                                .frame(minHeight: 44)
-                        }
-                        .disabled(draft.hasConfirmedBackfillTimes || draft.validationMessage(now: Date()) != nil)
-                        .accessibilityIdentifier("recording.backfill.confirm")
-                    }
-                    if let message = draft.validationMessage(now: Date()) {
-                        RecordingValidation(message: message)
-                    }
-                    if !usesEntryCard {
-                        SleepRecordingFeedback(draft: draft, kind: vm.kind)
-                    }
-                }
-                .padding(.horizontal, usesEntryCard ? 0 : -4)
-                if let parent = editingRecord {
-                    let calendar = draft.completionCalendar ?? recordingCalendar ?? .current
-                    let changed = draft.start != parent.date || draft.isOngoing != parent.isOngoing ||
-                        (!draft.isOngoing && draft.end != parent.observedEnd)
-                    EditSleepBreakCard(session: SavedSleepSession(parent: parent, records: records, now: Date(), calendar: calendar),
-                                       timesChanged: draft.completionCalendar == nil && changed,
-                                       format: HomeDateFormat(calendar: calendar, locale: .current)) {
-                        breakParent = parent
-                    }
+                            cancelTitle: timing ? "Close" : (reviewUnconfirmed && !draft.requiresExplicitCancellation ? "Review later" : "Cancel"),
+                            showsSave: !timing) {
+                if let clock, timing {
+                    liveTimer(clock)
+                } else {
+                    sleepForm
                 }
             }
             .alert(cancellationFailed ? "Could Not Cancel" : "Could Not Save", isPresented: $saveFailed) {
@@ -164,7 +107,10 @@ struct AddRecordView: View {
                      ? "Cancellation could not be saved. Your entry is still open; try Cancel again."
                      : completionMessage ?? "The sleep session may have changed or this interval is already recorded. Your changes are still here; review the record and try again.")
             }
-            .onAppear(perform: loadBreaks)
+            .onAppear {
+                loadBreaks()
+                if canTimeLive { clock = try? SettlingClock.read(SecureDataStore.shared) }
+            }
             .onChange(of: draft.end) { _ in linkMorningWake = false }
             .onChange(of: draft.isOngoing) { _ in linkMorningWake = false }
             .onDisappear { if breakParent == nil { _ = draft.abandon() } }
@@ -175,6 +121,210 @@ struct AddRecordView: View {
             }
         }
         .tint(usesEntryCard ? HomeColor.accent : RecordingColor.accent)
+    }
+
+    @ViewBuilder private var sleepForm: some View {
+        if let window = draft.napWindow {
+            let format = HomeDateFormat(calendar: window.calendar, locale: .current)
+            let until = window.nextSleep.map(format.time) ?? String(localized: "now")
+            Label("Awake time · \(format.time(window.start))–\(until)", systemImage: "sun.max")
+                .recordingFont(14, weight: .semibold)
+                .foregroundStyle(RecordingColor.ink)
+                .accessibilityIdentifier("recording.awakeWindow")
+        }
+        if !napOnly && draft.completionCalendar == nil && draft.backfillCalendar == nil {
+            SleepTypeSelector(selection: $vm.kind)
+        }
+        VStack(spacing: usesEntryCard ? 12 : 24) {
+            let tracksOngoing = (isNewSleep && recordingCalendar == nil) || vm.kind == .nightSleep ||
+                editingRecord?.isOngoing == true || draft.isOngoing
+            let liveWindow = draft.napWindow.map { $0.nextSleep == nil && $0.calendar.isDateInToday($0.start) } ?? false
+            if draft.completionCalendar == nil {
+                settlingControls
+            }
+            RecordingIntervalCard(start: $draft.start, end: $draft.end,
+                                  ongoing: (liveWindow || (!napOnly && tracksOngoing)) ? $draft.isOngoing : nil,
+                                  entryKind: usesEntryCard ? vm.kind : nil,
+                                  editingSleep: editingRecord != nil, endUnconfirmed: endUnconfirmed,
+                                  lockedStartCalendar: draft.completionCalendar,
+                                  recordingCalendar: draft.backfillCalendar ?? recordingCalendar,
+                                  feedback: feedback, validation: validation,
+                                  onEndSelection: { draft.applyEndSelection($0) })
+            if draft.requiresNapTimeConfirmation {
+                Button {
+                    draft.confirmObservedNapTimes(now: Date())
+                } label: {
+                    Text(draft.hasConfirmedNapTimes ? "Nap times confirmed" :
+                        (draft.isOngoing ? "Confirm observed start" : "Confirm observed start and end"))
+                        .multilineTextAlignment(.center)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(HomeActionStyle(borderColor: HomeColor.accent))
+                .disabled(draft.hasConfirmedNapTimes || draft.validationMessage(now: Date()) != nil)
+                .accessibilityIdentifier("recording.napTimes.confirm")
+            }
+            if draft.requiresEndConfirmation && !draft.isOngoing {
+                Button(draft.hasConfirmedEnd ? "Observed end confirmed" : "Confirm observed end") {
+                    draft.confirmObservedEnd(now: Date())
+                }
+                .buttonStyle(HomeActionStyle(borderColor: draft.hasConfirmedEnd ? HomeColor.line : HomeColor.accent))
+                .disabled(draft.hasConfirmedEnd || draft.validationMessage(now: Date()) != nil)
+                .accessibilityIdentifier("recording.end.confirm")
+            }
+            if draft.backfillCalendar != nil {
+                if !draft.isOngoing {
+                    Toggle("This night ended at morning wake", isOn: $linkMorningWake)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("recording.backfill.linkWake")
+                }
+                Button {
+                    draft.confirmBackfilledNightTimes(now: Date())
+                } label: {
+                    Text(draft.hasConfirmedBackfillTimes ? "Observed times confirmed" :
+                        (draft.isOngoing ? "Confirm observed start" : "Confirm observed start and end"))
+                        .multilineTextAlignment(.center)
+                        .frame(minHeight: 44)
+                }
+                .disabled(draft.hasConfirmedBackfillTimes || draft.validationMessage(now: Date()) != nil)
+                .accessibilityIdentifier("recording.backfill.confirm")
+            }
+            if let message = draft.validationMessage(now: Date()) {
+                RecordingValidation(message: message)
+            }
+            if !usesEntryCard {
+                SleepRecordingFeedback(draft: draft, kind: vm.kind)
+            }
+        }
+        .padding(.horizontal, usesEntryCard ? 0 : -4)
+        if let parent = editingRecord {
+            let calendar = draft.completionCalendar ?? recordingCalendar ?? .current
+            let changed = draft.start != parent.date || draft.isOngoing != parent.isOngoing ||
+                (!draft.isOngoing && draft.end != parent.observedEnd)
+            EditSleepBreakCard(session: SavedSleepSession(parent: parent, records: records, now: Date(), calendar: calendar),
+                               timesChanged: draft.completionCalendar == nil && changed,
+                               format: HomeDateFormat(calendar: calendar, locale: .current)) {
+                breakParent = parent
+            }
+        }
+    }
+
+    private func liveTimer(_ clock: SettlingClock) -> some View {
+        VStack(spacing: 12) {
+            Label(clock.kind.title, systemImage: clock.kind == .dayNap ? "sun.max.fill" : "moon.stars.fill")
+                .font(.subheadline.bold()).foregroundStyle(HomeColor.accent)
+            Text(clock.started, style: .timer)
+                .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                .monospacedDigit().foregroundStyle(HomeColor.heading)
+                .multilineTextAlignment(.center)
+            Text("Started \(clock.started.formatted(date: .abbreviated, time: .shortened))")
+                .font(.footnote).foregroundStyle(HomeColor.muted)
+            if napOnly && clock.kind != .dayNap {
+                Text("Open Add to resume the night timer.").font(.subheadline)
+            } else {
+                Button("Baby fell asleep") {
+                    var next = draft
+                    guard next.fellAsleep(started: clock.started, at: Date()) else {
+                        completionMessage = "Check the clock and awake window, or enter the minutes manually."
+                        saveFailed = true
+                        return
+                    }
+                    if changeClock(nil) {
+                        vm.kind = clock.kind
+                        draft = next
+                    }
+                }
+                .buttonStyle(HomeActionStyle(primary: true, minHeight: 50))
+                .accessibilityIdentifier("settling.asleep")
+                Button("End without sleep") { endAwake(clock, reason: nil) }
+                    .buttonStyle(HomeActionStyle())
+                    .accessibilityIdentifier("settling.endAwake")
+                AttemptReasonMenu(selected: nil, endsTimer: true) { reason in
+                    endAwake(clock, reason: reason)
+                }
+                .padding(.horizontal, 12)
+                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
+            }
+            Text("Close to keep timing. Return through Add. You can add a reason later in History.")
+                .font(.footnote).foregroundStyle(HomeColor.muted).multilineTextAlignment(.center)
+            Button("Discard timer", role: .destructive) { _ = changeClock(nil) }
+                .font(.footnote).frame(minHeight: 44)
+        }
+        .padding(18)
+        .modifier(HomeCardSurface())
+    }
+
+    private func endAwake(_ clock: SettlingClock, reason: AwakeAttempt.Reason?) {
+        let now = Date()
+        let item = AwakeAttempt(kind: clock.kind, start: clock.started, end: now, reason: reason)
+        do {
+            try item.save(stopping: clock, now: now, store: .shared, generation: clockGeneration)
+            self.clock = nil
+            dismiss()
+        } catch {
+            completionMessage = "I couldn’t save this attempt. Check for overlapping sleep or another attempt in History. The timer hasn’t been discarded."
+            saveFailed = true
+        }
+    }
+
+    private var settlingControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Time to fall asleep · Optional", systemImage: "timer").font(.subheadline.bold())
+            if enteringMinutes {
+                TextField("Minutes, including 0", text: $manualMinutes)
+                    .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("settling.minutes")
+                    .onChange(of: manualMinutes) { value in
+                        if let minutes = Int(value), minutes >= 0, minutes <= Int(Int32.max) {
+                            draft.settling = .manual(minutes: minutes)
+                        } else { draft.settling = nil }
+                    }
+                if draft.settling == nil { Text("Enter whole minutes or skip this field.").font(.footnote) }
+                Button("Skip this field") { clearSettling() }
+            } else if let value = draft.settling {
+                if let minutes = value.minutes(before: draft.start) {
+                    Text("Time to fall asleep: \(minutes) min").monospacedDigit()
+                }
+                Button("Edit minutes") {
+                    manualMinutes = value.minutes(before: draft.start).map(String.init) ?? ""
+                    enteringMinutes = true
+                }
+                Button("Remove time", role: .destructive) { clearSettling() }
+            } else {
+                if canTimeLive {
+                    Button("Start settling") {
+                        _ = changeClock(.init(kind: vm.kind, started: Date()))
+                    }
+                    .buttonStyle(HomeActionStyle())
+                    .accessibilityIdentifier("settling.start")
+                }
+                Button("Enter minutes") { enteringMinutes = true }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityIdentifier("settling.manual")
+            }
+        }
+        .buttonStyle(.borderless)
+        .tint(HomeColor.accent)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func clearSettling() {
+        enteringMinutes = false
+        manualMinutes = ""
+        draft.settling = nil
+    }
+
+    private func changeClock(_ next: SettlingClock?) -> Bool {
+        do {
+            try SettlingClock.replace(clock, with: next, store: .shared, generation: clockGeneration)
+            clock = next
+            return true
+        } catch {
+            completionMessage = "I couldn’t update the timer. Reopen the sleep form to check its status."
+            saveFailed = true
+            return false
+        }
     }
 
     private func preview(start: Date, end: Date) -> SleepRecordingDraft {
@@ -202,7 +352,7 @@ struct AddRecordView: View {
         let now = Date()
         let kind = napOnly ? SleepKind.dayNap : (draft.completionCalendar == nil ? vm.kind : (editingRecord?.kind ?? vm.kind))
         if let original = editingRecord, original.isOngoing, draft.isOngoing,
-           original.kind == kind, original.date == draft.start {
+           original.kind == kind, original.date == draft.start, original.settling == draft.settling {
             if draft.requiresExplicitCancellation {
                 completionMessage = "Retry or cancel the pending end submission before confirming Still Sleeping."
                 saveFailed = true

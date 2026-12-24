@@ -15,6 +15,7 @@ struct HomePlanForecast: Equatable {
     var morningWake: Estimate? = nil
     var nextIsBedtime = false
     var unavailability: SleepPlanningUnavailable? = nil
+    var localPlan: LocalPlanContext? = nil
 }
 
 struct HomePlanPresentation {

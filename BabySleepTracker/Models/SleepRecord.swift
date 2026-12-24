@@ -5,6 +5,26 @@
 
 import Foundation
 
+/// Optional observation. A missing value is distinct from falling asleep immediately.
+enum SettlingTime: Codable, Equatable {
+    case live(started: Date)
+    case manual(minutes: Int)
+
+    func start(before onset: Date) -> Date? {
+        switch self {
+        case .live(let started): return started <= onset ? started : nil
+        case .manual(let minutes):
+            guard minutes >= 0, minutes <= Int(Int32.max) else { return nil }
+            return onset.addingTimeInterval(-Double(minutes) * 60)
+        }
+    }
+
+    func minutes(before onset: Date) -> Int? {
+        guard let start = start(before: onset) else { return nil }
+        return Int(exactly: (onset.timeIntervalSince(start) / 60).rounded(.down))
+    }
+}
+
 struct SleepRecord: Identifiable, Codable {
     let id: UUID
     let date: Date
@@ -15,6 +35,8 @@ struct SleepRecord: Identifiable, Codable {
     let createdAt: Date
     /// Exact user-entered end; legacy records retain their duration-based end.
     let endDate: Date?
+    let settling: SettlingTime?
+    var settlingBaseline: SettlingTime? = nil
     /// Transient capability from the audited recording submission; never decoded from disk.
     var observationCapture: SleepObservationCapture? = nil
     var recordingBaseline: String? = nil
@@ -36,7 +58,7 @@ struct SleepRecord: Identifiable, Codable {
         parentNapID: UUID? = nil,
         isOngoing: Bool = false,
         createdAt: Date = Date(),
-        endDate: Date? = nil
+        endDate: Date? = nil, settling: SettlingTime? = nil
     ) {
         self.id = id
         self.date = date
@@ -46,11 +68,12 @@ struct SleepRecord: Identifiable, Codable {
         self.isOngoing = isOngoing
         self.createdAt = createdAt
         self.endDate = endDate
+        self.settling = kind == .break ? nil : settling
     }
 
     // Eski kayıtlarda isOngoing/createdAt alanı yok — geriye dönük uyumluluk için
     enum CodingKeys: String, CodingKey {
-        case id, date, duration, kind, parentNapID, isOngoing, createdAt, endDate
+        case id, date, duration, kind, parentNapID, isOngoing, createdAt, endDate, settling
     }
 
     init(from decoder: Decoder) throws {
@@ -63,6 +86,7 @@ struct SleepRecord: Identifiable, Codable {
         isOngoing   = try c.decodeIfPresent(Bool.self, forKey: .isOngoing) ?? false
         createdAt   = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? date
         endDate     = try c.decodeIfPresent(Date.self, forKey: .endDate)
+        settling = kind == .break ? nil : try c.decodeIfPresent(SettlingTime.self, forKey: .settling)
     }
 
     /// Devam eden uyku için canlı süre, bitmiş uyku için kayıtlı süre

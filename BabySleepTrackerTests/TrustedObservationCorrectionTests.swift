@@ -2014,6 +2014,79 @@ extension TrustedObservationCorrectionTests {
         XCTAssertNil(snapshot.wakes.first?.completedNightID)
     }
 
+    func testMorningWakeCorrectionExtendsOvernightSleepByOneMinuteAfterConsent() throws {
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 3 * 3600))
+        now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 9, minute: 42)))
+        let start = at(-1, 20).addingTimeInterval(8 * 60)
+        let original = at(0, 8).addingTimeInterval(15 * 60)
+        let night = try sleep(start: start, end: nil, kind: .nightSleep)
+        XCTAssertTrue(operation(time: original).execute().evidencePublicationSucceeded)
+        let wake = try XCTUnwrap(wakes.load()?.first)
+        let draft = correctionDraft(try correctionContext(for: wake))
+        let proposed = original.addingTimeInterval(60)
+
+        XCTAssertEqual(draft.submit(proposed, at: now, calendar: calendar), .requiresConfirmation)
+        XCTAssertNil(draft.pendingTime)
+        XCTAssertEqual(wakes.load()?.first?.wakeTime, original)
+        XCTAssertEqual(sleeps.load()?.first?.observedEnd, original)
+        let consent = try XCTUnwrap(draft.confirmUpdateBoth(at: proposed))
+        XCTAssertEqual(draft.submit(proposed, confirmation: consent, at: now, calendar: calendar), .saved)
+        XCTAssertEqual(wakes.load()?.first { $0.id == wake.id }?.wakeTime, proposed)
+        let updated = try XCTUnwrap(sleeps.load()?.first { $0.id == night.id })
+        XCTAssertEqual(updated.date, start)
+        XCTAssertEqual(updated.observedEnd, proposed)
+        XCTAssertEqual(try correctionContext(for: wake).linkedNight?.id, night.id)
+    }
+
+    func testMorningWakeCorrectionDoesNotRevalidateUnchangedEveningOverlap() throws {
+        let start = at(-1, 20).addingTimeInterval(8 * 60)
+        let original = at(0, 8).addingTimeInterval(15 * 60)
+        let nap = SleepRecord(date: at(-1, 20), duration: 10, createdAt: start)
+        XCTAssertTrue(sleeps.save([nap]))
+        let night = try sleep(start: start, end: nil, kind: .nightSleep)
+        XCTAssertTrue(operation(time: original).execute().evidencePublicationSucceeded)
+        let wake = try XCTUnwrap(wakes.load()?.first)
+        let draft = correctionDraft(try correctionContext(for: wake))
+        let proposed = original.addingTimeInterval(60)
+        XCTAssertEqual(draft.submit(proposed, at: now, calendar: calendar), .requiresConfirmation)
+        let consent = try XCTUnwrap(draft.confirmUpdateBoth(at: proposed))
+        XCTAssertEqual(draft.submit(proposed, confirmation: consent, at: now, calendar: calendar), .saved)
+
+        let records = try XCTUnwrap(sleeps.load())
+        XCTAssertEqual(records.first { $0.id == nap.id }?.observedEnd, nap.observedEnd)
+        XCTAssertEqual(records.first { $0.id == night.id }?.observedEnd, proposed)
+        XCTAssertEqual(wakes.load()?.first?.wakeTime, proposed)
+        XCTAssertEqual(try correctionContext(for: wake).linkedNight?.id, night.id)
+        XCTAssertTrue(SleepAccounting(records: records, now: now, calendar: calendar)
+            .conflicts(affecting: [night]).classification)
+    }
+
+    func testMorningWakeCorrectionReportsNapOverlapBeforeConsentAndRechecksAfterConsent() throws {
+        let (wake, night) = try linkedMorning()
+        let draft = correctionDraft(try correctionContext(for: wake))
+        let proposed = wake.wakeTime.addingTimeInterval(60)
+        XCTAssertEqual(draft.submit(proposed, at: now, calendar: calendar), .requiresConfirmation)
+        let consent = try XCTUnwrap(draft.confirmUpdateBoth(at: proposed))
+        let nap = SleepRecord(date: wake.wakeTime, duration: 30, createdAt: now)
+        XCTAssertTrue(sleeps.save((sleeps.load() ?? []) + [nap]))
+
+        XCTAssertEqual(draft.submit(proposed, at: now, calendar: calendar), .nightConflict(.overlappingNap))
+        XCTAssertEqual(draft.submit(proposed, confirmation: consent, at: now, calendar: calendar),
+                       .nightConflict(.overlappingNap))
+        XCTAssertNil(draft.pendingTime)
+        XCTAssertEqual(wakes.load()?.first?.wakeTime, wake.wakeTime)
+        XCTAssertEqual(sleeps.load()?.first { $0.id == night.id }?.observedEnd, night.observedEnd)
+    }
+
+    func testMorningWakeCorrectionReportsTruncatedAwakeBreakBeforeConsent() throws {
+        let (wake, night) = try linkedMorning()
+        try pause(parent: night, start: at(0, 6), end: at(0, 6).addingTimeInterval(1800))
+        let draft = correctionDraft(try correctionContext(for: wake))
+        XCTAssertEqual(draft.submit(at(0, 6), at: now, calendar: calendar), .nightConflict(.invalidBreak))
+        XCTAssertNil(draft.pendingTime)
+        XCTAssertEqual(wakes.load()?.first?.wakeTime, wake.wakeTime)
+    }
+
     func testMorningWakeCorrectionRequiresConsentFromSameDraftForExactProposedTime() throws {
         let (wake, _) = try linkedMorning()
         let context = try correctionContext(for: wake)

@@ -46,6 +46,7 @@
 		FA04E42330324F1100EFF932 /* SleepRecordPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E42230324F1100EFF932 /* SleepRecordPersistenceTests.swift */; };
 		FA04E42530324F1100EFF932 /* SleepOverviewCalculatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E42430324F1100EFF932 /* SleepOverviewCalculatorTests.swift */; };
 		A07D4E51F09D92CA80AD0341 /* HistoryPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07D4E51F09D92CA80AD0340 /* HistoryPresentationTests.swift */; };
+		ADAC20261224123456789031 /* AdaptiveSleepPlanningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAC20261224123456789030 /* AdaptiveSleepPlanningTests.swift */; };
 		BCAC20261221123456789031 /* DailySleepCheckInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCAC20261221123456789030 /* DailySleepCheckInTests.swift */; };
 		FA04E42730324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E42630324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift */; };
 		FA04E42930324F1100EFF932 /* SleepStateCalculatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E42830324F1100EFF932 /* SleepStateCalculatorTests.swift */; };
@@ -119,6 +120,9 @@
 		FAEF10762F530D3100E76FD4 /* SleepRecordPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10752F530D3100E76FD4 /* SleepRecordPersistence.swift */; };
 		FAEF10782F530D3100E76FD4 /* SleepOverviewCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10772F530D3100E76FD4 /* SleepOverviewCalculator.swift */; };
 		FAEF107A2F530D3100E76FD4 /* DailyWakeRecordPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10792F530D3100E76FD4 /* DailyWakeRecordPersistence.swift */; };
+		ADAC20261224123456789111 /* PlanExplanation.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAC20261224123456789110 /* PlanExplanation.swift */; };
+		ADAC20261224123456789121 /* SleepLearning.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAC20261224123456789120 /* SleepLearning.swift */; };
+		ADAC20261224123456789011 /* AdaptiveSleepPlanning.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAC20261224123456789010 /* AdaptiveSleepPlanning.swift */; };
 		BCAC20261221123456789011 /* DailySleepCheckIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCAC20261221123456789010 /* DailySleepCheckIn.swift */; };
 		FAEF107C2F530D3100E76FD4 /* SleepStateCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF107B2F530D3100E76FD4 /* SleepStateCalculator.swift */; };
 		FAEF107E2F530D3100E76FD4 /* SleepListSheetRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF107D2F530D3100E76FD4 /* SleepListSheetRouter.swift */; };
@@ -195,6 +199,7 @@
 		FA04E42230324F1100EFF932 /* SleepRecordPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepRecordPersistenceTests.swift; sourceTree = "<group>"; };
 		FA04E42430324F1100EFF932 /* SleepOverviewCalculatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepOverviewCalculatorTests.swift; sourceTree = "<group>"; };
 		A07D4E51F09D92CA80AD0340 /* HistoryPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryPresentationTests.swift; sourceTree = "<group>"; };
+		ADAC20261224123456789030 /* AdaptiveSleepPlanningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveSleepPlanningTests.swift; sourceTree = "<group>"; };
 		BCAC20261221123456789030 /* DailySleepCheckInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailySleepCheckInTests.swift; sourceTree = "<group>"; };
 		FA04E42630324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyWakeRecordPersistenceTests.swift; sourceTree = "<group>"; };
 		FA04E42830324F1100EFF932 /* SleepStateCalculatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepStateCalculatorTests.swift; sourceTree = "<group>"; };
@@ -270,6 +275,9 @@
 		FAEF10752F530D3100E76FD4 /* SleepRecordPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepRecordPersistence.swift; sourceTree = "<group>"; };
 		FAEF10772F530D3100E76FD4 /* SleepOverviewCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepOverviewCalculator.swift; sourceTree = "<group>"; };
 		FAEF10792F530D3100E76FD4 /* DailyWakeRecordPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyWakeRecordPersistence.swift; sourceTree = "<group>"; };
+		ADAC20261224123456789110 /* PlanExplanation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanExplanation.swift; sourceTree = "<group>"; };
+		ADAC20261224123456789120 /* SleepLearning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepLearning.swift; sourceTree = "<group>"; };
+		ADAC20261224123456789010 /* AdaptiveSleepPlanning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveSleepPlanning.swift; sourceTree = "<group>"; };
 		BCAC20261221123456789010 /* DailySleepCheckIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailySleepCheckIn.swift; sourceTree = "<group>"; };
 		FAEF107B2F530D3100E76FD4 /* SleepStateCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepStateCalculator.swift; sourceTree = "<group>"; };
 		FAEF107D2F530D3100E76FD4 /* SleepListSheetRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepListSheetRouter.swift; sourceTree = "<group>"; };
@@ -342,6 +350,7 @@
 				FA04E42230324F1100EFF932 /* SleepRecordPersistenceTests.swift */,
 				FA04E42430324F1100EFF932 /* SleepOverviewCalculatorTests.swift */,
 				A07D4E51F09D92CA80AD0340 /* HistoryPresentationTests.swift */,
+				ADAC20261224123456789030 /* AdaptiveSleepPlanningTests.swift */,
 				BCAC20261221123456789030 /* DailySleepCheckInTests.swift */,
 				FA04E42630324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift */,
 				FA04E42830324F1100EFF932 /* SleepStateCalculatorTests.swift */,
@@ -545,6 +554,9 @@
 				FAEF10752F530D3100E76FD4 /* SleepRecordPersistence.swift */,
 				FAEF10772F530D3100E76FD4 /* SleepOverviewCalculator.swift */,
 				FAEF10792F530D3100E76FD4 /* DailyWakeRecordPersistence.swift */,
+				ADAC20261224123456789110 /* PlanExplanation.swift */,
+				ADAC20261224123456789120 /* SleepLearning.swift */,
+				ADAC20261224123456789010 /* AdaptiveSleepPlanning.swift */,
 				BCAC20261221123456789010 /* DailySleepCheckIn.swift */,
 				FAEF107B2F530D3100E76FD4 /* SleepStateCalculator.swift */,
 				FA7232E62FDD8D6D00647487 /* SleepCoachLLMAgent.swift */,
@@ -717,6 +729,7 @@
 				FA04E42330324F1100EFF932 /* SleepRecordPersistenceTests.swift in Sources */,
 				FA04E42530324F1100EFF932 /* SleepOverviewCalculatorTests.swift in Sources */,
 				A07D4E51F09D92CA80AD0341 /* HistoryPresentationTests.swift in Sources */,
+				ADAC20261224123456789031 /* AdaptiveSleepPlanningTests.swift in Sources */,
 				BCAC20261221123456789031 /* DailySleepCheckInTests.swift in Sources */,
 				FA04E42730324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift in Sources */,
 				FA04E42930324F1100EFF932 /* SleepStateCalculatorTests.swift in Sources */,
@@ -787,6 +800,9 @@
 				FAEF10762F530D3100E76FD4 /* SleepRecordPersistence.swift in Sources */,
 				FAEF10782F530D3100E76FD4 /* SleepOverviewCalculator.swift in Sources */,
 				FAEF107A2F530D3100E76FD4 /* DailyWakeRecordPersistence.swift in Sources */,
+				ADAC20261224123456789111 /* PlanExplanation.swift in Sources */,
+				ADAC20261224123456789121 /* SleepLearning.swift in Sources */,
+				ADAC20261224123456789011 /* AdaptiveSleepPlanning.swift in Sources */,
 				BCAC20261221123456789011 /* DailySleepCheckIn.swift in Sources */,
 				FA2947253046678A00BE2E20 /* SleepWakeTimeWorkflow.swift in Sources */,
 				B20000000000000000000002 /* ObservationProvenance.swift in Sources */,

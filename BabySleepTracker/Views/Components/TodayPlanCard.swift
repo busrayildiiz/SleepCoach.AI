@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 #if DEBUG && targetEnvironment(simulator)
 import CoreFoundation
 #endif
@@ -7,6 +8,7 @@ struct TodayPlanCard: View {
     let plan: HomePlanPresentation
     let selection: HomePlanPresentation.Selection
     let compact: Bool
+    var explanation: PlanExplanation? = nil
     let onSelect: (HomePlanPresentation.Selection?) -> Void
     let onAction: (HomePlanPresentation.Action) -> Void
     let onDate: () -> Void
@@ -55,6 +57,21 @@ struct TodayPlanCard: View {
             .buttonStyle(.plain)
             .padding(.top, 8)
             .accessibilityIdentifier("home.plan.resetSelection")
+        }
+        if plan.readable, let context = plan.forecast.localPlan, let message = context.message {
+            Label(message, systemImage: "info.circle")
+                .font(.footnote).foregroundStyle(HomeColor.muted)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+                .accessibilityIdentifier("home.plan.adaptive")
+            #if DEBUG
+            if let preview = context.reviewPreview(at: plan.now, usualBedtime: plan.forecast.routineBedtime,
+                                                   calendar: plan.calendar) {
+                Text(preview).font(.footnote).foregroundStyle(HomeColor.warm).padding(.top, 6)
+            }
+            #endif
+        }
+        if plan.readable, let explanation, explanation.day == plan.day, !plan.isHistorical {
+            PlanExplanationDisclosure(plan: explanation).padding(.top, 10)
         }
         actions.padding(.top, 8)
         if plan.isEmptyToday {
@@ -507,7 +524,8 @@ struct HomePlanCopy {
                 let detail = plan.nextNap.flatMap(\.estimate).map {
                     let remaining = TimeFormat.minutes(max(1, Int(ceil($0.time.timeIntervalSince(plan.now) / 60))))
                     return String(localized: "Next nap \(format.time($0.time)) · In \(remaining)")
-                } ?? String(localized: "Next nap estimate pending")
+                } ?? (plan.forecast.localPlan?.review == nil
+                    ? String(localized: "Next nap estimate pending") : String(localized: "Outside the usual nap window"))
                 return (String(localized: "Awake now"), .duration(minutes), detail)
             }
             return (String(localized: "Sleep day"), .status(String(localized: "Ready to record")),
@@ -899,3 +917,115 @@ enum TodayPlanUITestFixture {
     }
 }
 #endif
+
+/// Both tabs render the same explanation. Leaving the disclosure cancels
+/// generation and discards the optional interpretation.
+struct PlanExplanationDisclosure: View {
+    let plan: PlanExplanation
+    var archived: PlanHistory.Entry? = nil
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            if expanded {
+                VStack(alignment: .leading, spacing: 12) {
+                    let records = archived?.records ?? plan.recordLines
+                    if !records.isEmpty {
+                        section("Sleep records", records)
+                    }
+                    section("How I calculated the plan", archived?.rules ?? plan.ruleLines)
+                    if !plan.answers.isEmpty || !plan.changedQuestions.isEmpty {
+                        Divider()
+                        Text(archived == nil ? "Today’s check-in" : "Check-in at the time").font(.subheadline.bold())
+                        Text("These answers affect the coaching notes only. They don’t move sleep times.")
+                            .foregroundStyle(HomeColor.muted)
+                        if !plan.changedQuestions.isEmpty {
+                            Text("Updated · " + plan.changedQuestions.map(\.label).joined(separator: ", "))
+                                .font(.footnote.bold())
+                        }
+                        ForEach(plan.answerGroups) { group in
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(group.items, id: \.question) { item in
+                                    Text(item.question.prompt).bold()
+                                    Text(item.answer.title).foregroundStyle(HomeColor.accent)
+                                }
+                                Text(group.effects.isEmpty ? "No separate effect on the current note." :
+                                     group.effects.joined(separator: " ")).foregroundStyle(HomeColor.muted)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                    }
+                    if archived == nil {
+                        let narrative = PlanNarrative(plan)
+                        PlanInterpretationView(narrative: narrative).id(narrative)
+                    }
+                }
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 10)
+            }
+        } label: {
+            let title = archived.map { plan.time($0.date) + " · " + $0.title }
+            Label(title ?? (plan.hasChanges ? "Why has my plan changed?" : "How was my plan calculated?"),
+                  systemImage: "questionmark.circle")
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        }
+        .tint(HomeColor.accent)
+        .accessibilityIdentifier("plan.explanation")
+    }
+
+    private func section(_ heading: String, _ lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(heading).font(.subheadline.bold())
+            ForEach(lines.indices, id: \.self) { index in
+                Text(lines[index]).monospacedDigit()
+            }
+        }
+    }
+}
+
+private struct PlanInterpretationView: View {
+    let narrative: PlanNarrative
+    @State private var requested = false
+    @State private var message: String?
+    @State private var failed = false
+    @State private var allowed = CloudAIPrivacy.isCloudAIAvailable && CloudAIPrivacy.shared.hasConsent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if allowed {
+                Divider()
+                if let message {
+                    Text("AI Coach").bold()
+                    Text(message)
+                } else if requested {
+                    ProgressView("Explaining the plan…")
+                } else {
+                    if failed { Text("AI Coach is unavailable. The explanation above is still current.") }
+                    Button("Explain with AI Coach") { requested = true }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("plan.explanation.ai")
+                    Text("Your check-in answers stay on this device.").foregroundStyle(HomeColor.muted)
+                }
+            }
+        }
+        .task(id: requested) {
+            guard requested, allowed else { return }
+            let result = await DefaultSleepCoachLLMAgent().explainPlan(narrative)
+            guard !Task.isCancelled, allowed, CloudAIPrivacy.shared.hasConsent else { return }
+            message = result
+            failed = result == nil
+            requested = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudAIConsentDidChange).receive(on: RunLoop.main)) { _ in
+            allowed = CloudAIPrivacy.isCloudAIAvailable && CloudAIPrivacy.shared.hasConsent
+            message = nil
+            requested = false
+            failed = false
+        }
+    }
+}

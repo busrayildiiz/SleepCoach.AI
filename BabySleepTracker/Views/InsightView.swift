@@ -25,11 +25,16 @@ struct InsightsView: View {
 
                 if selectedTab == .overview {
                     coachHeroCard
+                    if let explanation = orchestrator.planExplanation {
+                        PlanExplanationDisclosure(plan: explanation)
+                            .padding(15).modifier(HomeCardSurface())
+                    }
                     if orchestrator.snapshot?.hasCurrentSleep != true {
                         if actionTargetTime != nil { takeActionCard }
                         watchForSignsCard
                     }
                     aiCoachNoteCard
+                    observedSleepCard
                     learningProgressOverviewCard
                 } else {
                     predictionLogicStack
@@ -270,6 +275,12 @@ struct InsightsView: View {
     private var aiCoachNoteCard: some View {
         card("AI COACH NOTE", HomeArt.coach.rawValue) {
             Text(coachTipText).lineSpacing(3)
+            if let note = orchestrator.localPlan?.checkInNote {
+                Divider()
+                Text("From today’s check-in").font(.caption.bold()).foregroundStyle(HomeColor.accent)
+                Text(note).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("coach.plan.checkIn")
+            }
         }
         .overlay(alignment: .topTrailing) {
             Button { orchestrator.refreshLLM() } label: {
@@ -278,6 +289,67 @@ struct InsightsView: View {
             .disabled(orchestrator.isLLMLoading)
             .accessibilityLabel("Refresh coach note").padding(8)
         }
+    }
+
+    private var observedSleepCard: some View {
+        let report = orchestrator.learning
+        return card("WHAT I’VE OBSERVED · 14 DAYS", "TodayPlanHeader") {
+            if report.unavailable {
+                Text("I couldn’t verify all the saved plans. Some comparisons may be missing.")
+            }
+            if !report.attempts.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Settling attempts", systemImage: "timer")
+                        .font(.headline).foregroundStyle(HomeColor.accent)
+                    let naps = report.attemptNote(for: .dayNap)
+                    if let naps { Text(naps) }
+                    if let nights = report.attemptNote(for: .nightSleep) {
+                        if naps != nil { Divider() }
+                        Text(nights)
+                    }
+                    if report.attempts.contains(where: { $0.conflict }) {
+                        Text("I left out overlapping attempts. You can review them in History.")
+                    }
+                }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 14))
+                .accessibilityIdentifier("coach.settlingAttempts")
+            }
+            if report.outcomes.isEmpty {
+                Text("I’ll compare completed naps and nights with the estimates I made beforehand. You can add the time it took to fall asleep whenever you like.")
+            } else {
+                ForEach(report.summaries) { summary in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(summary.kind == .dayNap ? "Naps" : "Night sleep")
+                            .font(.headline).foregroundStyle(HomeColor.accent)
+                        if let sleep = summary.averageSleep {
+                            Text("Average sleep · " + TimeFormat.minutes(sleep) + " (\(summary.samples.count) records)")
+                        }
+                        if let awake = summary.averageAwake {
+                            Text("Average time awake before sleep · " + TimeFormat.minutes(awake))
+                        }
+                        if let latency = summary.averageSettling {
+                            Text("Average time to fall asleep · \(latency) min (\(summary.measured.count) timed)")
+                        } else {
+                            Text("Time to fall asleep hasn’t been recorded.")
+                        }
+                        if !summary.windows.isEmpty {
+                            Text("Sleep started within my estimated window \(summary.windows.filter { $0 }.count) of \(summary.windows.count) times.")
+                        } else {
+                            Text("I don’t have a matching estimate window yet.")
+                        }
+                        if let comparison = summary.comparison { Text(comparison).font(.footnote) }
+                    }
+                    .monospacedDigit()
+                }
+                Divider()
+                Text("I can compare timing, but I can’t tell from these records alone whether my suggestion helped. I haven’t changed the plan based on these results.")
+                    .font(.footnote).foregroundStyle(HomeColor.muted)
+            }
+        }
+        .accessibilityIdentifier("coach.observedSleep")
     }
 
     private var learningProgressOverviewCard: some View {
@@ -535,7 +607,7 @@ struct InsightsView: View {
             if let target = decision.target, let start = decision.start, let minutes = decision.minutes {
                 Text("Why \(time(target)) for \(decision.bedtime ? "bedtime" : "the next nap")?")
                     .font(.title3.bold())
-                Text("\(decision.intro) \(time(start)). That’s when we start counting awake time.")
+                Text("\(decision.intro) \(time(start)). That’s when I start counting awake time.")
                 wakeScale(decision, minutes: minutes)
                 adaptiveRow {
                     metric(decision.label, time(start))
@@ -644,6 +716,7 @@ struct InsightsView: View {
         if let llmMessage = orchestrator.currentCoaching?.coachMessage, !llmMessage.isEmpty {
             return llmMessage
         }
+        if let review = orchestrator.snapshot?.adaptivePlan { return review.explanation }
         if orchestrator.isLLMLoading {
             return "Reviewing \(displayedBabyName)'s recorded sleep…"
         }
@@ -734,10 +807,10 @@ struct CoachDecision {
         if night {
             let complete = snapshot.recordedDaytime.comparableMinutes != nil
             detail = complete
-                ? "We used the last nap end and checked the recorded daytime total. Less daytime sleep can move the start of bedtime earlier."
-                : "We used the last nap end. The daytime total is incomplete, so it didn’t move bedtime earlier."
+                ? "I used the last nap end and checked the recorded daytime total. Less daytime sleep can move the start of bedtime earlier."
+                : "I used the last nap end. The daytime total is incomplete, so it didn’t move bedtime earlier."
             if elapsed == bounds.lowerBound {
-                explanation = "We use the start of the evening range to show when bedtime can begin."
+                explanation = "I use the start of the evening range to show when bedtime can begin."
             } else if complete, let elapsed, elapsed < bounds.lowerBound {
                 explanation = "The bedtime window starts earlier than usual to account for less daytime sleep."
             } else {
@@ -745,21 +818,21 @@ struct CoachDecision {
             }
         } else {
             detail = "The recorded time sets the starting point. The awake time comes from the age range, without averaging previous days."
-            explanation = "We use the middle of this age range as a starting point for the next nap."
+            explanation = "I use the middle of this age range as a starting point for the next nap."
         }
     }
 
     var fallback: String {
         switch source {
         case .currentActivity, .activityEstimate:
-            return "Your baby is still sleeping. Record when this sleep ends so we can plan the next sleep."
+            return "Your baby is still sleeping. Record when this sleep ends so I can plan the next sleep."
         case .routine:
-            return bedtime ? "We used your saved usual bedtime because there’s no confirmed last nap end."
-                : "We used your saved wake time and the middle of the age range because there’s no confirmed wake or nap end."
+            return bedtime ? "I used your saved usual bedtime because there’s no confirmed last nap end."
+                : "I used your saved wake time and the middle of the age range because there’s no confirmed wake or nap end."
         case .ageGuidance:
-            return "We only have general age guidance. Record a wake or sleep end to get a time based on your baby’s day."
+            return "I only have general age guidance. Record a wake or sleep end to get a time based on your baby’s day."
         case .recorded, .recordedEstimate:
-            return "The recorded sleep timing needs review before we can show the calculation."
+            return "The recorded sleep timing needs review before I can show the calculation."
         }
     }
 }

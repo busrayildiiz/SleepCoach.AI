@@ -95,6 +95,7 @@ struct RecordingScreen<Content: View>: View {
     var spacing: CGFloat = 34
     var usesEntryCard = false
     var cancelTitle = "Cancel"
+    var showsSave = true
     private var background: Color { usesEntryCard ? HomeColor.stage : RecordingColor.background }
     @ViewBuilder let content: () -> Content
 
@@ -112,17 +113,19 @@ struct RecordingScreen<Content: View>: View {
         }
         .background(background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Group {
-                if usesEntryCard {
-                    SleepEntrySave(title: saveTitle, enabled: saveEnabled, action: onSave)
-                } else {
-                    RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave)
+            if showsSave {
+                Group {
+                    if usesEntryCard {
+                        SleepEntrySave(title: saveTitle, enabled: saveEnabled, action: onSave)
+                    } else {
+                        RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave)
+                    }
                 }
+                .padding(.horizontal, usesEntryCard ? 16 : 20)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+                .background(background)
             }
-            .padding(.horizontal, usesEntryCard ? 16 : 20)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
-            .background(background)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -825,5 +828,57 @@ private struct SleepEntrySave: View {
             .opacity(enabled ? 1 : 0.5)
             .disabled(!enabled)
             .accessibilityIdentifier("recording.save")
+    }
+}
+
+private extension AwakeAttempt.Reason {
+    var symbol: String {
+        switch self {
+        case .notSleepy: return "sun.max"
+        case .upset: return "heart"
+        case .play: return "teddybear"
+        case .interruption: return "bell"
+        case .feeding: return "fork.knife"
+        case .caregiverStopped: return "pause.circle"
+        case .unsure: return "questionmark.circle"
+        }
+    }
+}
+
+/// Live selection ends the timer. In History the same choices only change the reason.
+struct AttemptReasonMenu: View {
+    var selected: AwakeAttempt.Reason?
+    var endsTimer = false
+    let choose: (AwakeAttempt.Reason?) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(AwakeAttempt.Reason.allCases, id: \.self) { reason in
+                Button {
+                    choose(reason)
+                } label: {
+                    Label(reason.title, systemImage: selected == reason ? "checkmark" : reason.symbol)
+                }
+            }
+            if selected != nil {
+                Divider()
+                Button("Remove reason") { choose(nil) }
+            }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: selected?.symbol ?? "text.bubble")
+                Text(selected?.title ?? (endsTimer ? "End with a reason" : "Add reason · Optional"))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down").font(.caption.bold())
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(HomeColor.accent)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint(endsTimer ? "Choosing a reason saves the attempt without recording sleep." : "Choose or change why this attempt ended.")
+        .accessibilityIdentifier(endsTimer ? "settling.endWithReason" : "settling.reason")
     }
 }

@@ -80,6 +80,7 @@ struct HistoryView: View {
                 if let day = days.first(where: { $0.id == selected }) {
                     HistoryDayCards(day: day, accounting: accounting, coachFocus: $coachFocus, action: perform)
                 }
+                PlanHistoryCard(day: selected, calendar: calendar).id(selected)
             case .week:
                 HistoryWeekCard(days: days, calendar: calendar, end: end, today: today,
                                 navigate: moveWeek, pick: { openPicker(week: true) }, select: select)
