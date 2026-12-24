@@ -455,7 +455,10 @@ final class TodayPlanUITests: XCTestCase {
             waitForDismissal(picker)
         }
         let confirmation = app.buttons["recording.backfill.confirm"]
-        if !confirmation.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        if !confirmation.isHittable {
+            app.scrollViews.containing(.button, identifier: "recording.backfill.confirm").firstMatch.swipeUp()
+        }
+        XCTAssertTrue(confirmation.isHittable)
         XCTAssertTrue(confirmation.isEnabled)
         confirmation.tap()
         app.buttons["recording.save"].tap()

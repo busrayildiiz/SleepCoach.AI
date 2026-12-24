@@ -139,7 +139,7 @@ struct AddRecordView: View {
             let tracksOngoing = (isNewSleep && recordingCalendar == nil) || vm.kind == .nightSleep ||
                 editingRecord?.isOngoing == true || draft.isOngoing
             let liveWindow = draft.napWindow.map { $0.nextSleep == nil && $0.calendar.isDateInToday($0.start) } ?? false
-            if draft.completionCalendar == nil {
+            if draft.completionCalendar == nil && usesEntryCard {
                 settlingControls
             }
             RecordingIntervalCard(start: $draft.start, end: $draft.end,
@@ -187,6 +187,7 @@ struct AddRecordView: View {
                 }
                 .disabled(draft.hasConfirmedBackfillTimes || draft.validationMessage(now: Date()) != nil)
                 .accessibilityIdentifier("recording.backfill.confirm")
+                settlingControls
             }
             if let message = draft.validationMessage(now: Date()) {
                 RecordingValidation(message: message)
