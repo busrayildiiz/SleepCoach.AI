@@ -26,6 +26,37 @@ selection = load('ui-selection')
 REPO = ROOT.parent.parent
 
 
+class RunnerQueueTests(unittest.TestCase):
+    def test_shared_device_and_swift_queues_keep_pending_jobs(self):
+        workflows = REPO / '.github/workflows'
+        for file, runner, suffix in [
+            ('ios-test', 'macos-15', '${{ inputs.simulator }}'),
+            ('codeql', 'macos-15-intel', 'swift'),
+        ]:
+            with self.subTest(file=file):
+                jobs = (workflows / (file + '.yml')).read_text().split('\njobs:\n', 1)[1]
+                jobs = '\n'.join(line for line in jobs.split('\n') if not line.strip().startswith('#'))
+                self.assertIn(f'runs-on: {runner}\n    concurrency:\n'
+                              f'      group: sleepcoach-macos-{suffix}\n      queue: max\n', jobs)
+                self.assertNotIn('cancel-in-progress:', jobs)
+
+    def test_supersession_is_scoped_to_workflow_event_and_revision_source(self):
+        for name in ['ios-ci', 'codeql']:
+            workflow = (REPO / f'.github/workflows/{name}.yml').read_text()
+            policy = workflow.split('\njobs:', 1)[0]
+            self.assertIn('group: ${{ github.workflow }}-${{ github.event_name }}-'
+                          '${{ github.event.pull_request.number || github.ref }}', policy)
+            self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' || "
+                          "(github.event_name == 'push' && github.ref == 'refs/heads/main') }}", policy)
+
+    def test_full_matrix_can_run_in_parallel_and_only_prs_fail_fast(self):
+        ci = (REPO / '.github/workflows/ios-ci.yml').read_text()
+        matrix = ci.split('  full-validation:', 1)[1].split('  merge-validation:', 1)[0]
+        self.assertNotIn('max-parallel: 1', matrix)
+        self.assertIn("fail-fast: ${{ github.event_name == 'pull_request' }}", matrix)
+        self.assertIn('simulator: [standard, compact]', matrix)
+
+
 class RoutingTests(unittest.TestCase):
     def test_docs_and_unit_tests_do_not_schedule_ui(self):
         self.assertEqual(classifier.classify(['docs/ARCHITECTURE.md', 'BabySleepTrackerTests/AuthFlowTests.swift']), [])

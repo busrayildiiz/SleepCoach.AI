@@ -22,6 +22,10 @@ permissions:
 jobs:
   test:
     runs-on: macos-15
+    # Share each device queue across PRs, main, releases and UI checkpoints.
+    concurrency:
+      group: sleepcoach-macos-${{ inputs.simulator }}
+      queue: max
     # Full validation reserves 20 minutes outside build/test for setup and evidence.
     timeout-minutes: ${{ inputs.tier == 'full' && 80 || 45 }}
     env:

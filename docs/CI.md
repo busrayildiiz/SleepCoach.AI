@@ -7,7 +7,15 @@
 - Merge queue, main pushes, `v*` tags and manual dispatch: the same full validation.
 - PR lifecycle events include ready-for-review and conversion back to draft. Draft merge gates intentionally fail: green fast checks never approve a merge.
 - Feature pushes trigger only through `pull_request`, avoiding duplicate push/PR test runs. Branches without an open PR do not run CI. Main/tag pushes validate their resulting revisions separately.
-- Superseded PR runs are cancelled; release/manual/merge-group runs are not cancelled by newer workflow runs.
+- Superseded PR and main push runs are cancelled within the same workflow and event; release/manual/merge-group runs are not cancelled by newer workflow runs.
+
+## Runner queues and branch updates
+
+GitHub Actions queues one standard and one compact job at a time across the repository on macOS 15 ARM. Swift CodeQL uses a separate macOS 15 Intel queue with the same Xcode 16.4 path. Linux jobs run independently. Each group uses [queue: max](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) for up to 100 waiting jobs. Order depends on arrival at each group, not PR number. A slot does not guarantee hosted capacity.
+
+Keep work in draft during iteration. Mark ready once the branch is ready for both devices. A failed PR device cancels the other matrix job if still pending or running. After a fix, push the new revision to run both. For a runner acquisition failure with unchanged code, retry the affected job and its dependents, checking for cancelled siblings. Never retry assertion failures as capacity errors.
+
+After a merge, check the next PR against current main before marking ready. Update a dependent branch from main once its prerequisite lands. Resolve conflicts before running the full matrix. The queues do not merge, rebase or update branches. Existing runs keep their original workflow. For deferred PRs, incorporate the workflow change before triggering checks and avoid skip markers on the triggering commit. Remove any branch-local serial matrix override when adopting these queues.
 
 The pinned destinations are Xcode 16.4 (16F6), iOS 18.5, iPhone 16 Pro and iPhone SE (3rd generation). Missing or ambiguous devices fail validation. A runner-image change may require an explicit toolchain/device update.
 
