@@ -61,6 +61,8 @@ jobs:
     if: needs.classify.outputs.full == 'true'
     strategy:
       fail-fast: false
+      # Request one hosted macOS runner at a time within this workflow run.
+      max-parallel: 1
       matrix:
         simulator: [standard, compact]
     uses: ./.github/workflows/ios-test.yml
