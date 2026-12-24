@@ -91,6 +91,8 @@ struct HistoryDay: Identifiable {
     let id: Date
     let status: Status
     let wake: Date?
+    enum RecordOption: String { case wake, nap, night }
+    let recordOptions: [RecordOption]
     let verifiedWake: Bool
     let verifiedBedtime: Bool
     let sleeps: [SleepRecord]
@@ -159,6 +161,14 @@ struct HistoryDay: Identifiable {
         let pauses = owned.filter { $0.kind == .break }
         breaks = pauses
         let nights = sessions.filter { $0.kind == .nightSleep }
+        // Ambiguous wakes and unfinished nights need review, not another record.
+        var options: [RecordOption] = []
+        if snapshot.storageIsReadable {
+            if morning == .missing { options.append(.wake) }
+            options.append(.nap)
+            if nights.isEmpty { options.append(.night) }
+        }
+        recordOptions = options
         let naps = sessions.filter { $0.kind == .dayNap }
         let links = snapshot.wakes.filter { evidence in
             guard let id = evidence.completedNightID else { return false }

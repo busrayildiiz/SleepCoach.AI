@@ -101,6 +101,49 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(selected.isSelected)
     }
 
+    func testHistoryEditNightShowsBothDatesAndSavedBreakAndCancelPreservesRecord() throws {
+        let app = launch(appearance: "dark", referenceCapture: true)
+        let calendar = Calendar.current
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: Date()))
+        let end = try XCTUnwrap(calendar.date(bySettingHour: 6, minute: 30, second: 0, of: yesterday))
+        let start = end.addingTimeInterval(-8 * 3600)
+        let day = calendar.startOfDay(for: start)
+        app.buttons["History"].tap()
+        let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        selected.tap()
+        let row = app.buttons["history.records.\(parentID)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        TestScrollViewport(app: app, scroll: app.scrollViews["history.root"]).reveal(row)
+        let saved = row.label
+        row.tap()
+        let editor = app.navigationBars["Edit Night Sleep"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["recording.kind.night"].isSelected)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Sleep duration")
+        XCTAssertEqual(app.staticTexts["recording.duration"].label, "8 h")
+        let format = DateFormatter()
+        format.dateFormat = "d MMM yyyy"
+        XCTAssertEqual(app.buttons["recording.date.edit"].value as? String,
+                       format.string(from: start) + " – " + format.string(from: end))
+        XCTAssertTrue(app.buttons["recording.start.edit"].exists)
+        XCTAssertTrue(app.buttons["recording.end.edit"].exists)
+        let pause = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH 'recording.break.saved.'")).firstMatch
+        reveal(pause, in: app)
+        XCTAssertTrue(pause.label.contains("37"), pause.label)
+        XCTAssertEqual(app.buttons["recording.addBreak"].value as? String, "Saved net sleep: 7 h 23 m")
+        capture("edit-night-overnight-dark", app: app)
+        setOngoing(true, in: app)
+        XCTAssertFalse(app.buttons["recording.end.edit"].exists)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "End unconfirmed")
+        app.buttons["recording.cancel"].tap()
+        waitForDismissal(of: editor)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.label, saved)
+        XCTAssertTrue(selected.isSelected)
+    }
+
     func testHistorySleepRecordsAddNapUsesTheSharedCardAndSelectedDate() throws {
         let app = launch(referenceCapture: true)
         let calendar = Calendar.current
@@ -116,8 +159,10 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         history.reveal(add)
         add.tap()
-        let nap = app.buttons["Nap"]
+        let nap = app.buttons["history.records.nap"]
         XCTAssertTrue(nap.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["history.records.wake"].exists)
+        XCTAssertFalse(app.buttons["history.records.night"].exists)
         nap.tap()
         let editor = app.navigationBars["Add Nap"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
@@ -154,7 +199,7 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertFalse(app.buttons["recording.end.edit"].exists)
     }
 
-    func testAddNapCancelThenSaveDismissesAndPersists() {
+    func testAddNapCancelThenSaveDismissesAndPersists() throws {
         let app = launch()
         app.buttons["recording.addSleep"].tap()
         XCTAssertTrue(app.navigationBars["Add Nap"].waitForExistence(timeout: 5))
@@ -165,9 +210,16 @@ final class RecordingNavigationTests: XCTestCase {
         reveal(save, in: app)
         XCTAssertTrue(save.isEnabled, app.staticTexts["recording.validation"].exists
                       ? app.staticTexts["recording.validation"].label : "Save is disabled.")
+        // The prefilled one-hour nap can start yesterday. Day detail owns it by start date.
+        let interval = try XCTUnwrap(app.buttons["recording.date.edit"].value as? String)
+        let firstDay = try XCTUnwrap(interval.components(separatedBy: " – ").first)
+        let format = DateFormatter()
+        format.dateFormat = "d MMM yyyy"
+        let startDay = try XCTUnwrap(format.date(from: firstDay.replacingOccurrences(of: "Today, ", with: "")))
         save.tap()
         waitForDismissal(of: app.navigationBars["Add Nap"])
         XCTAssertTrue(app.buttons["recording.addSleep"].waitForExistence(timeout: 5))
+        selectHomeSleepDay(startDay, in: app)
         TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         let savedNap = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND identifier != %@",

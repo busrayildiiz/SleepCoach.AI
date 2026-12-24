@@ -7,10 +7,9 @@ struct AddRecordView: View {
     private let napOnly: Bool
     private let isNewSleep: Bool
     private let recordingCalendar: Calendar?
-    private var editingNap: Bool { editingRecord?.kind == .dayNap && draft.completionCalendar == nil }
-    private var usesEntryCard: Bool { isNewSleep || editingNap }
+    private var usesEntryCard: Bool { draft.backfillCalendar == nil }
     private var endUnconfirmed: Bool {
-        (draft.isOngoing && editingRecord?.isOngoing == true) ||
+        (draft.isOngoing && (editingRecord?.isOngoing == true || editingRecord?.kind == .nightSleep)) ||
             (draft.requiresEndConfirmation && !draft.hasConfirmedEnd)
     }
     let onSave: (SleepRecord) -> Bool
@@ -87,13 +86,7 @@ struct AddRecordView: View {
                         .accessibilityIdentifier("recording.awakeWindow")
                 }
                 if !napOnly && draft.completionCalendar == nil && draft.backfillCalendar == nil {
-                    if usesEntryCard {
-                        SleepTypeSelector(selection: $vm.kind)
-                    } else {
-                        RecordingKindPicker(selection: $vm.kind)
-                            .padding(.horizontal, 2)
-                            .padding(.top, 8)
-                    }
+                    SleepTypeSelector(selection: $vm.kind)
                 }
                 VStack(spacing: usesEntryCard ? 12 : 24) {
                     let tracksOngoing = (isNewSleep && recordingCalendar == nil) || vm.kind == .nightSleep ||
@@ -102,7 +95,7 @@ struct AddRecordView: View {
                     RecordingIntervalCard(start: $draft.start, end: $draft.end,
                                           ongoing: (liveWindow || (!napOnly && tracksOngoing)) ? $draft.isOngoing : nil,
                                           entryKind: usesEntryCard ? vm.kind : nil,
-                                          editingNap: editingNap, endUnconfirmed: editingNap && endUnconfirmed,
+                                          editingSleep: editingRecord != nil, endUnconfirmed: endUnconfirmed,
                                           lockedStartCalendar: draft.completionCalendar,
                                           recordingCalendar: draft.backfillCalendar ?? recordingCalendar,
                                           feedback: feedback, validation: validation,
@@ -124,6 +117,7 @@ struct AddRecordView: View {
                         Button(draft.hasConfirmedEnd ? "Observed end confirmed" : "Confirm observed end") {
                             draft.confirmObservedEnd(now: Date())
                         }
+                        .buttonStyle(HomeActionStyle(borderColor: draft.hasConfirmedEnd ? HomeColor.line : HomeColor.accent))
                         .disabled(draft.hasConfirmedEnd || draft.validationMessage(now: Date()) != nil)
                         .accessibilityIdentifier("recording.end.confirm")
                     }
@@ -148,25 +142,19 @@ struct AddRecordView: View {
                         RecordingValidation(message: message)
                     }
                     if !usesEntryCard {
-                        SleepRecordingFeedback(draft: draft, kind: vm.kind, editingRecord: editingRecord, records: records)
+                        SleepRecordingFeedback(draft: draft, kind: vm.kind)
                     }
                 }
                 .padding(.horizontal, usesEntryCard ? 0 : -4)
-                if let parent = editingRecord, editingNap {
-                    EditNapBreakCard(session: SavedSleepSession(parent: parent, records: records, now: Date(),
-                                                               calendar: recordingCalendar ?? .current),
-                                     timesChanged: draft.start != parent.date || (!draft.isOngoing && draft.end != parent.observedEnd),
-                                     format: HomeDateFormat(calendar: recordingCalendar ?? .current, locale: .current)) {
+                if let parent = editingRecord {
+                    let calendar = draft.completionCalendar ?? recordingCalendar ?? .current
+                    let changed = draft.start != parent.date || draft.isOngoing != parent.isOngoing ||
+                        (!draft.isOngoing && draft.end != parent.observedEnd)
+                    EditSleepBreakCard(session: SavedSleepSession(parent: parent, records: records, now: Date(), calendar: calendar),
+                                       timesChanged: draft.completionCalendar == nil && changed,
+                                       format: HomeDateFormat(calendar: calendar, locale: .current)) {
                         breakParent = parent
                     }
-                } else if let parent = editingRecord {
-                    Button { breakParent = parent } label: {
-                        Label("Add Awake Break", systemImage: "plus")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.vertical, 8)
-                            .frame(minHeight: 44, alignment: .leading)
-                    }
-                    .accessibilityIdentifier("recording.addBreak")
                 }
             }
             .alert(cancellationFailed ? "Could Not Cancel" : "Could Not Save", isPresented: $saveFailed) {
@@ -197,7 +185,7 @@ struct AddRecordView: View {
     }
 
     private func feedback(start: Date, end: Date) -> String {
-        if draft.isOngoing && editingRecord?.isOngoing == true { return "End unconfirmed" }
+        if draft.isOngoing && endUnconfirmed { return "End unconfirmed" }
         if draft.requiresEndConfirmation && (!draft.hasConfirmedEnd || end != draft.end) {
             return "Choose the observed sleep end"
         }
@@ -263,16 +251,12 @@ struct AddRecordView: View {
 private struct SleepRecordingFeedback: View {
     let draft: SleepRecordingDraft
     let kind: SleepKind
-    let editingRecord: SleepRecord?
-    let records: [SleepRecord]
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let end = draft.isOngoing ? context.date : draft.end
-            let hidesDuration = (draft.isOngoing && editingRecord?.isOngoing == true) ||
-                (draft.requiresEndConfirmation && !draft.hasConfirmedEnd)
-            let minutes = hidesDuration ? nil : max(0, Int(end.timeIntervalSince(draft.start) / 60))
+            let minutes = max(0, Int(end.timeIntervalSince(draft.start) / 60))
             VStack(alignment: .leading, spacing: 12) {
                 Group {
                     if dynamicType.isAccessibilitySize {
@@ -285,13 +269,6 @@ private struct SleepRecordingFeedback: View {
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 16).fill(RecordingColor.inset))
-                if let editingRecord, editingRecord.completedEnd(at: context.date) != nil {
-                    let accounting = SleepAccounting(records: records, now: context.date, calendar: draft.completionCalendar ?? .current)
-                    let net = accounting.completedMinutes(sleepIDs: [editingRecord.id])
-                    Text(net.map { "Saved net sleep: \(RecordingFormat.duration($0))" } ?? "Saved net sleep unknown")
-                        .recordingFont(12).foregroundStyle(RecordingColor.secondary)
-                        .accessibilityIdentifier("recording.netSleep")
-                }
             }
             .padding(10)
             .background(RecordingSurface())
@@ -311,8 +288,8 @@ private struct SleepRecordingFeedback: View {
         .foregroundStyle(RecordingColor.accent)
     }
 
-    private func value(_ minutes: Int?) -> some View {
-        Text(minutes.map(RecordingFormat.duration) ?? "End unconfirmed")
+    private func value(_ minutes: Int) -> some View {
+        Text(RecordingFormat.duration(minutes))
             .recordingFont(22, weight: .semibold, rounded: true)
             .foregroundStyle(RecordingColor.accent)
             .monospacedDigit()
@@ -321,12 +298,17 @@ private struct SleepRecordingFeedback: View {
     }
 }
 
-private struct EditNapBreakCard: View {
+private struct EditSleepBreakCard: View {
     let session: SavedSleepSession
     let timesChanged: Bool
     let format: HomeDateFormat
     let add: () -> Void
     @Environment(\.dynamicTypeSize) private var type
+
+    private var savedNet: String? {
+        guard session.end != nil else { return nil }
+        return session.net.map { "Saved net sleep: \(RecordingFormat.duration($0))" } ?? "Saved net sleep unknown"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -335,8 +317,8 @@ private struct EditNapBreakCard: View {
                     HomeArt.morningWake.image(size: 39)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Add Awake Break").homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
-                        if session.end != nil {
-                            Text(session.net.map { "Saved net sleep: \(RecordingFormat.duration($0))" } ?? "Saved net sleep unknown")
+                        if let savedNet {
+                            Text(savedNet)
                                 .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                                 .accessibilityIdentifier("recording.netSleep")
                         }
@@ -349,6 +331,8 @@ private struct EditNapBreakCard: View {
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Add Awake Break")
+            .accessibilityValue(savedNet ?? "")
             .accessibilityIdentifier("recording.addBreak")
             if timesChanged {
                 Text("Breaks are added to the saved session. Save time changes first to use the new times.")
@@ -360,7 +344,8 @@ private struct EditNapBreakCard: View {
                                              : AnyLayout(HStackLayout(spacing: 8))
                 layout {
                     let end = pause.completedEnd(at: session.now)
-                    let start = format.end(pause.date, after: session.parent.date)
+                    let sameDay = end.map { format.calendar.isDate(pause.date, inSameDayAs: $0) } ?? false
+                    let start = sameDay ? format.time(pause.date) : format.end(pause.date, after: session.parent.date)
                     Text(start + " – " + (end.map { format.end($0, after: session.parent.date) } ?? "—"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(end.map { TimeFormat.minutes(Int($0.timeIntervalSince(pause.date) / 60)) + " awake" }

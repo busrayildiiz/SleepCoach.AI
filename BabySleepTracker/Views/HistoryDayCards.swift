@@ -75,6 +75,7 @@ struct HistoryDayCards: View {
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.locale) private var locale
     @State private var add = false
+    @State private var pendingRecord: (day: Date, option: HistoryDay.RecordOption)?
     private var empty: Bool { day.status == .empty }
     private var date: String { day.id.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
     private var shortDate: String { day.id.formatted(.dateTime.month(.abbreviated).day()) }
@@ -124,17 +125,16 @@ struct HistoryDayCards: View {
             HistoryCard {
                 HStack {
                     HistoryHeading(art: "TodayPlanHeader", title: empty ? "Add a record" : "Sleep records")
-                    if !empty {
+                    if !day.sleeps.isEmpty || day.overnight != nil {
                         Button { add = true } label: {
                             Label("Add", systemImage: "plus").homeFont(13, weight: .semibold)
                                 .foregroundStyle(HomeColor.accent).padding(.horizontal, 13).padding(.vertical, 7)
-                                .background(HomeColor.inset, in: Capsule()).frame(minHeight: 44)
+                                .background(HomeColor.inset, in: Capsule())
+                                .frame(minWidth: 44, minHeight: 46)
+                                .contentShape(Rectangle())
                         }.accessibilityIdentifier("history.records.add")
-                            .confirmationDialog("Add a record", isPresented: $add) {
-                                Button("Morning wake") { action(.wake) }
-                                Button("Nap") { action(.nap) }
-                                Button("Night sleep") { action(.night) }
-                                Button("Day details") { action(.details) }
+                            .sheet(isPresented: $add, onDismiss: openPendingRecord) {
+                                recordPicker
                             }
                     }
                 }
@@ -150,11 +150,7 @@ struct HistoryDayCards: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if day.sleeps.isEmpty && day.overnight == nil {
-                    if day.wake == nil {
-                        row("TodayPlanWakeTime", "Morning wake", "When did the day start?", "", .wake, "wake")
-                    }
-                    row("TodaySleepNapActive", "Nap", "Add a daytime sleep", "", .nap, "nap")
-                    row("TodaySleepNightActive", "Night sleep", "Add bedtime and wake time", "", .night, "night")
+                    recordOptions
                 } else {
                     VStack(spacing: 0) {
                         ForEach(Array(day.sleeps.enumerated()), id: \.element.id) { index, sleep in
@@ -172,6 +168,82 @@ struct HistoryDayCards: View {
                                     subtitle: String(localized: "See how naps and bedtime fit together.")) { action(.coach) }
                     .accessibilityFocused(coachFocus).accessibilityIdentifier("history.records.coach")
             }
+        }
+    }
+
+    private var recordPicker: some View {
+        VStack(spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Add a record").homeFont(22, weight: .bold, relativeTo: .title2)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(date).homeFont(14).foregroundStyle(HomeColor.muted)
+                }
+                Spacer()
+                Button { add = false } label: {
+                    Image(systemName: "xmark").font(.subheadline.bold())
+                        .foregroundStyle(HomeColor.accent)
+                        .frame(width: 34, height: 34).background(HomeColor.inset, in: Circle())
+                        .frame(width: 46, height: 46).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("history.records.close")
+            }
+            .padding(.horizontal, 20)
+            ScrollView {
+                HistoryCard(hero: true) { recordOptions }
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+            }
+        }
+        .padding(.top, 24)
+        .foregroundStyle(HomeColor.ink)
+        .buttonStyle(.plain)
+        .background(HomeColor.stage.ignoresSafeArea())
+        .presentationDragIndicator(.visible)
+        .presentationDetents(type >= .xxLarge ? [.large] : [.height(CGFloat(150 + 62 * day.recordOptions.count)), .large])
+    }
+
+    private var recordOptions: some View {
+        VStack(spacing: 0) {
+            ForEach(day.recordOptions, id: \.self) { option in
+                if option != day.recordOptions.first { Divider().padding(.leading, 45) }
+                switch option {
+                case .wake:
+                    recordRow(option, "TodayPlanWakeTime", "Morning wake", "When did the day start?")
+                case .nap:
+                    recordRow(option, "TodaySleepNapActive", "Nap", "Add a daytime sleep")
+                case .night:
+                    recordRow(option, "TodaySleepNightActive", "Night sleep", "Add bedtime and wake time")
+                }
+            }
+        }
+    }
+
+    private func recordRow(_ option: HistoryDay.RecordOption, _ art: String,
+                           _ title: String, _ subtitle: String) -> some View {
+        row(art, title, subtitle, "", option.rawValue) {
+            if add {
+                pendingRecord = (day.id, option)
+                add = false
+            } else {
+                openRecord(option)
+            }
+        }
+    }
+
+    // Present the existing editor only after SwiftUI has released the picker sheet.
+    private func openPendingRecord() {
+        defer { pendingRecord = nil }
+        guard let pendingRecord, pendingRecord.day == day.id,
+              day.recordOptions.contains(pendingRecord.option) else { return }
+        openRecord(pendingRecord.option)
+    }
+
+    private func openRecord(_ option: HistoryDay.RecordOption) {
+        switch option {
+        case .wake: action(.wake)
+        case .nap: action(.nap)
+        case .night: action(.night)
         }
     }
 
@@ -251,12 +323,12 @@ struct HistoryDayCards: View {
         let amount = minutes.map(TimeFormat.minutes)
         return row(nap ? "TodaySleepNapActive" : "TodaySleepNightActive", nap ? "Nap \(index)" : "Night sleep",
                    interval(sleep), amount ?? (day.active?.id == sleep.id ? "Ongoing" : "Review"),
-                   .edit(sleep), sleep.id.uuidString)
+                   sleep.id.uuidString) { action(.edit(sleep)) }
     }
 
     private func row(_ art: String, _ title: String, _ subtitle: String, _ amount: String,
-                     _ destination: HistoryAction, _ id: String) -> some View {
-        Button { action(destination) } label: {
+                     _ id: String, onTap: @escaping () -> Void) -> some View {
+        Button(action: onTap) {
             HStack(spacing: 9) {
                 HistoryArt(art, 36)
                 layout {

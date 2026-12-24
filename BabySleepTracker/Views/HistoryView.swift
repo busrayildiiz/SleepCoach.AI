@@ -169,7 +169,7 @@ struct HistoryView: View {
                       context.linkedNight?.id == record.id else { error = true; return }
                 editor = .wakeCorrection(.init(context: context))
             }
-            Button("Edit night sleep") { editor = .addSleep(editing: record, defaultDate: record.date) }
+            Button("Edit night sleep") { sleepEditor = .addSleep(editing: record, defaultDate: record.date) }
             Button("Cancel", role: .cancel) { }
         }
         .alert("Could not update records", isPresented: $error) {
@@ -358,15 +358,13 @@ struct HistoryView: View {
             }
         case .edit(let record):
             if record.kind == .break { pause = record }
-            else if record.kind == .dayNap {
+            else if record.kind == .nightSleep && days.first(where: { $0.id == selected })?.linkedWake != nil {
+                linkedNight = record
+            } else {
                 sleepEditor = record.isOngoing
                     ? .endSleep(parent: record, review: days.first(where: { $0.id == selected })?.active?.id != record.id)
                     : .addSleep(editing: record, defaultDate: record.date)
-            } else if record.kind == .nightSleep && days.first(where: { $0.id == selected })?.linkedWake != nil {
-                linkedNight = record
-            } else if record.isOngoing {
-                editor = .endSleep(parent: record, review: days.first(where: { $0.id == selected })?.active?.id != record.id)
-            } else { editor = .addSleep(editing: record, defaultDate: record.date) }
+            }
         case .coach:
             coach = .init(request: request(day: selected, calendar: calendar),
                           title: String(localized: "About this day"), subtitle: selected.formatted(date: .complete, time: .omitted))
