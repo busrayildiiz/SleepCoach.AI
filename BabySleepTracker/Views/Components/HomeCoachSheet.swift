@@ -418,6 +418,7 @@ private struct HomePlanUpdatePanel: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @SecureStorage("babyName") private var babyName: String = ""
+    @State private var detailsExpanded = false
     @AccessibilityFocusState private var headerFocused: Bool
 
     private var format: HomeDateFormat { .init(calendar: update.calendar, locale: locale) }
@@ -488,7 +489,7 @@ private struct HomePlanUpdatePanel: View {
                         .homeFont(14)
                         .foregroundStyle(HomeColor.muted)
                 } else {
-                    changeList(changes)
+                    changeSummary(changes)
                 }
                 if guidanceNeedsRefresh {
                     notice("Coach guidance needs a refresh.", detail: savedMessage)
@@ -581,6 +582,29 @@ private struct HomePlanUpdatePanel: View {
             .frame(maxWidth: .infinity)
     }
 
+    @ViewBuilder private func changeSummary(_ changes: [HomePlanChange]) -> some View {
+        if update.subject == .morningWake,
+           let index = changes.firstIndex(where: { $0.field == .morningWake }),
+           case .time = changes[index].after {
+            let related = changes.enumerated().compactMap { $0.offset == index ? nil : $0.element }
+            changeRow(changes[index], featured: true)
+                .padding(16)
+                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
+            if !related.isEmpty {
+                DisclosureGroup(isExpanded: $detailsExpanded) {
+                    changeRows(related).padding(.top, 10)
+                } label: {
+                    Text("Other changes").homeFont(14, weight: .medium)
+                        .frame(minHeight: 44)
+                }
+                .tint(HomeColor.accent)
+                .accessibilityIdentifier("home.update.related")
+            }
+        } else {
+            changeList(changes)
+        }
+    }
+
     private func changeList(_ changes: [HomePlanChange]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("What changed")
@@ -589,6 +613,12 @@ private struct HomePlanUpdatePanel: View {
                 .homeFont(11, weight: .medium, relativeTo: .caption)
                 .foregroundStyle(HomeColor.muted)
                 .accessibilityAddTraits(.isHeader)
+            changeRows(changes)
+        }
+    }
+
+    private func changeRows(_ changes: [HomePlanChange]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(changes.enumerated()), id: \.offset) { index, change in
                 if index > 0 { Rectangle().fill(HomeColor.line).frame(height: 1).accessibilityHidden(true) }
                 changeRow(change)
@@ -596,22 +626,25 @@ private struct HomePlanUpdatePanel: View {
         }
     }
 
-    private func changeRow(_ change: HomePlanChange) -> some View {
+    private func changeRow(_ change: HomePlanChange, featured: Bool = false) -> some View {
         let current = description(change.after, on: change.day)
+        let value = change.before.map { "\(description($0, on: change.day)) → \(current)" } ?? current
         return HStack(alignment: .top, spacing: 10) {
-            Image(systemName: change.field.symbol)
-                .homeFont(15)
-                .foregroundStyle(HomeColor.accent)
-                .frame(width: 18)
-                .accessibilityHidden(true)
+            if featured {
+                HomeArt.morningWake.image(size: 38).accessibilityHidden(true)
+            } else {
+                Image(systemName: change.field.symbol)
+                    .homeFont(15)
+                    .foregroundStyle(HomeColor.accent)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 5) {
                 Text("\(change.field.title) · \(format.day(change.day))").homeFont(14)
-                if let previous = change.before {
-                    Text("\(description(previous, on: change.day)) → \(current)")
-                        .homeFont(14).monospacedDigit().foregroundStyle(HomeColor.value)
-                } else {
-                    Text(current).homeFont(14).monospacedDigit().foregroundStyle(HomeColor.value)
-                }
+                Text(value)
+                    .homeFont(featured ? 20 : 14, weight: featured ? .semibold : .regular)
+                    .monospacedDigit()
+                    .foregroundStyle(HomeColor.value)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
