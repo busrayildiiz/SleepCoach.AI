@@ -583,9 +583,7 @@ private struct HomePlanUpdatePanel: View {
     }
 
     @ViewBuilder private func changeSummary(_ changes: [HomePlanChange]) -> some View {
-        if update.subject == .morningWake,
-           let index = changes.firstIndex(where: { $0.field == .morningWake }),
-           case .time = changes[index].after {
+        if let index = update.primaryIndex(in: changes) {
             let related = changes.enumerated().compactMap { $0.offset == index ? nil : $0.element }
             changeRow(changes[index], featured: true)
                 .padding(16)
@@ -600,20 +598,6 @@ private struct HomePlanUpdatePanel: View {
                 .tint(HomeColor.accent)
                 .accessibilityIdentifier("home.update.related")
             }
-        } else {
-            changeList(changes)
-        }
-    }
-
-    private func changeList(_ changes: [HomePlanChange]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("What changed")
-                .textCase(.uppercase)
-                .tracking(1)
-                .homeFont(11, weight: .medium, relativeTo: .caption)
-                .foregroundStyle(HomeColor.muted)
-                .accessibilityAddTraits(.isHeader)
-            changeRows(changes)
         }
     }
 
@@ -631,7 +615,12 @@ private struct HomePlanUpdatePanel: View {
         let value = change.before.map { "\(description($0, on: change.day)) → \(current)" } ?? current
         return HStack(alignment: .top, spacing: 10) {
             if featured {
-                HomeArt.morningWake.image(size: 38).accessibilityHidden(true)
+                switch change.field {
+                case .morningWake, .followingWake: HomeArt.morningWake.image(size: 38)
+                case .nightStart, .nightEnd: HomeArt.bedtime.image(size: 38)
+                case .napStart, .napEnd: HomeArt.nap.image(size: 38)
+                default: HomeArt.overview.image(size: 38)
+                }
             } else {
                 Image(systemName: change.field.symbol)
                     .homeFont(15)

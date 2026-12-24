@@ -190,6 +190,18 @@ final class HomePlanPresentationTests: XCTestCase {
             return HomePlanChange.changes(from: before, to: after)
         }
 
+        for surface in [HomePlanUpdate.Surface.history, .daytimeReview] {
+            let update = HomePlanUpdate.savedWake(on: wakeDay, surface: surface,
+                before: .init(records: [original], wakeRecords: [oldWake]),
+                after: .init(records: [corrected], wakeRecords: [newWake]),
+                evaluation: .init(now: now, calendar: calendar))
+            XCTAssertEqual(update.days, [nightDay, wakeDay])
+            guard case .complete(let rows, true) = update.result, let index = update.primaryIndex(in: rows) else {
+                return XCTFail("Expected the linked wake summary")
+            }
+            XCTAssertEqual(rows, changes)
+            XCTAssertEqual(rows[index].field, .morningWake)
+        }
         XCTAssertEqual(changes.filter { $0.day == wakeDay }, [
             .init(day: wakeDay, field: .morningWake, before: .time(oldWake.wakeTime), after: .time(newWake.wakeTime))
         ])
