@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: ${{ inputs.simulator == 'compact' && 'macos-15-intel' || 'macos-15' }}
     # Share each device queue across PRs, main, releases and UI checkpoints.
     concurrency:
       group: sleepcoach-macos-${{ inputs.simulator }}

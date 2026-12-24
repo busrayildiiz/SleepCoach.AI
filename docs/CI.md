@@ -11,7 +11,7 @@
 
 ## Runner queues and branch updates
 
-GitHub Actions queues one standard and one compact job at a time across the repository on macOS 15 ARM. Swift CodeQL uses a separate macOS 15 Intel queue with the same Xcode 16.4 path. Linux jobs run independently. Each group uses [queue: max](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) for up to 100 waiting jobs. Order depends on arrival at each group, not PR number. A slot does not guarantee hosted capacity.
+GitHub Actions queues one standard and one compact job at a time across the repository. Standard uses macOS 15 ARM and compact uses macOS 15 Intel. Swift CodeQL uses a separate macOS 15 Intel queue with the same Xcode 16.4 path. Linux jobs run independently. Each group uses [queue: max](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) for up to 100 waiting jobs. Order depends on arrival at each group, not PR number. A slot does not guarantee hosted capacity.
 
 Keep work in draft during iteration. Mark ready once the branch is ready for both devices. A failed PR device cancels the other matrix job if still pending or running. After a fix, push the new revision to run both. For a runner acquisition failure with unchanged code, retry the affected job and its dependents, checking for cancelled siblings. Never retry assertion failures as capacity errors.
 

@@ -30,7 +30,8 @@ class RunnerQueueTests(unittest.TestCase):
     def test_shared_device_and_swift_queues_keep_pending_jobs(self):
         workflows = REPO / '.github/workflows'
         for file, runner, suffix in [
-            ('ios-test', 'macos-15', '${{ inputs.simulator }}'),
+            ('ios-test', "${{ inputs.simulator == 'compact' && 'macos-15-intel' || 'macos-15' }}",
+             '${{ inputs.simulator }}'),
             ('codeql', 'macos-15-intel', 'swift'),
         ]:
             with self.subTest(file=file):
