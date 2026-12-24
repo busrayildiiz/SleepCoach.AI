@@ -424,10 +424,7 @@ final class TodayPlanUITests: XCTestCase {
             app.buttons["recording.time.done"].tap()
             waitForDismissal(picker)
         }
-        let confirmation = app.buttons["recording.backfill.confirm"]
-        if !confirmation.isHittable { app.scrollViews.firstMatch.swipeUp() }
-        XCTAssertTrue(confirmation.isEnabled)
-        confirmation.tap()
+        confirmBackfilledNight(in: app)
         app.buttons["recording.save"].tap()
         waitForDismissal(editor)
         dismissSavedPlanUpdate(in: app)

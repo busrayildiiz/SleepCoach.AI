@@ -1,24 +1,25 @@
 import XCTest
 
 @MainActor
-final class RecordingNavigationTests: XCTestCase {
-    private let parentID = "11111111-1111-1111-1111-111111111111"
+extension XCTestCase {
+    func confirmBackfilledNight(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let confirm = app.buttons["recording.backfill.confirm"]
+        guard !reveal(confirm, in: app).isNull else { return }
+        XCTAssertTrue(confirm.isEnabled, file: file, line: line)
+        confirm.tap()
 
-    private func launch(accessibilitySize: Bool = false, appearance: String = "light", referenceCapture: Bool = false) -> XCUIApplication {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
-        if referenceCapture { app.launchEnvironment["RECORDING_REFERENCE_SCREENSHOTS"] = "1" }
-        app.launchArguments += ["-appAppearance", appearance]
-        if accessibilitySize {
-            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        let save = app.buttons["recording.save"]
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
+        guard XCTWaiter.wait(for: [enabled], timeout: 5) == .completed else {
+            recordingDiagnostics("backfill-save-disabled", element: confirm, app: app)
+            XCTFail("Confirming the observed times did not enable Save.", file: file, line: line)
+            return
         }
-        app.launch()
-        return app
+        XCTAssertTrue(save.isHittable, file: file, line: line)
     }
 
     @discardableResult
-    private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> CGRect {
+    fileprivate func reveal(_ element: XCUIElement, in app: XCUIApplication) -> CGRect {
         for _ in 0..<8 {
             if element.exists && element.isHittable {
                 let form = app.collectionViews.containing(.any, identifier: element.identifier).firstMatch
@@ -52,7 +53,7 @@ final class RecordingNavigationTests: XCTestCase {
         return .null
     }
 
-    private func recordingDiagnostics(_ reason: String, element: XCUIElement, app: XCUIApplication) {
+    fileprivate func recordingDiagnostics(_ reason: String, element: XCUIElement, app: XCUIApplication) {
         let save = app.buttons["recording.save"]
         capture("recording-\(reason)", app: app)
         print(app.debugDescription)
@@ -61,6 +62,31 @@ final class RecordingNavigationTests: XCTestCase {
             : "element is absent"
         let saveFrame = save.exists ? String(describing: save.frame) : "absent"
         print("Recording \(reason): \(description), saveFrame=\(saveFrame), window=\(app.windows.firstMatch.frame)")
+    }
+
+    fileprivate func capture(_ name: String, app: XCUIApplication) {
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+}
+
+@MainActor
+final class RecordingNavigationTests: XCTestCase {
+    private let parentID = "11111111-1111-1111-1111-111111111111"
+
+    private func launch(accessibilitySize: Bool = false, appearance: String = "light", referenceCapture: Bool = false) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
+        if referenceCapture { app.launchEnvironment["RECORDING_REFERENCE_SCREENSHOTS"] = "1" }
+        app.launchArguments += ["-appAppearance", appearance]
+        if accessibilitySize {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        app.launch()
+        return app
     }
 
     private func waitForDismissal(of navigationBar: XCUIElement,
@@ -163,14 +189,11 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertFalse(save.isEnabled)
         capture("record-night-history-dark", app: app)
 
-        let confirm = app.buttons["recording.backfill.confirm"]
-        reveal(confirm, in: app)
-        confirm.tap()
-        XCTAssertTrue(save.isEnabled)
+        confirmBackfilledNight(in: app)
         setOngoing(true, in: app)
         XCTAssertFalse(wake.exists)
         XCTAssertFalse(save.isEnabled)
-        XCTAssertEqual(confirm.label, "Confirm observed start")
+        XCTAssertEqual(app.buttons["recording.backfill.confirm"].label, "Confirm observed start")
         app.buttons["recording.cancel"].tap()
         waitForDismissal(of: editor)
         XCTAssertTrue(night.waitForExistence(timeout: 5))
@@ -242,13 +265,6 @@ final class RecordingNavigationTests: XCTestCase {
         addBreak.tap()
         reveal(save, in: app)
         XCTAssertFalse(save.isEnabled)
-    }
-
-    private func capture(_ name: String, app: XCUIApplication) {
-        let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = name
-        image.lifetime = .keepAlways
-        add(image)
     }
 
     func testNativeTimeEditorCancelsWithoutChangesAndDoneAppliesSelection() throws {
