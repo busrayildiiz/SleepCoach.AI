@@ -276,7 +276,10 @@ final class TodaySleepHeroUITests: XCTestCase {
         // A partially covered SwiftUI row can still report itself as hittable.
         let form = app.scrollViews.containing(.switch, identifier: "recording.ongoing").firstMatch
         XCTAssertTrue(form.waitForExistence(timeout: 5))
-        form.swipeUp()
+        for _ in 0..<4 {
+            if ongoing.isHittable && ongoing.frame.maxY <= app.buttons["recording.save"].frame.minY - 12 { break }
+            form.swipeUp()
+        }
         XCTAssertTrue(ongoing.isHittable)
         XCTAssertLessThanOrEqual(ongoing.frame.maxY, app.buttons["recording.save"].frame.minY - 12)
         XCTAssertEqual(ongoing.value as? String, "0")
@@ -612,9 +615,10 @@ extension TodaySleepHeroUITests {
             }
             XCTFail("The time picker did not settle on \(target). Current value: \(String(describing: wheel.value))")
         }
-        if wheels.count == 3 { select(wheels.element(boundBy: 2), "AM") }
+        // Scrolling the hour through 12 can flip AM/PM. Set the period last.
         select(hours, "7")
         select(wheels.element(boundBy: 1), "21")
+        if wheels.count == 3 { select(wheels.element(boundBy: 2), "AM") }
     }
 
     private func selectedMinute(in wheel: XCUIElement) throws -> Int {

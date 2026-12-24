@@ -159,8 +159,10 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         history.reveal(add)
         add.tap()
-        let nap = app.buttons["Nap"]
+        let nap = app.buttons["history.records.nap"]
         XCTAssertTrue(nap.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["history.records.wake"].exists)
+        XCTAssertFalse(app.buttons["history.records.night"].exists)
         nap.tap()
         let editor = app.navigationBars["Add Nap"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
