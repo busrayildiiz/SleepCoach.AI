@@ -523,6 +523,8 @@ struct DayDetailView: View {
 }
 
 struct HistoricalWakeEditor: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.dismiss) private var dismiss
     @State private var draft: HistoricalWakeDraft
     @State private var selected: Date
@@ -549,92 +551,154 @@ struct HistoricalWakeEditor: View {
         } ?? initial.day)
     }
 
-    private var saveTitle: LocalizedStringKey {
+    private var saveTitle: String? {
+        if draft.candidates.count > 1 { return nil }
         if outcome?.canRetry == true { return "Retry Saving Morning Wake" }
         return draft.candidates.isEmpty ? "Record Morning Wake" : "Confirm or Correct Morning Wake"
     }
 
-    @ViewBuilder
-    private var wakePicker: some View {
-        if fixedDay, let interval = draft.calendar.dateInterval(of: .day, for: draft.day) {
-            let lastInstant = Date(timeIntervalSinceReferenceDate: interval.end.timeIntervalSinceReferenceDate.nextDown)
-            let style = Date.FormatStyle(date: .long, time: .omitted, calendar: draft.calendar, timeZone: draft.calendar.timeZone)
-            Text(draft.day, format: style)
-                .accessibilityAddTraits(.isHeader)
-            DatePicker("Observed wake time", selection: $selected, in: draft.day...lastInstant,
-                       displayedComponents: .hourAndMinute)
-                .accessibilityIdentifier("history.wake.dateTime")
-        } else {
-            DatePicker("Observed wake date and time", selection: $selected,
-                       in: ...draft.calendar.startOfDay(for: Date()).addingTimeInterval(-1))
-                .accessibilityIdentifier("history.wake.dateTime")
-        }
+    private var editingBlocked: Bool { cancellationBlocked || outcome?.blocksEditing == true }
+
+    private var canSave: Bool {
+        draft.candidates.count <= 1 && confirmedSelection == selected && !cancellationBlocked &&
+            (outcome?.blocksEditing != true || outcome?.canRetry == true)
+    }
+
+    private var sheetBackground: Color {
+        colorScheme == .dark ? Color(white: 0.05) : Color(red: 0.975, green: 0.95, blue: 0.995)
+    }
+
+    private var cardSurface: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return shape.fill(colorScheme == .dark ? Color(uiColor: .systemGray6) : .white)
+            .overlay(shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.12), lineWidth: 1))
     }
 
     var body: some View {
         NavigationStack {
-            Form {
+            RecordingScreen(title: "Historical Morning Wake", saveTitle: saveTitle,
+                            saveEnabled: canSave, onCancel: cancel, onSave: save,
+                            spacing: 18, identifierPrefix: "history.wake",
+                            backgroundColor: sheetBackground, saveCornerRadius: 14, saveHorizontalPadding: 16,
+                            cancelColor: colorScheme == .dark ? .white : RecordingColor.accent) {
                 wakePicker
-                    .disabled(cancellationBlocked || outcome?.blocksEditing == true)
-                    .onChange(of: selected) { value in
-                        confirmedSelection = nil
-                        message = nil
-                        if confirmation != nil || !draft.calendar.isDate(value, inSameDayAs: draft.day) {
-                            guard draft.abandon() else {
-                                cancellationBlocked = true
-                                message = "Cancellation could not be saved. Try again."
-                                return
-                            }
-                            confirmation = nil
-                            draft = HistoricalWakeDraft(day: fixedDay ? draft.day : value,
-                                                       calendar: draft.calendar, persistence: persistence)
-                        }
-                    }
+                    .disabled(editingBlocked)
+                    .onChange(of: selected, perform: selectionChanged)
 
                 if draft.candidates.count > 1 {
-                    Text(LocalizedStringKey(HistoricalWakeOutcome.ambiguous.message))
+                    RecordingValidation(message: HistoricalWakeOutcome.ambiguous.message)
                         .accessibilityIdentifier("history.wake.duplicate")
                 } else {
-                    if let wake = draft.candidates.first {
-                        LabeledContent("Recorded wake", value: wake.wakeTime.formatted(.dateTime.hour().minute()))
-                    }
                     Toggle("I observed this morning wake", isOn: Binding(
                         get: { confirmedSelection == selected },
                         set: { confirmedSelection = $0 ? selected : nil }
                     ))
-                        .accessibilityIdentifier("history.wake.confirmation")
-                        .disabled(cancellationBlocked || outcome?.blocksEditing == true)
-                    Button(saveTitle, action: save)
-                        .disabled(confirmedSelection != selected || cancellationBlocked ||
-                                  (outcome?.blocksEditing == true && outcome?.canRetry != true))
-                        .accessibilityIdentifier("history.wake.save")
+                    .recordingFont(16, weight: .semibold)
+                    .foregroundStyle(.primary)
+                    .tint(RecordingColor.actionFill)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                    .background(cardSurface)
+                    .accessibilityIdentifier("history.wake.confirmation")
+                    .disabled(editingBlocked)
                 }
-                if let message { Text(LocalizedStringKey(message)).accessibilityIdentifier("history.wake.feedback") }
+                if let message {
+                    RecordingValidation(message: message)
+                        .accessibilityIdentifier("history.wake.feedback")
+                }
             }
             .environment(\.calendar, draft.calendar)
             .environment(\.timeZone, draft.calendar.timeZone)
-            .navigationTitle("Historical Morning Wake")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        if draft.abandon() { dismiss() }
-                        else {
-                            cancellationBlocked = true
-                            message = "Cancellation could not be saved. Try Cancel again."
-                        }
-                    }.accessibilityIdentifier("history.wake.cancel")
+        }
+        .tint(RecordingColor.accent)
+        .presentationDetents(dynamicType.isAccessibilitySize || message != nil || draft.candidates.count > 1
+                             ? [.large] : [.height(draft.candidates.isEmpty && fixedDay ? 570 : 610), .large])
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(editingBlocked)
+    }
+
+    private var wakePicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Observed wake time")
+                .textCase(.uppercase)
+                .recordingFont(13, weight: .semibold)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    Image(systemName: "sunrise.fill")
+                        .foregroundStyle(CoachColor.sun)
+                        .accessibilityHidden(true)
+                    if fixedDay {
+                        let style = Date.FormatStyle(date: .long, time: .omitted, calendar: draft.calendar,
+                                                    timeZone: draft.calendar.timeZone)
+                        Text(draft.day, format: style)
+                            .accessibilityAddTraits(.isHeader)
+                    } else {
+                        DatePicker("Date", selection: $selected,
+                                   in: ...draft.calendar.startOfDay(for: Date()).addingTimeInterval(-1),
+                                   displayedComponents: .date)
+                            .datePickerStyle(.compact)
+                            .accessibilityIdentifier("history.wake.date")
+                    }
+                }
+                .recordingFont(18, weight: .semibold)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 14)
+                Divider()
+                if let interval = draft.calendar.dateInterval(of: .day, for: fixedDay ? draft.day : selected) {
+                    let lastInstant = Date(timeIntervalSinceReferenceDate: interval.end.timeIntervalSinceReferenceDate.nextDown)
+                    DatePicker("Observed wake time", selection: $selected, in: interval.start...lastInstant,
+                               displayedComponents: .hourAndMinute)
+                        .datePickerStyle(.wheel)
+                        .environment(\.locale, Locale(identifier: "en_GB"))
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("history.wake.dateTime")
+                }
+                if draft.candidates.count == 1, let wake = draft.candidates.first {
+                    LabeledContent("Recorded wake") {
+                        Text(wake.wakeTime, style: .time).monospacedDigit()
+                    }
+                    .recordingFont(14, weight: .medium)
+                    .foregroundStyle(RecordingColor.secondary)
+                    .padding(.bottom, 12)
                 }
             }
+            .padding(.horizontal, 12)
+            .background(cardSurface)
         }
-        .interactiveDismissDisabled(cancellationBlocked || outcome?.blocksEditing == true)
+    }
+
+    private func selectionChanged(_ value: Date) {
+        confirmedSelection = nil
+        message = nil
+        if confirmation != nil || !draft.calendar.isDate(value, inSameDayAs: draft.day) {
+            guard draft.abandon() else {
+                cancellationBlocked = true
+                message = "Cancellation could not be saved. Try again."
+                return
+            }
+            confirmation = nil
+            draft = HistoricalWakeDraft(day: fixedDay ? draft.day : value,
+                                        calendar: draft.calendar, persistence: persistence)
+        }
+    }
+
+    private func cancel() {
+        if draft.abandon() { dismiss() }
+        else {
+            cancellationBlocked = true
+            message = "Cancellation could not be saved. Try Cancel again."
+        }
     }
 
     private func save() {
         let workflow = SleepWakeTimeWorkflow(selectedWakeTime: selected, now: Date(), calendar: draft.calendar,
             wakeRecords: [], sleepRecords: [], wakePersistence: persistence, sleepPersistence: .init())
-        guard confirmedSelection == selected, !cancellationBlocked,
-              outcome?.blocksEditing != true || outcome?.canRetry == true else { return }
+        guard canSave else { return }
         let capture = confirmation ?? draft.confirmObservedWake(at: selected)
         confirmation = capture
         let before = onAcceptedSave.map { _ in

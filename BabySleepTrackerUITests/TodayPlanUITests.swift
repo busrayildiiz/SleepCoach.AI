@@ -150,15 +150,39 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(back.label.contains("Today · Awake now"), back.label)
             capture(dark ? "historical-empty-dark" : "historical-empty-light", app: app)
 
-            if !dark {
-                home.tap(event("morningWake", app: app))
-                let historicalWake = app.navigationBars["Historical Morning Wake"]
-                XCTAssertTrue(historicalWake.waitForExistence(timeout: 5))
-                let displayDate = Date.FormatStyle(date: .long, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
-                XCTAssertTrue(app.staticTexts[expectedDay.formatted(displayDate)].exists)
-                app.buttons["history.wake.cancel"].tap()
-                waitForDismissal(historicalWake)
+            home.tap(event("morningWake", app: app))
+            let wakeEditor = app.navigationBars["Historical Morning Wake"]
+            XCTAssertTrue(wakeEditor.waitForExistence(timeout: 5))
+            let displayDate = Date.FormatStyle(date: .long, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
+            XCTAssertTrue(app.staticTexts[expectedDay.formatted(displayDate)].exists)
+            XCTAssertFalse(app.datePickers["history.wake.date"].exists)
+            let wheels = app.datePickers["history.wake.dateTime"].pickerWheels
+            let hour = wheels.element(boundBy: 0)
+            let minute = wheels.element(boundBy: 1)
+            XCTAssertTrue(minute.waitForExistence(timeout: 5))
+            XCTAssertEqual(wheels.count, 2)
+            let paddedHour = (hour.value as? String)?.hasPrefix("00") == true
+            hour.adjust(toPickerWheelValue: paddedHour ? "07" : "7")
+            minute.adjust(toPickerWheelValue: "30")
+            let saveWake = app.buttons["history.wake.save"]
+            XCTAssertFalse(saveWake.isEnabled)
+            XCTAssertGreaterThanOrEqual(saveWake.frame.height, 52)
+            let observed = app.switches["history.wake.confirmation"]
+            let toggle = observed.switches.firstMatch
+            (toggle.exists ? toggle : observed).tap()
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: saveWake)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+            XCTAssertTrue(saveWake.isHittable)
+            capture(dark ? "historical-wake-confirmed-dark" : "historical-wake-confirmed-light", app: app)
+            minute.adjust(toPickerWheelValue: "15")
+            let reset = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: saveWake)
+            XCTAssertEqual(XCTWaiter.wait(for: [reset], timeout: 5), .completed)
+            XCTAssertEqual(observed.value as? String, "0")
+            capture(dark ? "historical-wake-dark" : "historical-wake-light", app: app)
+            app.buttons["history.wake.cancel"].tap()
+            waitForDismissal(wakeEditor)
 
+            if !dark {
                 home.tap(event("bedtime", app: app))
                 let historicalNight = app.navigationBars["Record Night Sleep"]
                 XCTAssertTrue(historicalNight.waitForExistence(timeout: 5))
@@ -578,6 +602,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertFalse(save.isEnabled)
         XCTAssertTrue(confirmation.exists)
         XCTAssertTrue(datePicker.exists)
+        XCTAssertTrue(app.datePickers["history.wake.date"].exists)
         app.buttons["history.wake.cancel"].tap()
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         XCTAssertEqual(selectedDate.label, todayLabel)
