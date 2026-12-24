@@ -128,7 +128,6 @@ class WorkflowTests(unittest.TestCase):
                         workflow.index('name: Build and test selected coverage'))
         self.assertIn("if: always() && steps.startup.outcome != 'skipped'", step('Export startup evidence'))
         self.assertIn("if: always() && steps.validation.outcome != 'skipped'", step('Export results and screenshots'))
-        self.assertIn("timeout-minutes: ${{ inputs.tier == 'full' && 80 || 45 }}", workflow)
 
         with tempfile.TemporaryDirectory() as tmp:
             temporary = pathlib.Path(tmp)
@@ -143,7 +142,7 @@ class WorkflowTests(unittest.TestCase):
             recorder.chmod(0o755)
             recorded = temporary / 'command.json'
             env = dict(os.environ, RUNNER_TEMP=tmp, SIMULATOR_UDID='pinned-simulator',
-                       TIER='full', SUITES='["PrivacyUITests"]', BUILD_TEST_SECONDS='3540',
+                       TIER='full', SUITES='["PrivacyUITests"]', BUILD_TEST_SECONDS='4500',
                        RECORDED_COMMAND=str(recorded), FAKE_VALIDATION_EXIT='65',
                        PATH=f'{tmp}{os.pathsep}{os.environ["PATH"]}')
             result = subprocess.run(['bash', '-eu', '-c', textwrap.dedent(startup.split('        run: |\n', 1)[1])],
@@ -185,6 +184,7 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(tier='full' if tier == 0 else 'fast/focused'):
                 self.assertGreaterEqual(step_minutes[tier] * 60 - build_seconds[tier], 60)
                 self.assertGreaterEqual(job_minutes[tier] - step_minutes[tier], 20 if tier == 0 else 10)
+        self.assertEqual((job_minutes[0], step_minutes[0], build_seconds[0]), (100, 76, 4500))
         self.assertEqual((job_minutes[1], step_minutes[1], build_seconds[1]), (45, 35, 2040))
 
     def test_actual_event_router_draft_fast_ready_and_other_events_full(self):
