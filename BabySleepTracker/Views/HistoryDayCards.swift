@@ -144,7 +144,7 @@ struct HistoryDayCards: View {
                     row("TodaySleepNightActive", "Night sleep · continued",
                         dates.time(day.id) + " – " + end,
                         night.minutes.map(TimeFormat.minutes) ?? "Review",
-                        .showDay(night.record.date), "overnight")
+                        "overnight") { action(.showDay(night.record.date)) }
                     Text("Started \(dates.day(night.record.date)) at \(dates.time(night.record.date)). Counted on that day.")
                         .homeFont(12.5).foregroundStyle(HomeColor.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
