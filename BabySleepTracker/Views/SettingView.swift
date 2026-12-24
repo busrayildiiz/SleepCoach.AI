@@ -13,6 +13,10 @@ import PhotosUI
 struct SettingsView: View {
     @Environment(\.isTabActive) private var isTabActive
 
+    #if DEBUG
+    @State private var familyDemo = FamilyDemo()
+    @State private var showFamilyDemo = false
+    #endif
     @State private var records: [SleepRecord] = []
     @State private var napRemindersOn = true
     @State private var smartSuggestionsOn = true
@@ -109,6 +113,15 @@ struct SettingsView: View {
                 napRemindersSection
                 babyProfileSection
                 preferencesAndQuickActions
+                #if DEBUG
+                settingsSection(title: "DEVELOPER PREVIEW") {
+                    Button { showFamilyDemo = true } label: {
+                        settingsRowChevron(icon: "person.2.fill", iconColor: .indigo,
+                                           title: "Family sharing", subtitle: "Try with sample accounts")
+                    }
+                }
+                .sheet(isPresented: $showFamilyDemo) { FamilyDemoView(demo: $familyDemo) }
+                #endif
                 privacySection
                 supportSection
             }
