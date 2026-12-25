@@ -98,6 +98,7 @@ final class SecureDataStore: PrivateDataStore {
     private let files: any PrivateVaultFiles
     private let keys: any PrivateVaultKeys
     private let legacyDefaults: UserDefaults?
+    private let notifications: NotificationCenter
     private let observationQueue: VaultObservationQueue?
     private var values: [String: Any] = [:]
     private var encryptionKey: SymmetricKey?
@@ -105,7 +106,8 @@ final class SecureDataStore: PrivateDataStore {
     private var currentGeneration = UUID()
 
     init(files: any PrivateVaultFiles, keys: any PrivateVaultKeys, legacyDefaults: UserDefaults? = nil,
-         observationQueue: VaultObservationQueue? = nil) {
+         observationQueue: VaultObservationQueue? = nil, notifications: NotificationCenter = .default) {
+        self.notifications = notifications
         self.observationQueue = observationQueue
         self.files = files
         self.keys = keys
@@ -298,7 +300,7 @@ final class SecureDataStore: PrivateDataStore {
     }
 
     private func announceChange() {
-        NotificationCenter.default.post(name: .secureDataStoreDidChange, object: self)
+        notifications.post(name: .secureDataStoreDidChange, object: self)
     }
 
     private static func seal(_ values: [String: Any], using key: SymmetricKey) throws -> Data {

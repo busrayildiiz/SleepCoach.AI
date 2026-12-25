@@ -48,3 +48,14 @@ Debug sürümünde aynı iki ortam değişkeniyle Ayarlar → Supabase · Kalıc
 Uygulama proje başına tek SupabaseSession kullanır. Keychain öğesi yalnızca kilidi açık bu cihazdan erişilebilir ve iCloud ile eşitlenmez. Hesap kimliği, geçerlilik süresi ve iki token birlikte güncellenir. Parola saklanmaz. Kayıtlı hesap tek başına erişim kanıtı değildir.
 
 Yenileme istek öncesinde son 60 saniyede veya ilk 401 yanıtında yapılır. Arka planda zamanlayıcı çalışmaz. Eşzamanlı çağrılar tek yenileme bekler. Sunucu geçersiz yenileme tokenını açıkça bildirdiğinde oturum temizlenir. Çıkış diğer cihazları etkilemez. Bu ekran yerel kasayı açmaz, kayıtları eşitlemez. Gerçek kullanıcı arayüzü ve hesap silme ayrıca ele alınacak.
+
+## Şifreli test kasasını Supabase ile eşitleme
+
+Debug, yalnızca `sleepcoach-dev` ve Test 7'de paylaşılan sentetik profil için tasarlandı. Xcode'da iki ortam değişkeninin etkin olduğu şemadan başlatın. Ayarlar → Supabase · Kalıcı test oturumu bölümünü kullanın.
+
+1. Anne ile oturum açın. İnterneti kapatın ve “30 dk uykuyu kuyruğa ekle” düğmesine dokunun. Bu adım ağa çıkmaz. Uygulamayı durdurup Xcode'dan yeniden başlatın. “Kasa durumunu göster” bekleyen kaydı göstermeli.
+2. “Test kaydını eşitle” düğmesine basın. Ekranda kalın. Bağlantı hatasında 2, 4 ve 8 saniye aralıklarla üç ek deneme yapılır. İnterneti açın. Denemeler bittiyse tekrar eşitleyin. “30 dakika · Sunucu kaydı şifreli kasada.” mesajını bekleyin.
+3. Çıkış yapıp baba hesabıyla oturum açın. İlk kez kullanılan baba kasası boş olmalı. Kuyruğa eklemeden “Test kaydını eşitle” düğmesine basın. Aynı mesajı bekleyin. İnterneti kapatın ve yeniden başlattıktan sonra “Kasa durumunu göster” ile yerel kopyayı kontrol edin.
+4. Yabancı hesapla eşitleme erişim reddi vermeli. Erişim reddi otomatik denenmez. Yerel durum son başarılı eşitlemeyi gösterir ve güncel sunucu yetkisini kanıtlamaz.
+
+Kasa dosyası ve cihaz anahtarı proje, hesap ve profil bazında ayrılır. Çıkış kuyruktaki veriyi silmez. Gönderim yalnızca sabit kimlikli sentetik uykunun ilk sürümüne izin verir. Tekrarlanan testler ikinci kayıt oluşturmaz. Sunucudaki farklı değer veya silme işareti ezilmez. Sunucu profil görüntüsünden yalnızca test kaydı bu kasanın şifreli Replica durumunda tutulur. Test kaydı Supabase'de kalır. Ana uygulamanın uyku geçmişi, eski kayıtlar ve arka planda sürekli eşitleme bu denemeye dahil değildir.

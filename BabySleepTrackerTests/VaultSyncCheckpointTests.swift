@@ -332,3 +332,84 @@ final class VaultSyncCheckpointTests: XCTestCase {
         XCTAssertEqual(try files.read(), bytes)
     }
 }
+
+#if DEBUG
+extension VaultSyncCheckpointTests {
+    func testDevelopmentVaultQueuesOfflineAndSharesAcrossSeparateAccounts() async throws {
+        let project = "abcdefghijklmnopqrst"
+        let father = UUID()
+        let fatherKeys = SyntheticKeys()
+        func open(_ account: UUID, _ key: SyntheticKeys) throws -> DevelopmentVault {
+            try DevelopmentVault(account: account, project: project, root: directory, testKeys: key)
+        }
+        let mother = try open(scope.account, keys)
+        let server = SyntheticTransport()
+        XCTAssertEqual(try mother.enqueue(), .queued)
+        XCTAssertEqual(try mother.enqueue(), .queued)
+        do { _ = try await mother.synchronize(using: server); XCTFail() }
+        catch SyncFailure.unavailable {}
+        let restarted = try open(scope.account, keys)
+        XCTAssertEqual(try restarted.status(), .queued)
+        let other = try open(father, fatherKeys)
+        XCTAssertEqual(try other.status(), .empty)
+        await server.connect()
+        let pushed = try await restarted.synchronize(using: server)
+        XCTAssertEqual(pushed, .confirmed)
+        let pulled = try await other.synchronize(using: server)
+        XCTAssertEqual(pulled, .confirmed)
+        XCTAssertEqual(try open(father, fatherKeys).status(), .confirmed)
+        XCTAssertEqual(try other.enqueue(), .confirmed)
+        let ids = await server.appliedIDs
+        XCTAssertEqual(ids.count, 1)
+        XCTAssertEqual(try DevelopmentVault(account: scope.account, project: "bbbbbbbbbbbbbbbbbbbb",
+                                            root: directory, testKeys: SyntheticKeys()).status(), .empty)
+    }
+
+    func testDevelopmentVaultRetriesOfflineOnlyAndKeepsQueuedRecord() async throws {
+        let vault = try DevelopmentVault(account: scope.account, project: "abcdefghijklmnopqrst",
+                                         root: directory, testKeys: keys)
+        let server = SyntheticTransport()
+        XCTAssertEqual(try vault.enqueue(), .queued)
+        var delays: [UInt64] = []
+        do {
+            _ = try await vault.synchronizeWithRetry(using: server) { delays.append($0) }
+            XCTFail()
+        } catch SyncFailure.unavailable {}
+        XCTAssertEqual(delays, [2_000_000_000, 4_000_000_000, 8_000_000_000])
+        XCTAssertEqual(try vault.status(), .queued)
+        let restored = try await vault.synchronizeWithRetry(using: server) { _ in await server.connect() }
+        XCTAssertEqual(restored, .confirmed)
+        let ids = await server.appliedIDs
+        XCTAssertEqual(ids.count, 1)
+    }
+
+    func testDevelopmentVaultDenialDoesNotRetryOrDiscard() async throws {
+        struct Denied: Transport {
+            func apply(_ mutation: Mutation, scope: Scope) async throws { throw SyncFailure.forbidden }
+            func snapshot(scope: Scope) async throws -> [UUID: Version] { throw SyncFailure.forbidden }
+        }
+        let vault = try DevelopmentVault(account: scope.account, project: "abcdefghijklmnopqrst",
+                                         root: directory, testKeys: keys)
+        XCTAssertEqual(try vault.enqueue(), .queued)
+        do {
+            _ = try await vault.synchronizeWithRetry(using: Denied()) { _ in XCTFail() }
+            XCTFail()
+        } catch SyncFailure.forbidden {}
+        XCTAssertEqual(try vault.status(), .queued)
+    }
+
+    func testDevelopmentVaultSameFixtureConflictDoesNotOverwriteServer() async throws {
+        let server = SyntheticTransport()
+        await server.connect()
+        for _ in 0..<2 {
+            let vault = try DevelopmentVault(account: UUID(), project: "abcdefghijklmnopqrst",
+                                             root: directory, testKeys: SyntheticKeys())
+            XCTAssertEqual(try vault.enqueue(), .queued)
+            let status = try await vault.synchronize(using: server)
+            XCTAssertEqual(status, .confirmed)
+        }
+        let ids = await server.appliedIDs
+        XCTAssertEqual(ids.count, 1)
+    }
+}
+#endif

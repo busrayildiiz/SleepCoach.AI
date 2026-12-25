@@ -890,7 +890,8 @@ private struct PersistentSessionSection: View {
                                     publishableKey: env["SC_SUPABASE_PUBLISHABLE_KEY"] ?? "")
     }()
 
-    private enum Action { case login, check, logout }
+    private enum Action { case login, check, logout, vault(DevelopmentVaultRunner.Action) }
+    @State private var operation: Task<Void, Never>?
     @Environment(\.isTabActive) private var active
     @Environment(\.scenePhase) private var phase
     @State private var account = DevelopmentCheck.Account.mother
@@ -905,6 +906,14 @@ private struct PersistentSessionSection: View {
                 if saved {
                     Text("Bu cihazda kayıtlı bir test oturumu var.")
                     Button("Oturumu doğrula") { run(.check) }
+                    Divider()
+                    Text("Şifreli test kasası").font(.headline)
+                    Text("Yalnızca 30 dakikalık sentetik uyku. Eşitleme bağlantı hatasında üç kez yeniden denenir.")
+                        .font(.footnote)
+                    Button("Kasa durumunu göster") { run(.vault(.inspect)) }
+                    Button("30 dk uykuyu kuyruğa ekle") { run(.vault(.enqueue)) }
+                    Button("Test kaydını eşitle") { run(.vault(.synchronize)) }
+                    Divider()
                     Button("Çıkış yap", role: .destructive) { run(.logout) }
                 } else {
                     Text("Yalnızca test hesapları. Oturum bu cihazın Keychain’inde tutulur.")
@@ -926,11 +935,16 @@ private struct PersistentSessionSection: View {
             .disabled(busy)
         }
         .task(id: active && phase == .active) {
-            guard active, phase == .active else { password = ""; message = ""; return }
+            guard active, phase == .active else {
+                operation?.cancel()
+                password = ""
+                message = ""
+                return
+            }
             guard let session = Self.session else { message = "Supabase ayarlarını kontrol et."; return }
             await restore(session)
         }
-        .onDisappear { password = "" }
+        .onDisappear { operation?.cancel(); password = "" }
     }
 
     private func restore(_ session: SupabaseSession) async {
@@ -944,9 +958,20 @@ private struct PersistentSessionSection: View {
         password = ""
         busy = true
         message = ""
-        Task { @MainActor in
+        operation = Task { @MainActor in
+            defer { busy = false; operation = nil }
             do {
                 switch action {
+                case .vault(let command):
+                    let project = ProcessInfo.processInfo.environment["SC_SUPABASE_REF"] ?? ""
+                    let status = try await DevelopmentVaultRunner.shared.run(command, session: session, project: project)
+                    try Task.checkCancellation()
+                    switch status {
+                    case .empty: message = "Bu hesapta 30 dakikalık test kaydı yok."
+                    case .queued: message = "30 dakika · Gönderilmeyi bekliyor."
+                    case .confirmed: message = "30 dakika · Sunucu kaydı şifreli kasada."
+                    case .conflict: message = "Test kaydı farklı veya silinmiş. Üzerine yazılmadı."
+                    }
                 case .login:
                     try await session.signIn(email: account.rawValue, password: secret)
                     message = "Oturum kaydedildi."
@@ -968,8 +993,8 @@ private struct PersistentSessionSection: View {
             } catch {
                 message = "İşlem tamamlanamadı. Bağlantıyı kontrol et."
             }
+            guard !Task.isCancelled else { message = ""; return }
             await restore(session)
-            busy = false
         }
     }
 }
