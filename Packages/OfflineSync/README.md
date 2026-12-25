@@ -11,7 +11,7 @@ Bağımsız Swift prototipi. Bu dizinde `swift test` çalıştırılır. Uygulam
 
 Uygulama katmanında `try store.offlineReplica(for: scope)` ile açılır. `VaultSyncCheckpoint`, her hesap ve profil için ayrı bir `offlineSync_v1` anahtarında bekleyen işlemleri, sunucu sürümlerini ve çakışmaları birlikte saklar. Kayıtlar mevcut kasanın AES-GCM şifrelemesini kullanır. Eski bir kopyanın yazması veya kasa yeniden açıldıktan sonra gelen yanıt, diskteki durumu değiştiremez. Kilit ve hesap değişiminde çağıran katman devam eden görevleri iptal edip bellekteki Replica örneklerini bırakmalıdır.
 
-`VaultSyncCheckpointTests` geçici dosya ve sentetik anahtar ile kasa bağlantısını sınar. Paketin kendi testlerinde dosya örneği sadece sentetik veri içindir. Test sunucusu tek süreçte çalışır. Gerçek ağ ve hesap doğrulaması bağlı değildir. Üretim öncesinde gözlem kaynağı ve gece–sabah bağlantılarını taşıma, artımlı indirme ve uygulama yaşam döngüsü bağlantısı gerekir.
+`VaultSyncCheckpointTests` geçici dosya ve sentetik anahtar ile kasa bağlantısını sınar. Paketin kendi testlerinde dosya örneği sadece sentetik veri içindir. Test sunucusu tek süreçte çalışır. Bu sunucu testlerinde gerçek ağ ve hesap doğrulaması kullanılmaz. Üretim öncesinde gözlem kaynağı ve gece–sabah bağlantılarını taşıma, artımlı indirme ve uygulama yaşam döngüsü bağlantısı gerekir.
 
 ## Kayıt kuyruğu
 
@@ -20,3 +20,18 @@ Yalnızca yalıtılmış deneme kasasında `SecureDataStore(files: files, keys: 
 - `SleepRecordPersistence` ve `DailyWakeRecordPersistence` üzerinden kaydetme, düzenleme ve silme işlemleri önceki diziyle karşılaştırılır. Değişmeyen geçmiş otomatik aktarılmaz. Uyku ve ara arasındaki UUID bağı korunur. Kuyrukta bulunmayan eski bir uykuya yeni ara eklemek için önce o uykunun açıkça taşınması gerekir.
 - Kayıt dizisi ve kuyruk aynı şifreli dosya değişiminde yazılır. Yerel yazım sonrasında `offlineReplica(for:)` ile güncel kopyayı açın. Bekleyen uyanış işlemi varsa tamamlanmasını bekleyin.
 - Sunucuya gönderim kayıt bazındadır. Eklerken önce uyku, silerken önce ara işlenir. Sunucu tarafında çoklu kayıt işlemi ve geri yüklenen verilerin uygulama dizilerine yazılması bu prototipin kapsamı dışındadır.
+
+## Supabase geliştirme bağlantısı
+
+`SupabaseTransport` e-posta ve parola ile tek oturum açar. Uygulama oturumu diske yazmaz veya otomatik yenilemez. `profiles()`, `snapshot(scope:)` ve `apply(_:scope:)` için Supabase Auth ve public RPC uçlarını kullanır. İstemci hesap kimliğini giriş yanıtından alır. `sc_apply` işlem kimliğini tekrar denemelerde korur ve silme için açık JSON null gönderir. PT409 sürüm çakışmasıdır. Yetki, ağ veya beklenmeyen yanıt hatalarında Replica kuyruğu korunur. Oturum kapanınca istemciyi bırakın.
+
+### iOS üzerinde sentetik hesap kontrolü
+
+1. Yalnızca `sleepcoach-dev` projesini ve sentetik test hesaplarını kullanın. Xcode'da BabySleepTracker için yerel, paylaşılmayan bir şema kopyası açın. Run → Arguments → Environment Variables bölümünde iki değişkeni etkinleştirin.
+   - `SC_SUPABASE_REF` için Project URL içindeki 20 karakterli proje kodunu girin. https ve alan adı eklemeyin.
+   - `SC_SUPABASE_PUBLISHABLE_KEY` için Settings → API Keys ekranındaki `sb_publishable_` ile başlayan anahtarı girin. Yönetici anahtarı, veritabanı parolası veya kullanıcı parolası eklemeyin.
+2. Debug derlemesinde Ayarlar → Supabase · Geliştirme bölümüne gidin. Test hesabını seçin ve o hesaba ait parolayı yalnızca bu ekrana girin. Düğmeye basılana kadar bağlantı başlamaz.
+3. Anne ve baba için Test 10'daki 75 dakikalık uykunun üçüncü sürümü ve sahiplik bilgisi doğrulanır. Yabancı hesapta profil listesinde hedef olmamalı ve doğrudan okuma HTTP 403 ile 42501 döndürmelidir. Kayıt değişmişse denetim başarısız olur. Her denemede yalnızca ilgili oturum kapatılmaya çalışılır. Ağ kesilirse sunucu çıkışı garanti edilemez.
+4. Bu kontrol yalnızca okur. Yerel kasayı açmaz ve cihaz kayıtlarını göndermez. Debug dışında ekran yoktur. Gerçek hesap akışı, kalıcı oturum yönetimi ve kasa aktarımı bu aşamada devre dışıdır.
+
+Paket dizininde `swift test` gerçek ağa çıkmadan sentetik HTTP yanıtlarıyla çalışır.

@@ -8,6 +8,9 @@
 import Foundation
 import SwiftUI
 import PhotosUI
+#if DEBUG
+import OfflineSync
+#endif
 
 @MainActor
 struct SettingsView: View {
@@ -111,6 +114,11 @@ struct SettingsView: View {
                 preferencesAndQuickActions
                 privacySection
                 supportSection
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["SC_SUPABASE_REF"] != nil {
+                    SupabaseTestSection()
+                }
+                #endif
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
@@ -799,3 +807,75 @@ private struct DataHandlingSheet: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 }
+
+#if DEBUG
+@MainActor
+private struct SupabaseTestSection: View {
+    @State private var account = DevelopmentCheck.Account.mother
+    @State private var password = ""
+    @State private var message = ""
+    @State private var running = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isTabActive) private var active
+
+    var body: some View {
+        GroupBox("Supabase · Geliştirme") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Yalnızca sentetik hesaplar. Cihaz kayıtları gönderilmez.")
+                    .font(.footnote)
+                Picker("Hesap", selection: $account) {
+                    ForEach(DevelopmentCheck.Account.allCases, id: \.self) { item in
+                        Text(verbatim: item.rawValue).tag(item)
+                    }
+                }
+                .onChange(of: account) { _ in clear() }
+                SecureField("Test hesabının parolası", text: $password)
+                    .textFieldStyle(.roundedBorder)
+                Button(running ? "Kontrol ediliyor…" : "Giriş yap, kontrol et ve çık") {
+                    running = true
+                }
+                .disabled(password.isEmpty)
+                if !message.isEmpty { Text(message).font(.footnote) }
+            }
+            .disabled(running)
+        }
+        .task(id: running) {
+            guard running else { return }
+            let secret = password
+            password = ""
+            message = ""
+            let env = ProcessInfo.processInfo.environment
+            let status: String
+            do {
+                try await DevelopmentCheck.run(project: env["SC_SUPABASE_REF"] ?? "",
+                    key: env["SC_SUPABASE_PUBLISHABLE_KEY"] ?? "", account: account, password: secret)
+                status = account == .outsider ? "Erişim engellendi. Test geçti." : "Sürüm 3 · 75 dakika. Test geçti."
+            } catch DevelopmentCheck.Failure.logout {
+                status = "Oturumun kapandığı doğrulanamadı."
+            } catch DevelopmentCheck.Failure.unexpectedAccess {
+                status = "Profil yetkileri beklenenden farklı."
+            } catch DevelopmentCheck.Failure.unexpectedRecord {
+                status = "Test kaydı beklenenden farklı."
+            } catch SyncFailure.invalidChange {
+                status = "Proje kodunu ve yayınlanabilir anahtarı kontrol et."
+            } catch SyncFailure.forbidden, SupabaseTransport.SessionError.unauthorized {
+                status = "Giriş veya erişim reddedildi."
+            } catch {
+                status = "Bağlantı veya sunucu yanıtı doğrulanamadı."
+            }
+            guard !Task.isCancelled else { return }
+            message = status
+            running = false
+        }
+        .onChange(of: phase) { if $0 != .active { clear() } }
+        .onChange(of: active) { if !$0 { clear() } }
+        .onDisappear { clear() }
+    }
+
+    private func clear() {
+        password = ""
+        message = ""
+        running = false
+    }
+}
+#endif
