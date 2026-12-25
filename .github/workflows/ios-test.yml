@@ -27,7 +27,7 @@ jobs:
       group: sleepcoach-macos-${{ inputs.simulator }}
       queue: max
     # Full validation reserves 24 minutes outside build/test for setup and evidence.
-    timeout-minutes: ${{ inputs.tier == 'full' && 100 || 45 }}
+    timeout-minutes: ${{ inputs.tier == 'full' && (inputs.simulator == 'compact' && 115 || 100) || 45 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       TIER: ${{ inputs.tier }}
@@ -122,11 +122,11 @@ jobs:
         run: python3 .github/scripts/ios-validation.py collect --phase startup
       - name: Build and test selected coverage
         id: validation
-        timeout-minutes: ${{ inputs.tier == 'full' && 76 || 35 }}
+        timeout-minutes: ${{ inputs.tier == 'full' && (inputs.simulator == 'compact' && 91 || 76) || 35 }}
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
           # Leave a minute for process shutdown, log flushing, and status reporting.
-          BUILD_TEST_SECONDS: ${{ inputs.tier == 'full' && 4500 || 2040 }}
+          BUILD_TEST_SECONDS: ${{ inputs.tier == 'full' && (inputs.simulator == 'compact' && 5400 || 4500) || 2040 }}
         run: |
           selection=()
           coverage=NO

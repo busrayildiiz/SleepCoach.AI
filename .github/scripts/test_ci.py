@@ -174,19 +174,22 @@ class WorkflowTests(unittest.TestCase):
 
     def test_runner_budgets_leave_time_for_shutdown_and_evidence(self):
         workflow = (REPO / '.github/workflows/ios-test.yml').read_text()
-        expression = r"\$\{\{ inputs\.tier == 'full' && (\d+) \|\| (\d+) \}\}"
+        expression = (r"\$\{\{ inputs\.tier == 'full' && "
+                      r"\(inputs\.simulator == 'compact' && (\d+) \|\| (\d+)\) \|\| (\d+) \}\}")
         timeouts = re.findall(r'timeout-minutes: ' + expression, workflow)
         self.assertEqual(len(timeouts), 2)
-        job_minutes, step_minutes = [tuple(map(int, values)) for values in timeouts]
         budget = re.search(r'BUILD_TEST_SECONDS: ' + expression, workflow)
         self.assertIsNotNone(budget)
-        build_seconds = tuple(map(int, budget.groups()))
-        for tier in (0, 1):
-            with self.subTest(tier='full' if tier == 0 else 'fast/focused'):
-                self.assertGreaterEqual(step_minutes[tier] * 60 - build_seconds[tier], 60)
-                self.assertGreaterEqual(job_minutes[tier] - step_minutes[tier], 20 if tier == 0 else 10)
-        self.assertEqual((job_minutes[0], step_minutes[0], build_seconds[0]), (100, 76, 4500))
-        self.assertEqual((job_minutes[1], step_minutes[1], build_seconds[1]), (45, 35, 2040))
+        limits = list(zip(*timeouts, budget.groups()))
+        for tier, values, expected in zip(
+            ('compact', 'standard', 'fast/focused'), limits,
+            [(115, 91, 5400), (100, 76, 4500), (45, 35, 2040)]
+        ):
+            with self.subTest(tier=tier):
+                job, step, seconds = map(int, values)
+                self.assertEqual((job, step, seconds), expected)
+                self.assertGreaterEqual(step * 60 - seconds, 60)
+                self.assertGreaterEqual(job - step, 10 if tier == 'fast/focused' else 24)
 
     def test_actual_event_router_draft_fast_ready_and_other_events_full(self):
         workflow = (REPO / '.github/workflows/ios-ci.yml').read_text()
