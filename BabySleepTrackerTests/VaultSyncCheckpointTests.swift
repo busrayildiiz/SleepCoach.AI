@@ -354,11 +354,11 @@ extension VaultSyncCheckpointTests {
         XCTAssertEqual(try other.status(), .empty)
         await server.connect()
         let pushed = try await restarted.synchronize(using: server)
-        XCTAssertEqual(pushed, .confirmed)
+        XCTAssertEqual(pushed, .confirmed(revision: 1))
         let pulled = try await other.synchronize(using: server)
-        XCTAssertEqual(pulled, .confirmed)
-        XCTAssertEqual(try open(father, fatherKeys).status(), .confirmed)
-        XCTAssertEqual(try other.enqueue(), .confirmed)
+        XCTAssertEqual(pulled, .confirmed(revision: 1))
+        XCTAssertEqual(try open(father, fatherKeys).status(), .confirmed(revision: 1))
+        XCTAssertEqual(try other.enqueue(), .confirmed(revision: 1))
         let ids = await server.appliedIDs
         XCTAssertEqual(ids.count, 1)
         XCTAssertEqual(try DevelopmentVault(account: scope.account, project: "bbbbbbbbbbbbbbbbbbbb",
@@ -378,7 +378,7 @@ extension VaultSyncCheckpointTests {
         XCTAssertEqual(delays, [2_000_000_000, 4_000_000_000, 8_000_000_000])
         XCTAssertEqual(try vault.status(), .queued)
         let restored = try await vault.synchronizeWithRetry(using: server) { _ in await server.connect() }
-        XCTAssertEqual(restored, .confirmed)
+        XCTAssertEqual(restored, .confirmed(revision: 1))
         let ids = await server.appliedIDs
         XCTAssertEqual(ids.count, 1)
     }
@@ -406,7 +406,7 @@ extension VaultSyncCheckpointTests {
                                              root: directory, testKeys: SyntheticKeys())
             XCTAssertEqual(try vault.enqueue(), .queued)
             let status = try await vault.synchronize(using: server)
-            XCTAssertEqual(status, .confirmed)
+            XCTAssertEqual(status, .confirmed(revision: 1))
         }
         let ids = await server.appliedIDs
         XCTAssertEqual(ids.count, 1)
@@ -429,7 +429,7 @@ extension VaultSyncCheckpointTests {
             attempts += 1
             return try await reopened.sendPending(using: server)
         }, report: {
-            XCTAssertEqual($0, .confirmed)
+            XCTAssertEqual($0, .confirmed(revision: 1))
             done.fulfill()
         })
         auto.pathChanged(connected: false)
@@ -441,13 +441,13 @@ extension VaultSyncCheckpointTests {
         auto.pathChanged(connected: true)
         await fulfillment(of: [done], timeout: 3)
         XCTAssertEqual(attempts, 1)
-        XCTAssertEqual(try reopened.status(), .confirmed)
+        XCTAssertEqual(try reopened.status(), .confirmed(revision: 1))
         let clean = try await reopened.sendPending(using: server)
         XCTAssertNil(clean)
         XCTAssertEqual(try reopened.repeatFixture(), .queued)
         XCTAssertEqual(try reopened.repeatFixture(), .queued)
         let result = try await reopened.sendPending(using: server)
-        XCTAssertEqual(result, .confirmed)
+        XCTAssertEqual(result, .confirmed(revision: 2))
         let applied = await server.appliedIDs
         XCTAssertEqual(applied.count, 2)
         XCTAssertEqual(Set(applied).count, 1)
@@ -461,8 +461,8 @@ extension VaultSyncCheckpointTests {
         let auto = VaultAutoSync(attempt: {
             attempts += 1
             if attempts <= 7 { throw SyncFailure.unavailable }
-            return .confirmed
-        }, report: { if $0 == .confirmed { done.fulfill() } },
+            return .confirmed(revision: 1)
+        }, report: { if $0 == .confirmed(revision: 1) { done.fulfill() } },
         sleep: { delays.append($0 / 1_000_000_000) })
         auto.pathChanged(connected: true)
         await fulfillment(of: [done], timeout: 3)
@@ -480,7 +480,7 @@ extension VaultSyncCheckpointTests {
             count += 1
             if count == 1 {
                 await withCheckedContinuation { held = $0; started.fulfill() }
-                return .confirmed
+                return .confirmed(revision: 1)
             }
             throw SyncFailure.forbidden
         }, report: {
@@ -509,12 +509,33 @@ extension VaultSyncCheckpointTests {
                 auto.request()
                 return nil
             }
-            return .confirmed
+            return .confirmed(revision: 1)
         }, report: { _ in done.fulfill() })
         auto.pathChanged(connected: true)
         await fulfillment(of: [done], timeout: 3)
         XCTAssertEqual(count, 2)
         auto = nil
+    }
+
+    @MainActor
+    func testAutoSyncReportsRepeatedFixtureRevisionAfterLocalInspection() async throws {
+        let project = "abcdefghijklmnopqrst"
+        let server = SyntheticTransport()
+        await server.connect()
+        let vault = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        XCTAssertEqual(try vault.enqueue(), .queued)
+        let initial = try await vault.synchronize(using: server)
+        XCTAssertEqual(initial, .confirmed(revision: 1))
+        XCTAssertEqual(try vault.repeatFixture(), .queued)
+        let done = expectation(description: "Repeated fixture confirmed")
+        var events: [VaultAutoSync.Event] = []
+        let auto = VaultAutoSync(attempt: { try await vault.sendPending(using: server) },
+                                 report: { events.append($0); done.fulfill() })
+        auto.pathChanged(connected: true)
+        await fulfillment(of: [done], timeout: 3)
+        let reopened = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        XCTAssertEqual(try reopened.status(), .confirmed(revision: 2))
+        XCTAssertEqual(events, [.confirmed(revision: 2)])
     }
 }
 #endif

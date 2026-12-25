@@ -54,7 +54,7 @@ Yenileme istek öncesinde son 60 saniyede veya ilk 401 yanıtında yapılır. Ar
 Debug, yalnızca `sleepcoach-dev` ve Test 7'de paylaşılan sentetik profil için tasarlandı. Xcode'da iki ortam değişkeninin etkin olduğu şemadan başlatın. Ayarlar → Supabase · Kalıcı test oturumu bölümünü kullanın.
 
 1. Anne ile oturum açın. İnterneti kapatın. Kayıt daha önce doğrulandıysa “Aynı kaydı tekrar kuyruğa al” seçeneğini kullanın. Boş kasada “30 dk uykuyu kuyruğa ekle” seçeneğini kullanın. Tekrar denemede aynı kimlik ve içerik yeni işlem kimliğiyle gönderilir. Sürüm bir artabilir.
-2. “Gönderilmeyi bekliyor” mesajından sonra en az 30 saniye çevrimdışı kalın. İnterneti açın. Eşitleme düğmesine dokunmadan “30 dakika · Otomatik eşitleme tamamlandı.” mesajını bekleyin. Başka bir sekmeye geçseniz de uygulama ön plandayken gönderim devam eder. “Kasa durumunu göster” yalnızca son yerel durumu okur.
+2. “Gönderilmeyi bekliyor” mesajından sonra en az 30 saniye çevrimdışı kalın. İnterneti açın. Eşitleme düğmesine dokunmadan “Otomatik eşitleme tamamlandı · Sürüm …” satırını kontrol edin. Bu satır aynı oturumdaki son otomatik sonucu gösterir. Başka bir sekmeye geçseniz de uygulama ön plandayken gönderim devam eder. “Kasa durumunu göster” yalnızca son yerel durumu okur.
 3. Yeniden başlatma testi için ilk adımı tekrarlayın. Uygulamayı kapatın. İnterneti açıp aynı şemayla Xcode'dan başlatın. Ayarlar açılmadan da kuyruk kontrol edilir. Kasa durumunda sunucu kaydının doğrulandığını kontrol edin.
 4. Baba hesabında ilk indirme için “Test kaydını eşitle” seçeneği kullanılabilir. Yabancı hesapta bu işlem reddedilmelidir. Boş kuyrukta otomatik indirme yapılmaz.
 

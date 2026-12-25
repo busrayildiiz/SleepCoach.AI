@@ -961,6 +961,11 @@ private struct PersistentSessionSection: View {
                     Text("Şifreli test kasası").font(.headline)
                     Text("Bekleyen test kaydı bağlantı gelince uygulama açıkken otomatik gönderilir.")
                         .font(.footnote)
+                    if let event = automatic.event {
+                        Text(automaticResult(event))
+                            .font(.footnote.weight(.semibold))
+                            .accessibilityIdentifier("supabase.automaticResult")
+                    }
                     Button("Kasa durumunu göster") { run(.vault(.inspect)) }
                     Button("30 dk uykuyu kuyruğa ekle") { run(.vault(.enqueue)) }
                     Button("Aynı kaydı tekrar kuyruğa al") { run(.vault(.repeatFixture)) }
@@ -988,13 +993,11 @@ private struct PersistentSessionSection: View {
         }
         .onChange(of: automatic.event) { event in
             guard let event else { return }
-            switch event {
-            case .confirmed: message = "30 dakika · Otomatik eşitleme tamamlandı."
-            case .waiting: message = "Bağlantı bekleniyor. Otomatik yeniden denenecek."
-            case .conflict: message = "Sunucudaki farklı kaydın üzerine yazılmadı."
-            case .denied: message = "Erişim reddedildi. Otomatik eşitleme durdu."
-            case .signedOut: saved = false; message = "Tekrar giriş yap."
-            case .failed: message = "Otomatik eşitleme durdu. Kasa ve oturumu kontrol et."
+            if event == .signedOut {
+                saved = false
+                message = automaticResult(event)
+            } else {
+                message = ""
             }
         }
         .task(id: active && phase == .active) {
@@ -1008,6 +1011,17 @@ private struct PersistentSessionSection: View {
             await restore(session)
         }
         .onDisappear { operation?.cancel(); password = "" }
+    }
+
+    private func automaticResult(_ event: VaultAutoSync.Event) -> String {
+        switch event {
+        case .confirmed(let revision): return "Otomatik eşitleme tamamlandı · Sürüm \(revision)"
+        case .waiting: return "Bağlantı bekleniyor. Otomatik yeniden denenecek."
+        case .conflict: return "Sunucudaki farklı kaydın üzerine yazılmadı."
+        case .denied: return "Erişim reddedildi. Otomatik eşitleme durdu."
+        case .signedOut: return "Tekrar giriş yap."
+        case .failed: return "Otomatik eşitleme durdu. Kasa ve oturumu kontrol et."
+        }
     }
 
     private func restore(_ session: SupabaseSession) async {
@@ -1035,7 +1049,12 @@ private struct PersistentSessionSection: View {
                     switch status {
                     case .empty: message = "Bu hesapta 30 dakikalık test kaydı yok."
                     case .queued: message = "30 dakika · Gönderilmeyi bekliyor."
-                    case .confirmed: message = "30 dakika · Sunucu kaydı şifreli kasada."
+                    case .confirmed(let revision):
+                        if command == .enqueue {
+                            message = "Sürüm \(revision) zaten kasada. Yeni test için “Aynı kaydı tekrar kuyruğa al” seçeneğini kullan."
+                        } else {
+                            message = "30 dakika · Kasadaki sürüm \(revision) · Bekleyen işlem yok."
+                        }
                     case .conflict: message = "Test kaydı farklı veya silinmiş. Üzerine yazılmadı."
                     }
                 case .login:

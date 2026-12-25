@@ -131,7 +131,7 @@ struct VaultObservationQueue {
 #if DEBUG
 /// A separate vault for the synthetic test profile. Never opens shared or legacy storage.
 struct DevelopmentVault {
-    enum Status: Equatable { case empty, queued, confirmed, conflict }
+    enum Status: Equatable { case empty, queued, confirmed(revision: Int), conflict }
 
     private static let profile = UUID(uuidString: "aaaaaaaa-1111-4111-8111-111111111111")!
     private static let record = UUID(uuidString: "81c4abfa-65a7-4337-b151-2fb07a373a7d")!
@@ -163,7 +163,7 @@ struct DevelopmentVault {
         if !replica.conflicts.isEmpty { return .conflict }
         if replica.pendingCount > 0 { return .queued }
         guard let version = replica.serverVersions[Self.record] else { return .empty }
-        return version.value == Self.nap ? .confirmed : .conflict
+        return version.value == Self.nap ? .confirmed(revision: version.revision) : .conflict
     }
 
     func enqueue() throws -> Status {
@@ -182,7 +182,7 @@ struct DevelopmentVault {
     /// Keep the record ID and content, and use optimistic concurrency for the new operation.
     func repeatFixture() throws -> Status {
         let current = try status()
-        guard current == .confirmed else { return current }
+        guard case .confirmed = current else { return current }
         var replica = try store.offlineReplica(for: scope)
         try replica.write(Self.nap, id: Self.record)
         return .queued
@@ -272,7 +272,7 @@ extension DevelopmentVault {
 /// failures while active, even if the system never reports another path change.
 @MainActor
 final class VaultAutoSync {
-    enum Event: Equatable { case waiting, confirmed, conflict, denied, failed, signedOut }
+    enum Event: Equatable { case waiting, confirmed(revision: Int), conflict, denied, failed, signedOut }
     typealias Attempt = @MainActor () async throws -> DevelopmentVault.Status?
     private let attempt: Attempt
     private let report: @MainActor (Event) -> Void
@@ -319,7 +319,7 @@ final class VaultAutoSync {
                 let status = try await attempt()
                 guard generation == epoch else { return }
                 switch status {
-                case .confirmed: report(.confirmed)
+                case .confirmed(let revision): report(.confirmed(revision: revision))
                 case .conflict: report(.conflict)
                 default: break
                 }
