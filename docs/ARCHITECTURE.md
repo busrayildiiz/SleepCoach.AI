@@ -28,10 +28,9 @@ For detailed extraction contracts, reuse the [existing refactor guide](architect
 
 | Component | Verified distinction |
 | --- | --- |
-| `Models/SegmentKind.swift` | Alternative `SleepSession`/`SleepSegment` representation; active tracking persists `[SleepRecord]`. |
 | `BabySleepTracker.xcdatamodeld` | Included in the project, but current app entry/persistence paths do not configure a Core Data stack. |
 
-Do not remove, activate, migrate, or consolidate these paths incidentally.
+Do not remove, activate, migrate, or consolidate this model incidentally.
 
 ## Implementation boundaries
 

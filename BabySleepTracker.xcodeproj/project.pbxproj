@@ -36,7 +36,6 @@
 		D4D000000000000000000002 /* DayDetailPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4D000000000000000000001 /* DayDetailPresentationTests.swift */; };
 		FA04E415303252AC00EFF932 /* AuthFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E414303252AC00EFF932 /* AuthFlowTests.swift */; };
 		FA04E4193032585000EFF932 /* DailyWakeRecordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E4183032585000EFF932 /* DailyWakeRecordTests.swift */; };
-		FA04E41B303258E800EFF932 /* SegmentKindTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E41A303258E800EFF932 /* SegmentKindTests.swift */; };
 		FA04E41D30325A6900EFF932 /* TimeFormatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E41C30325A6900EFF932 /* TimeFormatTests.swift */; };
 		FA04E41F30325C8700EFF932 /* AgeBasedSleepProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E41E30325C8600EFF932 /* AgeBasedSleepProfileTests.swift */; };
 		FA04E4213032567000EFF932 /* SleepTimelineCalculatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E4203032567000EFF932 /* SleepTimelineCalculatorTests.swift */; };
@@ -102,7 +101,6 @@
 		FAEF105D2F4E212F00E76FD4 /* TimeFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF105C2F4E212F00E76FD4 /* TimeFormat.swift */; };
 		FAEF10642F4E284100E76FD4 /* SleepKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10632F4E284100E76FD4 /* SleepKind.swift */; };
 		FAEF10682F4E5A7200E76FD4 /* AddRecordViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10672F4E5A7200E76FD4 /* AddRecordViewModel.swift */; };
-		FAEF106C2F4FA0C800E76FD4 /* SegmentKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF106B2F4FA0C800E76FD4 /* SegmentKind.swift */; };
 		FAEF106E2F53066D00E76FD4 /* AddBreakView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF106D2F53066D00E76FD4 /* AddBreakView.swift */; };
 		FAEF10702F530D3100E76FD4 /* SleepRecordRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF106F2F530D3100E76FD4 /* SleepRecordRow.swift */; };
 		FAEF10722F536DB200E76FD4 /* NapPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10712F536DB200E76FD4 /* NapPickerView.swift */; };
@@ -176,7 +174,6 @@
 		D4D000000000000000000001 /* DayDetailPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayDetailPresentationTests.swift; sourceTree = "<group>"; };
 		FA04E414303252AC00EFF932 /* AuthFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthFlowTests.swift; sourceTree = "<group>"; };
 		FA04E4183032585000EFF932 /* DailyWakeRecordTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyWakeRecordTests.swift; sourceTree = "<group>"; };
-		FA04E41A303258E800EFF932 /* SegmentKindTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentKindTests.swift; sourceTree = "<group>"; };
 		FA04E41C30325A6900EFF932 /* TimeFormatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeFormatTests.swift; sourceTree = "<group>"; };
 		FA04E41E30325C8600EFF932 /* AgeBasedSleepProfileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgeBasedSleepProfileTests.swift; sourceTree = "<group>"; };
 		FA04E4203032567000EFF932 /* SleepTimelineCalculatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepTimelineCalculatorTests.swift; sourceTree = "<group>"; };
@@ -244,7 +241,6 @@
 		FAEF105C2F4E212F00E76FD4 /* TimeFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeFormat.swift; sourceTree = "<group>"; };
 		FAEF10632F4E284100E76FD4 /* SleepKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepKind.swift; sourceTree = "<group>"; };
 		FAEF10672F4E5A7200E76FD4 /* AddRecordViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddRecordViewModel.swift; sourceTree = "<group>"; };
-		FAEF106B2F4FA0C800E76FD4 /* SegmentKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentKind.swift; sourceTree = "<group>"; };
 		FAEF106D2F53066D00E76FD4 /* AddBreakView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddBreakView.swift; sourceTree = "<group>"; };
 		FAEF106F2F530D3100E76FD4 /* SleepRecordRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepRecordRow.swift; sourceTree = "<group>"; };
 		FAEF10712F536DB200E76FD4 /* NapPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NapPickerView.swift; sourceTree = "<group>"; };
@@ -330,7 +326,6 @@
 				FA04E414303252AC00EFF932 /* AuthFlowTests.swift */,
 				FA04E4203032567000EFF932 /* SleepTimelineCalculatorTests.swift */,
 				FA04E4183032585000EFF932 /* DailyWakeRecordTests.swift */,
-				FA04E41A303258E800EFF932 /* SegmentKindTests.swift */,
 				FA04E41C30325A6900EFF932 /* TimeFormatTests.swift */,
 				FA04E41E30325C8600EFF932 /* AgeBasedSleepProfileTests.swift */,
 				FA41DF5730326067005F63A3 /* SleepCoachOrchestratorTests.swift */,
@@ -443,7 +438,6 @@
 				AE7100000000000000000001 /* HomePlanPresentation.swift */,
 				AF1000000000000000000001 /* TodayPlanPresentation.swift */,
 				FA75A60C2FE60671008CA09C /* DailyWakeRecord.swift */,
-				FAEF106B2F4FA0C800E76FD4 /* SegmentKind.swift */,
 				FAEF105A2F4E210600E76FD4 /* SleepRecord.swift */,
 				FAEF10632F4E284100E76FD4 /* SleepKind.swift */,
 			);
@@ -665,7 +659,6 @@
                 AC2000000000000000000002,
                 AE3000000000000000000002,
 				FA04E41D30325A6900EFF932 /* TimeFormatTests.swift in Sources */,
-				FA04E41B303258E800EFF932 /* SegmentKindTests.swift in Sources */,
 				AE7200000000000000000007 /* HomePlanPresentationTests.swift in Sources */,
 				D4D000000000000000000002 /* DayDetailPresentationTests.swift in Sources */,
 				FA41DF623033849F005F63A3 /* NightPredictionAgentTests.swift in Sources */,
@@ -733,7 +726,6 @@
 				FA7232DB2FDCC7AE00647487 /* OvertiredCalculator.swift in Sources */,
 				FAEF105D2F4E212F00E76FD4 /* TimeFormat.swift in Sources */,
 				FA9DB0A32FD49E6B000B9211 /* LoginView.swift in Sources */,
-				FAEF106C2F4FA0C800E76FD4 /* SegmentKind.swift in Sources */,
 				FAAD82D02FDBCE3C00F0FBC6 /* PhaseAgentProtocol.swift in Sources */,
 				FA9DB0A72FD49EB9000B9211 /* AuthFlow.swift in Sources */,
 				FAEF10722F536DB200E76FD4 /* NapPickerView.swift in Sources */,
