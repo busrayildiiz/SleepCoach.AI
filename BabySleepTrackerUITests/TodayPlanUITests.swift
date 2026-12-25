@@ -831,10 +831,14 @@ final class TodayPlanUITests: XCTestCase {
                 XCTAssertEqual(rows.count, 1)
                 XCTAssertTrue(rows.firstMatch.label.contains("Morning wake"))
                 XCTAssertTrue(rows.firstMatch.label.contains("→"))
-                let related = app.descendants(matching: .any)["home.update.related"].firstMatch
+                let related = app.buttons["home.update.related"]
                 XCTAssertTrue(related.waitForExistence(timeout: 5))
+                XCTAssertEqual(related.value as? String, "Collapsed")
                 related.tap()
-                XCTAssertTrue(rows.element(boundBy: 1).waitForExistence(timeout: 5))
+                let nightEnd = rows.matching(NSPredicate(format: "label CONTAINS %@", "Night sleep end")).firstMatch
+                XCTAssertTrue(nightEnd.waitForExistence(timeout: 5), app.debugDescription)
+                XCTAssertEqual(related.value as? String, "Expanded")
+                XCTAssertGreaterThanOrEqual(rows.count, 2)
                 let changes = rows.allElementsBoundByIndex.map(\.label)
                 XCTAssertTrue(changes.contains { $0.contains("Night sleep end") && $0.contains(previous.formatted(date)) },
                               changes.joined(separator: "\n"))

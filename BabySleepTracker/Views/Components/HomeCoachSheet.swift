@@ -589,14 +589,26 @@ private struct HomePlanUpdatePanel: View {
                 .padding(16)
                 .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
             if !related.isEmpty {
-                DisclosureGroup(isExpanded: $detailsExpanded) {
-                    changeRows(related).padding(.top, 10)
+                // Keep the toggle's accessibility identifier separate from the change rows.
+                Button {
+                    detailsExpanded.toggle()
                 } label: {
-                    Text("Other changes").homeFont(14, weight: .medium)
-                        .frame(minHeight: 44)
+                    HStack {
+                        Text("Other changes").homeFont(14, weight: .medium)
+                        Spacer(minLength: 8)
+                        Image(systemName: detailsExpanded ? "chevron.down" : "chevron.forward")
+                            .foregroundStyle(HomeColor.accent)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .tint(HomeColor.accent)
+                .buttonStyle(.plain)
+                .accessibilityValue(detailsExpanded ? Text("Expanded") : Text("Collapsed"))
                 .accessibilityIdentifier("home.update.related")
+                if detailsExpanded {
+                    changeRows(related)
+                }
             }
         }
     }
