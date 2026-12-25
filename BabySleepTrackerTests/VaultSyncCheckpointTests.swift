@@ -432,13 +432,13 @@ extension VaultSyncCheckpointTests {
             XCTAssertEqual($0, .confirmed(revision: 1))
             done.fulfill()
         })
-        auto.pathChanged(connected: false)
+        auto.setActive(false)
         auto.request()
         await Task.yield()
         XCTAssertEqual(attempts, 0)
         await server.connect()
-        auto.pathChanged(connected: true)
-        auto.pathChanged(connected: true)
+        auto.setActive(true)
+        auto.setActive(true)
         await fulfillment(of: [done], timeout: 3)
         XCTAssertEqual(attempts, 1)
         XCTAssertEqual(try reopened.status(), .confirmed(revision: 1))
@@ -464,7 +464,7 @@ extension VaultSyncCheckpointTests {
             return .confirmed(revision: 1)
         }, report: { if $0 == .confirmed(revision: 1) { done.fulfill() } },
         sleep: { delays.append($0 / 1_000_000_000) })
-        auto.pathChanged(connected: true)
+        auto.setActive(true)
         await fulfillment(of: [done], timeout: 3)
         XCTAssertEqual(delays, [2, 4, 8, 16, 32, 60, 60])
     }
@@ -487,11 +487,11 @@ extension VaultSyncCheckpointTests {
             events.append($0)
             if $0 == .denied { done.fulfill() }
         }, sleep: { _ in XCTFail("Permission errors must not be retried") })
-        auto.pathChanged(connected: true)
+        auto.setActive(true)
         await fulfillment(of: [started], timeout: 3)
-        auto.pathChanged(connected: false)
+        auto.setActive(false)
         held?.resume()
-        auto.pathChanged(connected: true)
+        auto.setActive(true)
         await fulfillment(of: [done], timeout: 3)
         XCTAssertEqual(events, [.denied])
         XCTAssertEqual(count, 2)
@@ -511,7 +511,7 @@ extension VaultSyncCheckpointTests {
             }
             return .confirmed(revision: 1)
         }, report: { _ in done.fulfill() })
-        auto.pathChanged(connected: true)
+        auto.setActive(true)
         await fulfillment(of: [done], timeout: 3)
         XCTAssertEqual(count, 2)
         auto = nil
@@ -531,11 +531,65 @@ extension VaultSyncCheckpointTests {
         var events: [VaultAutoSync.Event] = []
         let auto = VaultAutoSync(attempt: { try await vault.sendPending(using: server) },
                                  report: { events.append($0); done.fulfill() })
-        auto.pathChanged(connected: true)
+        auto.setActive(true)
         await fulfillment(of: [done], timeout: 3)
         let reopened = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
         XCTAssertEqual(try reopened.status(), .confirmed(revision: 2))
         XCTAssertEqual(events, [.confirmed(revision: 2)])
+    }
+
+    @MainActor
+    func testAutoSyncRecoversWhenMonitorNeverReportsReconnect() async throws {
+        let server = SyntheticTransport()
+        let vault = try DevelopmentVault(account: scope.account, project: "abcdefghijklmnopqrst",
+                                         root: directory, testKeys: keys)
+        await server.connect()
+        XCTAssertEqual(try vault.enqueue(), .queued)
+        let initial = try await vault.synchronize(using: server)
+        XCTAssertEqual(initial, .confirmed(revision: 1))
+        let offline = SyntheticTransport()
+        var attempts = 0
+        let done = expectation(description: "Queued revision sent without a path callback")
+        let auto = VaultAutoSync(attempt: {
+            attempts += 1
+            return try await vault.sendPending(using: attempts == 1 ? offline : server)
+        }, report: { if $0 == .confirmed(revision: 2) { done.fulfill() } },
+        sleep: { _ in await Task.yield() })
+        auto.setActive(true)
+        auto.pathChanged(connected: false)
+        XCTAssertEqual(try vault.repeatFixture(), .queued)
+        auto.request()
+        await fulfillment(of: [done], timeout: 2)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(try vault.status(), .confirmed(revision: 2))
+    }
+
+    @MainActor
+    func testAutoSyncReconnectInterruptsBackoffButNotAnActiveUpload() async {
+        let sleeping = expectation(description: "Waiting for retry")
+        let sent = expectation(description: "Retry triggered immediately")
+        var attempts = 0
+        var events: [VaultAutoSync.Event] = []
+        let auto = VaultAutoSync(attempt: {
+            attempts += 1
+            if attempts == 1 { throw SyncFailure.unavailable }
+            return .confirmed(revision: 2)
+        }, report: { event in
+            events.append(event)
+            if event == .confirmed(revision: 2) { sent.fulfill() }
+        }, sleep: { _ in
+            sleeping.fulfill()
+            try await Task.sleep(nanoseconds: 60_000_000_000)
+        })
+        auto.setActive(true)
+        await fulfillment(of: [sleeping], timeout: 2)
+        auto.pathChanged(connected: false)
+        auto.pathChanged(connected: true)
+        auto.pathChanged(connected: true)
+        await fulfillment(of: [sent], timeout: 2)
+        auto.setActive(false)
+        XCTAssertEqual(events, [.waiting(seconds: 2), .confirmed(revision: 2)])
+        XCTAssertEqual(attempts, 2)
     }
 }
 #endif

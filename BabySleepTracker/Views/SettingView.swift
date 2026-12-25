@@ -905,11 +905,11 @@ final class DevelopmentSyncModel: ObservableObject {
 
     func setActive(_ active: Bool) {
         guard session != nil else { return }
+        sync.setActive(active)
         if !active {
             monitorID = UUID()
             monitor?.cancel()
             monitor = nil
-            sync.pathChanged(connected: false)
             return
         }
         guard monitor == nil else { return }
@@ -1008,6 +1008,7 @@ private struct PersistentSessionSection: View {
                 return
             }
             guard let session = automatic.session else { message = "Supabase ayarlarını kontrol et."; return }
+            automatic.setActive(true)
             await restore(session)
         }
         .onDisappear { operation?.cancel(); password = "" }
@@ -1016,7 +1017,7 @@ private struct PersistentSessionSection: View {
     private func automaticResult(_ event: VaultAutoSync.Event) -> String {
         switch event {
         case .confirmed(let revision): return "Otomatik eşitleme tamamlandı · Sürüm \(revision)"
-        case .waiting: return "Bağlantı bekleniyor. Otomatik yeniden denenecek."
+        case .waiting(let seconds): return "Gönderim bekliyor · \(seconds) saniye sonra yeniden denenecek."
         case .conflict: return "Sunucudaki farklı kaydın üzerine yazılmadı."
         case .denied: return "Erişim reddedildi. Otomatik eşitleme durdu."
         case .signedOut: return "Tekrar giriş yap."
