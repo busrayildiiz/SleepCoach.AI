@@ -1,21 +1,21 @@
 # SleepCoach.AI
 
-**An iOS app for recording baby sleep and understanding why the next nap or bedtime estimate changed.**
+**Track baby sleep on iOS and see why the next nap or bedtime estimate changed.**
 
-Parents can start a nap from Home, fill in a missing night from History, and see how a corrected morning wake affects the rest of the day. SwiftUI presents the same underlying sleep records across Home, History, and AI Coach. The app calculates guidance on the device and keeps a local history of the observations and rules behind each plan.
+Start a nap from Home, fill in a missing night from History, or correct a morning wake. SleepCoach.AI uses the same records across Home, History, and AI Coach. It calculates the plan on the device and explains which observations and rules shaped each estimate.
 
-**Development status.** Recording, review, and rule-based coaching work with a local profile. Direct Gemini requests and the sample family sharing demo are limited to Debug builds. Production accounts, cloud sync, and Premium purchases are still in development. Sleep estimates are for planning and do not replace pediatric advice.
+**For families**, recording and coaching work with a local profile and an encrypted vault. No account or API key is required. Sleep estimates are planning aids and do not replace pediatric advice.
 
-[Parent workflows](#recording-and-review) · [Plan explanations](#understanding-a-plan-change) · [Privacy](#privacy-and-local-storage) · [Setup](#getting-started) · [Testing](#testing-and-continuous-integration)
+**For developers**, Debug builds support optional Gemini coaching and Supabase family sync. Sync uses synthetic accounts and a separate encrypted vault. The app keeps the family’s actual sleep history on the device.
 
-## Interface previews
+[Recording](#recording-and-review) · [Plan changes](#understanding-a-plan-change) · [Privacy](#privacy-and-local-storage) · [Family sync](#family-sync-in-debug) · [Setup](#getting-started) · [Testing](#testing-and-continuous-integration)
 
 <p align="center">
-  <img src="Screenshots/home.png" alt="SleepCoach.AI Home dashboard development preview" width="260" />
-  <img src="Screenshots/aicoach.png" alt="SleepCoach.AI AI Coach development preview" width="260" />
+  <img src="Screenshots/guide/today.png" width="290" alt="Home in light mode with a recorded morning wake, a one-hour nap and the current awake interval" />
+  <img src="Screenshots/guide/history.png" width="290" alt="Weekly History in dark mode showing how days with insufficient records are marked" />
 </p>
 
-These previews show an earlier development build. Recording and review interfaces continue to evolve.
+Home shows today’s timeline. Weekly History marks days with insufficient records so gaps do not count as zero sleep.
 
 ## Recording and review
 
@@ -35,6 +35,12 @@ These previews show an earlier development build. Recording and review interface
 4. To fill in a missing wake later, open the historical date, choose the time, and select **I observed this morning wake**. Changing the time requires a fresh confirmation. Resolve duplicate wake entries before confirming.
 
 For example, a night from 21:00 to 06:30 with a 20-minute awake break at 02:00 contributes **9 h 10 min** to the Sleep Day on which it started. During the night, at 03:00, History shows **2 h 40 min** of net sleep since midnight and links back to the original session. That view does not create a second night.
+
+<p align="center">
+  <img src="Screenshots/guide/nap.png" width="215" alt="A live nap with Finish Nap and Add Break actions" />
+  <img src="Screenshots/guide/night.png" width="215" alt="Night sleep continuing past midnight with elapsed time and an End Sleep action" />
+  <img src="Screenshots/guide/day-detail.png" width="215" alt="Day Detail with a verified morning wake and no sleep sessions logged" />
+</p>
 
 ### Tracking time to fall asleep
 
@@ -123,6 +129,14 @@ flowchart TD
     LLM --> State
     Evidence -. "Planned trusted provider" .-> Eligibility["Learning-eligibility evaluator"]
     Eligibility -. "Planned activation integration" .-> Coach
+    subgraph Debug["Debug only · synthetic accounts"]
+        Settings["Settings"] --> Session["Supabase Auth and device Keychain"]
+        Settings --> Vault["Isolated encrypted test vault"]
+        Vault <--> Replica["OfflineSync queue and revisions"]
+        Replica <--> Transport["Supabase transport"]
+        Session --> Transport
+        Transport <--> RPC["Profile and observation RPCs"]
+    end
 ```
 
 Solid lines summarize current runtime responsibilities. Dotted connections show the verified-eligibility integration still to be completed; the evaluator itself already exists.
@@ -134,6 +148,8 @@ Solid lines summarize current runtime responsibilities. Dotted connections show 
 | `BabySleepTracker/Models/` | Sleep and wake records, evidence types, and eligibility policy/results. |
 | `BabySleepTracker/Services/` | Accounting, planning context, recording workflows, provenance, persistence, privacy, and orchestration. |
 | `BabySleepTracker/Agents/` | Protocols and implementations for deterministic analysis and guidance. |
+| `Packages/OfflineSync/` | Local Swift package for queued writes, server revisions, conflict resolution, sessions, and Supabase transport. |
+| `supabase/` | PostgreSQL migrations, family access rules, observation functions, and local database checks. |
 | `BabySleepTrackerTests/` and `BabySleepTrackerUITests/` | Domain, persistence, orchestration, and native interaction regressions. |
 
 **Technology:** Swift, SwiftUI, Foundation, CryptoKit, Keychain, Swift concurrency, XCTest/XCUITest, Swift Package Manager, and the Google Generative AI Swift SDK. `NotificationCenter` coordinates existing record-change refresh flows; non-sensitive preferences remain in `UserDefaults`.
@@ -146,21 +162,41 @@ Personal profiles, sleep records, observation metadata, recovery information, ch
 - Sending data to Gemini requires explicit, revocable permission in supported development builds. Revocation also prevents an older in-flight result from repopulating private coaching state.
 - Cloud prompts omit direct identifiers such as names, exact birth dates, and photos. Check-in answers and settling details stay on the device. The remaining sleep information is still treated as personal data.
 - Settings provides a confirmed local-data deletion flow and an explanation of actual data use.
-- Onboarding creates a **local profile**. Remote authentication and cloud synchronization are not implemented.
+- Onboarding creates a **local profile**. The production recording flow does not sign in to Supabase or enqueue records for upload. Cloud AI consent does not authorize backup or family sharing.
 
 Hardware-specific file protection, lock/unlock behavior, and encrypted backup restoration require physical-device verification before distribution. See [security and data handling](docs/SECURITY.md) for the implementation boundaries and outstanding release checks.
 
-### Family sharing and migration previews
+## Family sync in Debug
 
-Three development tools explore how a family could share records. They run independently. None connects the app to a production account or uploads the local vault.
+Two parents can share a synthetic nap across devices, edit it offline, and decide which duration to keep if their edits disagree. The development client connects to Supabase. Its encrypted files and keys are isolated by project, account, and baby profile. **The regular app vault never feeds this queue.**
 
-| Tool | Scope |
+### Accounts and profiles
+
+- **Sign-in.** A one-time connection check uses a temporary session. Persistent sign-in stores tokens and expiry in the device-only Keychain, accessible while unlocked. The password is never saved. Concurrent requests share a single token refresh.
+- **Sharing.** The owner can create a second test profile, invite another parent, cancel an invitation, or revoke access. The invited parent can inspect the sender and accept the invitation. The server checks access on each request.
+- **Profile selection.** Only the selected profile syncs. Switching profiles opens its own queue and records. Restarting the app selects the first test profile again.
+- **Revocation.** Removing a parent blocks further server access. Previously downloaded encrypted files remain on that device. Signing out stops sync and preserves pending local changes.
+
+### What happens offline
+
+The [OfflineSync package](Packages/OfflineSync/README.md) supports naps, night sleep, attached awake breaks, and morning wakes. The Debug screen limits automatic uploads to a designated synthetic nap. The [Supabase backend](supabase/README.md) checks the caller’s profile access and the record revision before accepting a change.
+
+1. **Save locally.** The vault writes the observation and its queued operation together. Each account and profile has its own pending changes, last known server versions, and unresolved conflicts.
+2. **Reconnect.** Sign-in, foregrounding, and new writes start a sync. After a successful foreground check, the app checks again in 15 seconds so the other parent’s changes can arrive even with an empty queue. Network failures increase the retry delay from 2 to 60 seconds. Reconnecting can end that wait early.
+3. **Retry safely.** A retry reuses the operation ID and payload. The server recognizes repeated requests. Deletion markers prevent an older device from recreating a deleted record. Backgrounding the app or signing out cancels the automatic task.
+4. **Review conflicts.** A revision conflict pauses automatic retries. The app keeps the local edit across restarts and compares it with the latest server value. Access denial also stops retries.
+
+For example, both parents start with a **30-minute nap**. One changes it to **45 minutes** offline and the other to **60 minutes**. If 45 reaches the server first, the second device presents both values.
+
+| Decision on the second device | Result |
 | --- | --- |
-| **Settings → Developer Preview → Family sharing** | Debug only. Use synthetic accounts to invite a second parent, accept the invitation, add a sample wake, and revoke access. A third parent should have no access throughout. |
-| **Local migration inventory** | A service-level review with no user-facing migration screen. It creates or reuses a stable local baby profile ID and counts sleep records, awake breaks, and morning wakes. Unreadable records, duplicate IDs, or pending wake corrections block review. |
-| **PostgreSQL access prototype** | A separate test suite uses an in-memory PGlite database and simulated identities to check profile access, invitations, and revocation. |
+| Keep 45 minutes | The device adopts the server value without creating another revision. |
+| Send 60 minutes | The server checks the revision again. A successful write advances it once. |
+| The server changed again during review | The device shows the updated comparison before accepting a choice. |
 
-A local profile ID alone cannot prove ownership. Permission to use cloud AI does not authorize backup or synchronization. See the [migration notes](docs/BULUT_GECISI.md) and [data contract](docs/BULUT_VERI_SOZLESMESI.md) in Turkish.
+### Moving existing records
+
+The local migration review assigns a stable baby profile ID and counts sleep sessions, awake breaks, and morning wakes. Duplicate IDs, unreadable records, or an unfinished wake correction block the review. The inventory does not upload history or establish account ownership. Transferring real records requires separate consent and a verified restore path.
 
 ## Getting started
 
@@ -190,6 +226,19 @@ open BabySleepTracker.xcodeproj
 
 Local tracking and deterministic guidance do not require a cloud-provider credential. Optional Debug cloud coaching follows the configuration and consent boundaries in [SECURITY.md](docs/SECURITY.md); provider credentials must not be embedded in the distributed app.
 
+### Optional Supabase setup
+
+Use the `sleepcoach-dev` project and synthetic accounts only. In Xcode, duplicate the **BabySleepTracker** scheme locally, keep it unshared, and add these environment variables under **Run → Arguments**.
+
+| Variable | Value |
+| --- | --- |
+| `SC_SUPABASE_REF` | The 20-character project reference from the project URL, without the protocol or domain. |
+| `SC_SUPABASE_PUBLISHABLE_KEY` | The client publishable key beginning with `sb_publishable_`. |
+
+Keep administrator keys, database credentials, and passwords out of the scheme and repository. Enter the synthetic account password only in the Debug UI.
+
+In **Settings**, use **Supabase · Geliştirme** for a one-time connection check or **Supabase · Kalıcı test oturumu** for persistent sign-in. Open **Test profilleri ve ebeveynler** to select a profile and manage invitations.
+
 ## Testing and continuous integration
 
 The shared [BabySleepTracker scheme](BabySleepTracker.xcodeproj/xcshareddata/xcschemes/BabySleepTracker.xcscheme) includes both XCTest and XCUITest targets. In Xcode, use **Product → Test** or **⌘U** with the selected simulator.
@@ -215,15 +264,14 @@ Substitute an available destination when using another simulator/runtime. Native
 - **Coach** — Compare plans after a wake correction. Check that an unsuccessful settling attempt adds no sleep and that private check-in and settling details stay out of provider prompts.
 - **Storage** — Exercise recovery from failed writes and verify that stale confirmations cannot grant learning eligibility.
 
-### Family access tests
+### Sync and family access checks
 
-With Node.js 24, run the [standalone prototype tests](backend/family/README.md) from the repository root. Each test uses synthetic data. No database server, service account, or API key is required.
-
-```bash
-cd backend/family
-npm ci --ignore-scripts
-npm test
-```
+| Scope | How to check it |
+| --- | --- |
+| Offline queue and transport | Run `swift test` in `Packages/OfflineSync/`. Synthetic responses cover retries and conflicting revisions without a live account. |
+| Database permissions | With Docker available, run `bash supabase/tests/run-local.sh` from the repository root. It creates a temporary PostgreSQL 17 instance with simulated identities. Keep these fixtures out of the hosted SQL editor. |
+| Two-device sharing | Use two foreground simulators with different synthetic parents. Share the second profile, edit a nap offline on both devices, resolve the duration, and compare revisions. Confirm the first profile is unchanged. |
+| Access removal | Revoke the second parent’s access, refresh their profile list, and confirm the server rejects further sync for that profile. |
 
 ### GitHub Actions
 
@@ -244,12 +292,15 @@ Current results are available in [iOS CI](https://github.com/busrayildiiz/SleepC
 1. Connect verified observation quality to live coaching and deliver the first personalized assessment.
 2. Complete pediatric review before activating additional schedule adjustments.
 3. Implement production AI access and Premium purchases with entitlement checks.
-4. Validate account ownership, separate transfer consent, restore behavior, and offline conflicts before enabling family sync.
-5. Verify data protection and recovery on physical devices before beta distribution.
+4. Preserve observation sources and night-to-wake links during transfer. Verify backup and restore before enabling uploads of real records.
+5. Define how revoked access affects offline copies, implement account deletion, and replace full profile downloads with incremental updates.
+6. Verify data protection and recovery on physical devices before beta distribution.
 
 ## Project documentation
 
 - [Security and data handling](docs/SECURITY.md)
+- [OfflineSync and Debug account setup](Packages/OfflineSync/README.md) · Turkish
+- [Supabase schema and access controls](supabase/README.md) · Turkish
 - [CI workflows and validation](docs/CI.md)
 - [Product decisions](docs/PRODUCT_DECISIONS.md)
 - [Architecture map](docs/ARCHITECTURE.md)
