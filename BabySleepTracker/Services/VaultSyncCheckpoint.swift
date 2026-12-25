@@ -132,7 +132,7 @@ struct VaultObservationQueue {
 /// A separate vault for the synthetic test profile. Never opens shared or legacy storage.
 struct DevelopmentVault {
     struct Review: Equatable, Sendable {
-        let account: UUID
+        let scope: Scope
         let revision: Int
         let local: Int
         let server: Int
@@ -143,7 +143,6 @@ struct DevelopmentVault {
         case review(Review), conflict
     }
 
-    private static let profile = UUID(uuidString: "aaaaaaaa-1111-4111-8111-111111111111")!
     private static let record = UUID(uuidString: "81c4abfa-65a7-4337-b151-2fb07a373a7d")!
     private static let start = Date(timeIntervalSinceReferenceDate: 810086400)
     static let durations = [30, 45, 60]
@@ -160,15 +159,15 @@ struct DevelopmentVault {
     private let scope: Scope
     private let store: SecureDataStore
 
-    init(account: UUID, project: String, root: URL? = FileManager.default.urls(
+    init(account: UUID, project: String, profile: TestProfile = .original, root: URL? = FileManager.default.urls(
         for: .applicationSupportDirectory, in: .userDomainMask).first,
          testKeys: (any PrivateVaultKeys)? = nil) throws {
         guard let root, project.range(of: #"^[a-z0-9]{20}\z"#, options: .regularExpression) != nil else {
             throw SecureStorageFailure.unavailable
         }
-        let scope = Scope(account: account, profile: Self.profile)
+        let scope = Scope(account: account, profile: profile.id)
         self.scope = scope
-        let name = "SupabaseTest-v1.\(project).\(account.uuidString).\(Self.profile.uuidString)"
+        let name = "SupabaseTest-v1.\(project).\(account.uuidString).\(profile.id.uuidString)"
         let service = (Bundle.main.bundleIdentifier ?? "SleepCoachAI") + "." + name
         let files = ProtectedVaultFile(directory: root.appendingPathComponent(name, isDirectory: true))
         store = SecureDataStore(files: files, keys: testKeys ?? KeychainVaultKey(service: service),
@@ -183,7 +182,7 @@ struct DevelopmentVault {
             guard let local = Self.minutes(replica.records[Self.record]) else { return .conflict }
             if replica.conflicts.isEmpty { return .queued(minutes: local) }
             guard let version, let server = Self.minutes(version.value) else { return .conflict }
-            return .review(Review(account: scope.account, revision: version.revision, local: local, server: server))
+            return .review(Review(scope: scope, revision: version.revision, local: local, server: server))
         }
         guard let version else { return .empty }
         guard let minutes = Self.minutes(version.value) else { return .conflict }
@@ -213,7 +212,7 @@ struct DevelopmentVault {
     }
 
     func resolve(_ review: Review, keeping choice: Replica.Choice, using transport: any Transport) async throws -> Status {
-        guard review.account == scope.account, try status() == .review(review) else {
+        guard review.scope == scope, try status() == .review(review) else {
             throw SecureStorageFailure.staleOperation
         }
         // Recheck membership and the displayed revision before discarding either edit.
@@ -227,7 +226,7 @@ struct DevelopmentVault {
 
     func synchronize(using transport: any Transport) async throws -> Status {
         var replica = try store.offlineReplica(for: scope)
-        try await replica.sync(using: FixtureTransport(base: transport))
+        try await replica.sync(using: FixtureTransport(base: transport, expected: scope))
         // Both devices may independently enqueue the exact same immutable fixture.
         if replica.conflicts.contains(Self.record),
            let local = Self.minutes(replica.records[Self.record]),
@@ -239,15 +238,16 @@ struct DevelopmentVault {
 
     private struct FixtureTransport: Transport {
         let base: any Transport
+        let expected: Scope
 
         func apply(_ mutation: Mutation, scope: Scope) async throws {
-            guard scope.profile == profile, mutation.recordID == record,
+            guard scope == expected, mutation.recordID == record,
                   DevelopmentVault.minutes(mutation.value) != nil else { throw SyncFailure.invalidChange }
             try await base.apply(mutation, scope: scope)
         }
 
         func snapshot(scope: Scope) async throws -> [UUID: Version] {
-            guard scope.profile == profile else { throw SyncFailure.wrongScope }
+            guard scope == expected else { throw SyncFailure.wrongScope }
             return try await base.snapshot(scope: scope).filter { $0.key == record }
         }
     }
@@ -262,23 +262,32 @@ actor DevelopmentVaultRunner {
     }
     private var busy = false
 
-    func refresh(session: SupabaseSession, project: String) async throws -> DevelopmentVault.Status? {
+    private func vault(account: UUID, project: String, selection: Scope?) throws -> DevelopmentVault {
+        guard let selection else { return try DevelopmentVault(account: account, project: project) }
+        guard selection.account == account,
+              let profile = TestProfile.allCases.first(where: { $0.id == selection.profile }) else {
+            throw SyncFailure.wrongScope
+        }
+        return try DevelopmentVault(account: account, project: project, profile: profile)
+    }
+
+    func refresh(session: SupabaseSession, project: String, selection: Scope?) async throws -> DevelopmentVault.Status? {
         guard !busy else { throw SecureStorageFailure.staleOperation }
         busy = true
         defer { busy = false }
         guard let account = try await session.savedAccount() else { return nil }
         try Task.checkCancellation()
-        let vault = try DevelopmentVault(account: account, project: project)
+        let vault = try vault(account: account, project: project, selection: selection)
         return try await vault.synchronize(using: session)
     }
 
-    func run(_ action: Action, session: SupabaseSession, project: String) async throws -> DevelopmentVault.Status {
+    func run(_ action: Action, session: SupabaseSession, project: String, selection: Scope?) async throws -> DevelopmentVault.Status {
         guard !busy else { throw SecureStorageFailure.staleOperation }
         busy = true
         defer { busy = false }
         guard let account = try await session.savedAccount() else { throw SessionFailure.signedOut }
         try Task.checkCancellation()
-        let vault = try DevelopmentVault(account: account, project: project)
+        let vault = try vault(account: account, project: project, selection: selection)
         switch action {
         case .inspect: return try vault.status()
         case .enqueue: return try vault.enqueue()

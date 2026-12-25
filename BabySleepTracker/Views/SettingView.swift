@@ -887,14 +887,22 @@ private struct SupabaseTestSection: View {
 final class DevelopmentSyncModel: ObservableObject {
     static let shared = DevelopmentSyncModel()
     @Published private(set) var event: VaultAutoSync.Event?
+    @Published private(set) var selection: Scope?
+
+    func chooseProfile(_ scope: Scope) {
+        sync.cancel()
+        selection = scope
+        checkQueue()
+    }
     let session: SupabaseSession?
     let project: String
     private var monitor: NWPathMonitor?
     private var monitorID = UUID()
     private lazy var sync = VaultAutoSync(attempt: { [weak self] in
         guard let self, let session = self.session else { return nil }
-        return try await DevelopmentVaultRunner.shared.refresh(session: session, project: self.project)
+        return try await DevelopmentVaultRunner.shared.refresh(session: session, project: self.project, selection: self.selection)
     }, report: { [weak self] event in
+        if event == .signedOut { self?.selection = nil }
         if self?.event != event { self?.event = event }
     }, pollSeconds: 15)
 
@@ -939,7 +947,141 @@ final class DevelopmentSyncModel: ObservableObject {
 
     func reset() {
         sync.cancel()
+        selection = nil
         event = nil
+    }
+}
+
+@MainActor
+private struct TestFamilySheet: View {
+    let session: SupabaseSession
+    let select: (Scope) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var family: SupabaseSession.Family?
+    @State private var recipient = ""
+    @State private var removal: SupabaseTransport.Member?
+    @State private var busy = false
+    @State private var message = ""
+    @State private var operation: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Test hesabı") {
+                    if let family {
+                        Text("Hesap kimliğin").font(.caption)
+                        Text(family.account.uuidString).textSelection(.enabled).font(.footnote)
+                    }
+                    Button("Listeyi yenile") { refresh() }
+                    if busy { ProgressView() }
+                    if !message.isEmpty { Text(message).font(.footnote) }
+                }
+                if let family {
+                    profiles(family)
+                    if !family.invitations.isEmpty {
+                        Section("Gelen davetler") {
+                            ForEach(family.invitations, id: \.token) { invite in
+                                VStack(alignment: .leading) {
+                                    Text("Gönderen · \(invite.sender.uuidString)").font(.caption)
+                                    Text("Son tarih · \(invite.expires_at)").font(.caption)
+                                    Button("Daveti kabul et") { refresh(.accept(invite.token)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .disabled(busy)
+            .navigationTitle("Test profilleri")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Kapat") { dismiss() }.disabled(busy) }
+            .interactiveDismissDisabled(busy)
+            .alert("Paylaşımı sonlandır?", isPresented: Binding(
+                get: { removal != nil }, set: { if !$0 { removal = nil } }
+            ), presenting: removal) { member in
+                Button("Vazgeç", role: .cancel) {}
+                Button(member.pending ? "Daveti iptal et" : "Erişimi kaldır", role: .destructive) {
+                    refresh(.remove(member.account_id))
+                }
+            } message: { member in
+                Text("İkinci test profili · \(member.account_id.uuidString)")
+            }
+        }
+        .onAppear { refresh() }
+        .onDisappear { operation?.cancel() }
+    }
+
+    @ViewBuilder
+    private func profiles(_ data: SupabaseSession.Family) -> some View {
+        Section("Bu oturumda kullanılacak profil") {
+            ForEach(data.profiles, id: \.id) { row in
+                let original = row.id == TestProfile.original.id
+                Button {
+                    guard let scope = try? data.scope(for: original ? .original : .sharing) else { return }
+                    select(scope)
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(original ? "İlk test profili" : "İkinci test profili")
+                        Spacer()
+                        Text(row.isOwner ? "Sahip" : "Ebeveyn").font(.caption)
+                    }
+                }
+            }
+            if data.profiles.isEmpty { Text("Erişilebilir test profili yok.") }
+        }
+        if let second = data.profiles.first(where: { $0.id == TestProfile.sharing.id }) {
+            if second.isOwner {
+                Section("İkinci test profilini paylaş") {
+                    TextField("Diğer test hesabının UUID’si", text: $recipient)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    let id = UUID(uuidString: recipient.trimmingCharacters(in: .whitespacesAndNewlines))
+                    Button("Ebeveyni davet et") {
+                        if let id { refresh(.invite(id)) }
+                    }
+                    .disabled(id == nil || id == data.account || data.members.contains { $0.account_id == id })
+                    ForEach(data.members, id: \.account_id) { member in
+                        VStack(alignment: .leading) {
+                            Text(member.account_id.uuidString).font(.caption)
+                            Button(member.pending ? "Daveti iptal et" : "Erişimi kaldır", role: .destructive) {
+                                removal = member
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Section("Yalnızca profil sahibi için") {
+                Button("İkinci test profilini oluştur") { refresh(.create) }
+                Text("Diğer ebeveyn davet beklemeli. Gerçek kullanıcı bilgisi girmeyin.").font(.caption)
+            }
+        }
+    }
+
+    private func refresh(_ action: SupabaseSession.FamilyAction? = nil) {
+        guard !busy else { return }
+        busy = true
+        message = ""
+        let account = family?.account
+        family = nil
+        operation = Task { @MainActor in
+            defer { busy = false }
+            do {
+                if let action {
+                    guard let account else { throw SessionFailure.signedOut }
+                    try await session.updateFamily(action, account: account)
+                    recipient = ""
+                }
+                let result = try await session.family()
+                try Task.checkCancellation()
+                family = result
+                if action != nil { message = "İşlem tamamlandı." }
+            } catch SyncFailure.forbidden {
+                message = "Yetki yok veya davet geçersiz. Listeyi yenile."
+            } catch {
+                message = "Sonuç doğrulanamadı. Oturumu kontrol edip listeyi yenile."
+            }
+        }
     }
 }
 
@@ -953,6 +1095,7 @@ private struct PersistentSessionSection: View {
     @Environment(\.scenePhase) private var phase
     @State private var account = DevelopmentCheck.Account.mother
     @State private var password = ""
+    @State private var showFamily = false
     @State private var minutes = 45
     @State private var saved = false
     @State private var busy = false
@@ -965,7 +1108,10 @@ private struct PersistentSessionSection: View {
                     Text("Bu cihazda kayıtlı bir test oturumu var.")
                     Button("Oturumu doğrula") { run(.check) }
                     Divider()
-                    Text("Şifreli test kasası").font(.headline)
+                    Button("Test profilleri ve ebeveynler") { showFamily = true }
+                    Text(automatic.selection?.profile == TestProfile.sharing.id
+                         ? "İkinci test profili · Şifreli test kasası" : "İlk test profili · Şifreli test kasası")
+                        .font(.headline)
                     Text("Uygulama ön plandayken bekleyen kayıt gönderilir. Diğer ebeveynin değişiklikleri 15 saniyede bir kontrol edilir.")
                         .font(.footnote)
                     if let event = automatic.event {
@@ -973,26 +1119,9 @@ private struct PersistentSessionSection: View {
                             .font(.footnote.weight(.semibold))
                             .accessibilityIdentifier("supabase.automaticResult")
                     }
-                    Button("Kasa durumunu göster") { run(.vault(.inspect)) }
-                    if case .review(let review)? = automatic.event {
-                        Button("Sunucudaki \(review.server) dakikayı koru") {
-                            run(.vault(.resolve(review, .server)))
-                        }
-                        Button("Bu cihazdaki \(review.local) dakikayı gönder") {
-                            run(.vault(.resolve(review, .local)))
-                        }
-                    } else {
-                        Button("30 dk uykuyu kuyruğa ekle") { run(.vault(.enqueue)) }
-                        Button("Aynı kaydı tekrar kuyruğa al") { run(.vault(.repeatFixture)) }
-                        Picker("Test uykusu", selection: $minutes) {
-                            ForEach(DevelopmentVault.durations, id: \.self) { value in
-                                Text("\(value) dk").tag(value)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        Button("Süreyi \(minutes) dk olarak kuyruğa al") { run(.vault(.edit(minutes))) }
+                    if automatic.event != .denied {
+                        vaultControls
                     }
-                    Button("Test kaydını eşitle") { run(.vault(.synchronize)) }
                     Divider()
                     Button("Çıkış yap", role: .destructive) { run(.logout) }
                 } else {
@@ -1014,11 +1143,20 @@ private struct PersistentSessionSection: View {
             }
             .disabled(busy)
         }
+        .sheet(isPresented: $showFamily) {
+            if let session = automatic.session {
+                TestFamilySheet(session: session) { scope in
+                    message = ""
+                    automatic.chooseProfile(scope)
+                }
+            }
+        }
         .onChange(of: automatic.event) { event in
             guard let event else { return }
             if case .waiting = event { return }
             if event == .signedOut {
                 saved = false
+                showFamily = false
                 message = automaticResult(event)
             } else {
                 message = ""
@@ -1036,6 +1174,30 @@ private struct PersistentSessionSection: View {
             await restore(session)
         }
         .onDisappear { operation?.cancel(); password = "" }
+    }
+
+    @ViewBuilder
+    private var vaultControls: some View {
+        Button("Kasa durumunu göster") { run(.vault(.inspect)) }
+        if case .review(let review)? = automatic.event {
+            Button("Sunucudaki \(review.server) dakikayı koru") {
+                run(.vault(.resolve(review, .server)))
+            }
+            Button("Bu cihazdaki \(review.local) dakikayı gönder") {
+                run(.vault(.resolve(review, .local)))
+            }
+        } else {
+            Button("30 dk uykuyu kuyruğa ekle") { run(.vault(.enqueue)) }
+            Button("Aynı kaydı tekrar kuyruğa al") { run(.vault(.repeatFixture)) }
+            Picker("Test uykusu", selection: $minutes) {
+                ForEach(DevelopmentVault.durations, id: \.self) { value in
+                    Text("\(value) dk").tag(value)
+                }
+            }
+            .pickerStyle(.segmented)
+            Button("Süreyi \(minutes) dk olarak kuyruğa al") { run(.vault(.edit(minutes))) }
+        }
+        Button("Test kaydını eşitle") { run(.vault(.synchronize)) }
     }
 
     private func automaticResult(_ event: VaultAutoSync.Event) -> String {
@@ -1070,7 +1232,8 @@ private struct PersistentSessionSection: View {
                 switch action {
                 case .vault(let command):
                     let project = automatic.project
-                    let status = try await DevelopmentVaultRunner.shared.run(command, session: session, project: project)
+                    let status = try await DevelopmentVaultRunner.shared.run(
+                        command, session: session, project: project, selection: automatic.selection)
                     try Task.checkCancellation()
                     if case .resolve = command {
                         automatic.checkQueue()

@@ -184,3 +184,48 @@ public final class SupabaseTransport: Transport, Sendable {
         }
     }
 }
+
+#if DEBUG
+extension SupabaseTransport {
+    public struct Invitation: Decodable, Sendable {
+        public let token: UUID
+        public let sender: UUID
+        public let expires_at: String
+    }
+
+    public struct Member: Decodable, Sendable {
+        public let account_id: UUID
+        public let pending: Bool
+    }
+
+    func createProfile(_ id: UUID) async throws -> UUID {
+        let created: UUID = try await api.post("/rest/v1/rpc/sc_create_profile", ["p_profile": id], token: token)
+        guard created == id else { throw SyncFailure.wrongScope }
+        return created
+    }
+
+    func members(_ id: UUID) async throws -> [Member] {
+        try await api.post("/rest/v1/rpc/sc_members", ["p_profile": id], token: token)
+    }
+
+    func invite(_ id: UUID, recipient: UUID) async throws -> UUID {
+        guard recipient != account else { throw SyncFailure.invalidChange }
+        return try await api.post("/rest/v1/rpc/sc_invite",
+                                  ["p_profile": id, "p_recipient": recipient], token: token)
+    }
+
+    func invitations() async throws -> [Invitation] {
+        try await api.post("/rest/v1/rpc/sc_invitations", [String: String](), token: token)
+    }
+
+    func accept(_ invitation: UUID) async throws -> UUID {
+        try await api.post("/rest/v1/rpc/sc_accept", ["p_token": invitation], token: token)
+    }
+
+    func removeParent(_ id: UUID, parent: UUID) async throws {
+        guard parent != account else { throw SyncFailure.invalidChange }
+        _ = try await api.request("/rest/v1/rpc/sc_remove_parent",
+                                  ["p_profile": id, "p_account": parent], token: token)
+    }
+}
+#endif

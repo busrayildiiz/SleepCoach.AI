@@ -158,3 +158,55 @@ public actor SupabaseSession: Transport {
         try await perform(scope.account) { try await $0.apply(mutation, scope: scope) }
     }
 }
+
+#if DEBUG
+/// Only the second synthetic profile can be created or shared from the test panel.
+public enum TestProfile: String, CaseIterable, Sendable {
+    case original = "aaaaaaaa-1111-4111-8111-111111111111"
+    case sharing = "ba004502-774e-42a3-8635-f6afe290dfa9"
+
+    public var id: UUID { UUID(uuidString: rawValue)! }
+}
+
+extension SupabaseSession {
+    public struct Family: Sendable {
+        public let account: UUID
+        public let profiles: [SupabaseTransport.Profile]
+        public let invitations: [SupabaseTransport.Invitation]
+        public let members: [SupabaseTransport.Member]
+
+        public func scope(for profile: TestProfile) throws -> Scope {
+            guard profiles.contains(where: { $0.id == profile.id }) else { throw SyncFailure.forbidden }
+            return Scope(account: account, profile: profile.id)
+        }
+    }
+
+    public enum FamilyAction: Sendable {
+        case create
+        case invite(UUID)
+        case accept(UUID)
+        case remove(UUID)
+    }
+
+    public func family() async throws -> Family {
+        guard let account = try savedAccount() else { throw SessionFailure.signedOut }
+        let profiles = try await perform(account) { try await $0.profiles() }
+            .filter { row in TestProfile.allCases.contains { $0.id == row.id } }
+        let invitations = try await perform(account) { try await $0.invitations() }
+        let id = TestProfile.sharing.id
+        let owner = profiles.contains { $0.id == id && $0.isOwner }
+        let members = owner ? try await perform(account) { try await $0.members(id) } : []
+        return Family(account: account, profiles: profiles, invitations: invitations, members: members)
+    }
+
+    public func updateFamily(_ action: FamilyAction, account: UUID) async throws {
+        let id = TestProfile.sharing.id
+        switch action {
+        case .create: _ = try await perform(account) { try await $0.createProfile(id) }
+        case .invite(let user): _ = try await perform(account) { try await $0.invite(id, recipient: user) }
+        case .accept(let token): _ = try await perform(account) { try await $0.accept(token) }
+        case .remove(let user): try await perform(account) { try await $0.removeParent(id, parent: user) }
+        }
+    }
+}
+#endif

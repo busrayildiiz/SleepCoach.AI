@@ -412,7 +412,7 @@ extension VaultSyncCheckpointTests {
         let first = try await mother.synchronize(using: server)
         XCTAssertEqual(first, .confirmed(revision: 2, minutes: 45))
         let second = try await father.synchronize(using: server)
-        let review = DevelopmentVault.Review(account: scope.account, revision: 2, local: 60, server: 45)
+        let review = DevelopmentVault.Review(scope: Scope(account: scope.account, profile: TestProfile.original.id), revision: 2, local: 60, server: 45)
         XCTAssertEqual(second, .review(review))
         let reopened = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
         XCTAssertEqual(try reopened.status(), .review(review))
@@ -443,7 +443,7 @@ extension VaultSyncCheckpointTests {
         _ = try mother.repeatFixture(minutes: 30)
         _ = try await mother.synchronize(using: server)
         let result = try await father.resolve(review, keeping: .local, using: server)
-        XCTAssertEqual(result, .review(.init(account: scope.account, revision: 3, local: 60, server: 30)))
+        XCTAssertEqual(result, .review(.init(scope: Scope(account: scope.account, profile: TestProfile.original.id), revision: 3, local: 60, server: 30)))
         do {
             _ = try await father.resolve(review, keeping: .server, using: server)
             XCTFail("Stale choice discarded local edit")
@@ -461,6 +461,25 @@ extension VaultSyncCheckpointTests {
         XCTAssertEqual(try father.repeatFixture(minutes: 45), .conflict)
         let count = await server.appliedIDs.count
         XCTAssertEqual(count, 2)
+    }
+
+    func testTwoProfilesOnOneAccountHaveIndependentEncryptedQueues() async throws {
+        let project = "abcdefghijklmnopqrst"
+        let sharedKeys = SyntheticKeys()
+        let original = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        let second = try DevelopmentVault(account: scope.account, project: project, profile: .sharing,
+                                          root: directory, testKeys: sharedKeys)
+        XCTAssertEqual(try original.enqueue(), .queued(minutes: 30))
+        XCTAssertEqual(try second.status(), .empty)
+        let server = SyntheticTransport()
+        await server.connect()
+        _ = try second.enqueue()
+        _ = try await second.synchronize(using: server)
+        _ = try second.repeatFixture(minutes: 45)
+        let reopened = try DevelopmentVault(account: scope.account, project: project, profile: .sharing,
+                                            root: directory, testKeys: sharedKeys)
+        XCTAssertEqual(try reopened.status(), .queued(minutes: 45))
+        XCTAssertEqual(try original.status(), .queued(minutes: 30))
     }
 
     func testDevelopmentVaultSameFixtureConflictDoesNotOverwriteServer() async throws {

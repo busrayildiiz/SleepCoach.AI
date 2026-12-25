@@ -140,3 +140,71 @@ final class SupabaseSessionTests: XCTestCase {
     }
     #endif
 }
+
+#if DEBUG
+extension SupabaseSessionTests {
+    func testOwnerFamilyRPCsBindProfileAndRecipient() async throws {
+        let profile = TestProfile.sharing.id
+        let other = UUID(), invite = UUID()
+        let stub = Stub([token("owner", 900), (200, "\"\(profile)\""),
+            (200, "\"\(invite)\""),
+            (200, #"[{"profile_id":"\#(profile)","is_owner":true},{"profile_id":"\#(UUID())","is_owner":true}]"#),
+            (200, "[]"), (200, #"[{"account_id":"\#(other)","pending":true}]"#), (204, "")])
+        let session = try manager(stub)
+        try await session.signIn(email: "anne@example.com", password: "fixture")
+        try await session.updateFamily(.create, account: id)
+        try await session.updateFamily(.invite(other), account: id)
+        let family = try await session.family()
+        XCTAssertEqual(family.profiles.count, 1)
+        XCTAssertEqual(try family.scope(for: .sharing), Scope(account: id, profile: profile))
+        XCTAssertThrowsError(try family.scope(for: .original))
+        XCTAssertEqual(family.members.first?.account_id, other)
+        XCTAssertEqual(family.members.first?.pending, true)
+        try await session.updateFamily(.remove(other), account: id)
+        let calls = await stub.requests
+        XCTAssertEqual(calls.dropFirst().map { $0.url?.lastPathComponent },
+                       ["sc_create_profile", "sc_invite", "sc_profiles", "sc_invitations", "sc_members", "sc_remove_parent"])
+        for index in [1, 2, 5, 6] {
+            let payload = try JSONDecoder().decode([String: UUID].self, from: XCTUnwrap(calls[index].httpBody))
+            XCTAssertEqual(payload["p_profile"], profile)
+            if index == 2 { XCTAssertEqual(payload["p_recipient"], other) }
+            if index == 6 { XCTAssertEqual(payload["p_account"], other) }
+        }
+    }
+
+    func testInvitationAcceptanceAndRevocation() async throws {
+        let profile = TestProfile.sharing.id
+        let sender = UUID(), invitation = UUID()
+        let stub = Stub([token("parent", 900), (200, "[]"),
+            (200, #"[{"sender":"\#(sender)","token":"\#(invitation)","expires_at":"2030-01-01T00:00:00Z"}]"#),
+            (200, "\"\(profile)\""), (200, #"[{"profile_id":"\#(profile)","is_owner":false}]"#),
+            (200, "[]"), (200, "[]"), (200, "[]")])
+        let session = try manager(stub)
+        try await session.signIn(email: "baba@example.com", password: "fixture")
+        let before = try await session.family()
+        XCTAssertThrowsError(try before.scope(for: .sharing))
+        let incoming = try XCTUnwrap(before.invitations.first)
+        XCTAssertEqual(incoming.sender, sender)
+        try await session.updateFamily(.accept(incoming.token), account: id)
+        let joined = try await session.family()
+        XCTAssertEqual(try joined.scope(for: .sharing).profile, profile)
+        let revoked = try await session.family()
+        XCTAssertThrowsError(try revoked.scope(for: .sharing))
+        let calls = await stub.requests
+        XCTAssertFalse(calls.contains { $0.url?.lastPathComponent == "sc_members" })
+        let body = try JSONDecoder().decode([String: UUID].self, from: XCTUnwrap(calls[3].httpBody))
+        XCTAssertEqual(body, ["p_token": invitation])
+    }
+
+    func testWrongAccountAndSelfInviteDoNotMakeRequests() async throws {
+        let stub = Stub([token("parent", 900), (403, #"{"code":"42501"}"#)])
+        let session = try manager(stub)
+        try await session.signIn(email: "baba@example.com", password: "fixture")
+        do { try await session.updateFamily(.create, account: UUID()); XCTFail() } catch SyncFailure.wrongScope {}
+        do { try await session.updateFamily(.invite(id), account: id); XCTFail() } catch SyncFailure.invalidChange {}
+        do { try await session.updateFamily(.remove(UUID()), account: id); XCTFail() } catch SyncFailure.forbidden {}
+        let calls = await stub.requests
+        XCTAssertEqual(calls.count, 2)
+    }
+}
+#endif
