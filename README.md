@@ -1,12 +1,12 @@
 # SleepCoach.AI
 
-**A native SwiftUI baby sleep tracker with a rule-based coaching architecture.**
+**An iOS app for recording baby sleep and understanding why the next nap or bedtime estimate changed.**
 
-SleepCoach.AI brings together sleep logging, daily guidance, and historical review in a calm interface for parents. Its engineering focus is the reliability of the information behind each recommendation: the domain model distinguishes recorded events, parent-confirmed coverage, routine assumptions, and missing data.
+Parents can start a nap from Home, fill in a missing night from History, and see how a corrected morning wake affects the rest of the day. SwiftUI presents the same underlying sleep records across Home, History, and AI Coach. The app calculates guidance on the device and keeps a local history of the observations and rules behind each plan.
 
-The app is in active development. Sleep tracking, evidence-review workflows, encrypted local storage, and the learning-eligibility foundation are implemented. Verified eligibility is not yet connected to the complete personalized coaching flow. Production cloud AI and subscription purchase support remain planned work.
+**Development status.** Recording, review, and rule-based coaching work with a local profile. Direct Gemini requests and the sample family sharing demo are limited to Debug builds. Production accounts, cloud sync, and Premium purchases are still in development. Sleep estimates are for planning and do not replace pediatric advice.
 
-[Getting started](#getting-started) · [Architecture](#architecture) · [Personalization status](#personalization-status) · [Testing](#testing-and-continuous-integration)
+[Parent workflows](#recording-and-review) · [Plan explanations](#understanding-a-plan-change) · [Privacy](#privacy-and-local-storage) · [Setup](#getting-started) · [Testing](#testing-and-continuous-integration)
 
 ## Interface previews
 
@@ -17,18 +17,44 @@ The app is in active development. Sleep tracking, evidence-review workflows, enc
 
 These previews show an earlier development build. Recording and review interfaces continue to evolve.
 
-## Current capabilities
+## Recording and review
 
-- **Sleep and wake recording:** log naps, night sleep, morning wake times, and awake intervals within a sleep session. Keep a session ongoing until its end is recorded.
-- **Daily guidance:** view the current sleep state, a compact plan, bedtime guidance, and sleep summaries on the Home dashboard.
-- **History and corrections:** inspect past records, edit sleep information, and recover missing or incorrect historical morning wake observations.
-- **Daytime coverage review:** inspect a day's naps, add or correct records, explicitly confirm coverage—including a day with no naps—and withdraw an earlier answer.
-- **Consistent night completion:** use an observed night-sleep end as the corresponding morning wake information through the recording workflow.
-- **Local profiles and storage:** create a local parent/baby profile, keep private data in an encrypted vault, and delete local data from Settings.
+| Screen | What parents can do |
+| --- | --- |
+| **Home** | Check the current sleep state and today’s plan. Select an awake interval before, between, or after naps to add a missed nap. The app checks the neighboring records again when saving. |
+| **History** | Switch between day, week, and month views. Follow a running nap on the daily timeline or compare recorded days with local Coach guidance. The Add sheet offers naps and shows morning wake and night sleep options when those records are missing. |
+| **Day Detail** | Inspect sleep sessions, review awake breaks and net sleep, and add or correct a morning wake for the selected date. |
+| **Daytime Review** | Correct naps, confirm that the list is complete, explicitly confirm a day with no naps, or withdraw an earlier answer. |
+| **AI Coach** | Review the current recommendation, sleep cues, recording coverage, and the timing assumptions behind an estimate. |
 
-The recording, historical-wake, and coverage-review flows are implemented in the [recording workflow](BabySleepTracker/Services/SleepRecordingFlow.swift), [wake workflow](BabySleepTracker/Services/SleepWakeTimeWorkflow.swift), and [daytime review model](BabySleepTracker/ViewModels/DaytimeCoverageReviewModel.swift).
+### Recording a night across midnight
 
-## Engineering highlights
+1. Open **Record Night Sleep** from Home or History. For a past night, select the date the sleep started and confirm the times you observed.
+2. Choose **Still Sleeping** if the end is unknown. This clears the previous time confirmation and hides the morning wake option. Confirm the observed start before saving.
+3. When completing the night, keep the original start and record the observed end. Review any awake breaks and use the end as the morning wake when appropriate.
+4. To fill in a missing wake later, open the historical date, choose the time, and select **I observed this morning wake**. Changing the time requires a fresh confirmation. Resolve duplicate wake entries before confirming.
+
+For example, a night from 21:00 to 06:30 with a 20-minute awake break at 02:00 contributes **9 h 10 min** to the Sleep Day on which it started. During the night, at 03:00, History shows **2 h 40 min** of net sleep since midnight and links back to the original session. That view does not create a second night.
+
+### Tracking time to fall asleep
+
+Settling is optional. Select **Start settling** to time an attempt and **Baby fell asleep** when sleep begins, or enter the number of minutes manually. An attempt can end while the baby is still awake. A retry stays separate, so time spent trying to settle does not inflate sleep totals. Coach excludes overlapping attempts from its summary and directs parents to History for review.
+
+### Adding context to a day
+
+Today’s History overview includes an optional seven-question check-in covering settling, feeding, closeness, new skills, routine, waking during naps, and the last nap. Parents can skip questions, review answers, edit them later, or delete the check-in. Answers provide local context for Coach. They cannot create a sleep session, add an awake break, or confirm recording coverage.
+
+## Understanding a plan change
+
+Suppose a parent corrects a morning wake from **06:30 to 07:00**. The saved summary highlights 07:00 and retains 06:30 for comparison. Expand the summary to review related changes, including a linked night end when applicable. Home, Day Detail, History, and Daytime Review use the same summary.
+
+The app recalculates the forecast from the corrected observations. In History and AI Coach, a saved plan comparison can show which wake or nap anchored the estimate, which check-in answers contributed context, and which rule determined the result. A 30-minute correction does not guarantee a 30-minute shift. A nap limit or the end of the usual nap window can also affect the plan.
+
+For the 15–18 month single-nap profile, Coach can explain why a first nap falls outside the usual window when a wake was recorded and no nap is logged. A missing record alone cannot establish that the baby skipped a nap. Automatic schedule adjustments based on settling patterns and clinical rescue-nap advice remain disabled pending [pediatric review](docs/PEDIATRIST_SORULARI.md).
+
+See the [recording flow](BabySleepTracker/Services/SleepRecordingFlow.swift), [wake corrections](BabySleepTracker/Services/SleepWakeTimeWorkflow.swift), [daily check-in](BabySleepTracker/Services/DailySleepCheckIn.swift), and [plan comparison logic](BabySleepTracker/Services/PlanExplanation.swift).
+
+## How guidance works
 
 ### Sleep accounting with explicit boundaries
 
@@ -90,6 +116,8 @@ flowchart TD
     Store --> Evidence["Observation evidence"]
     Accounting --> Coach["Coach orchestrator"]
     Coach --> Rules["Rule and pattern agents"]
+    Coach --> Explanation["Local plan comparisons"]
+    Explanation --> Review["History and AI Coach"]
     Coach --> LLM["LLM interpretation — Debug only"]
     Rules --> State["Home and Coach presentation state"]
     LLM --> State
@@ -112,15 +140,27 @@ Solid lines summarize current runtime responsibilities. Dotted connections show 
 
 ## Privacy and local storage
 
-Personal profiles, sleep records, observation metadata, recovery information, and cached coaching use an authenticated **AES-GCM encrypted vault** with its key stored in **Keychain**. Vault writes are atomic, and the iOS storage implementation requests Complete file protection.
+Personal profiles, sleep records, observation metadata, recovery information, check-ins, settling observations, plan comparisons, and cached coaching use an authenticated **AES-GCM encrypted vault** with its key stored in **Keychain**. Vault writes are atomic, and the iOS storage implementation requests Complete file protection.
 
 - Locked, unreadable, or corrupt storage is surfaced as unavailable rather than replaced with an empty history.
-- Cloud sharing requires explicit, revocable permission in supported development builds. Revocation also prevents an older in-flight result from repopulating private coaching state.
-- Cloud prompts omit direct identifiers such as names, exact birth dates, and photos; the remaining sleep information is still treated as personal data.
+- Sending data to Gemini requires explicit, revocable permission in supported development builds. Revocation also prevents an older in-flight result from repopulating private coaching state.
+- Cloud prompts omit direct identifiers such as names, exact birth dates, and photos. Check-in answers and settling details stay on the device. The remaining sleep information is still treated as personal data.
 - Settings provides a confirmed local-data deletion flow and an explanation of actual data use.
 - Onboarding creates a **local profile**. Remote authentication and cloud synchronization are not implemented.
 
 Hardware-specific file protection, lock/unlock behavior, and encrypted backup restoration require physical-device verification before distribution. See [security and data handling](docs/SECURITY.md) for the implementation boundaries and outstanding release checks.
+
+### Family sharing and migration previews
+
+Three development tools explore how a family could share records. They run independently. None connects the app to a production account or uploads the local vault.
+
+| Tool | Scope |
+| --- | --- |
+| **Settings → Developer Preview → Family sharing** | Debug only. Use synthetic accounts to invite a second parent, accept the invitation, add a sample wake, and revoke access. A third parent should have no access throughout. |
+| **Local migration inventory** | A service-level review with no user-facing migration screen. It creates or reuses a stable local baby profile ID and counts sleep records, awake breaks, and morning wakes. Unreadable records, duplicate IDs, or pending wake corrections block review. |
+| **PostgreSQL access prototype** | A separate test suite uses an in-memory PGlite database and simulated identities to check profile access, invitations, and revocation. |
+
+A local profile ID alone cannot prove ownership. Permission to use cloud AI does not authorize backup or synchronization. See the [migration notes](docs/BULUT_GECISI.md) and [data contract](docs/BULUT_VERI_SOZLESMESI.md) in Turkish.
 
 ## Getting started
 
@@ -146,6 +186,7 @@ open BabySleepTracker.xcodeproj
 1. Allow Xcode to resolve the Swift packages.
 2. Select the **BabySleepTracker** scheme and an installed iOS simulator.
 3. Run the app and create a local profile.
+4. To try the correction flow, record a completed night with a morning wake. Open the wake date in History, correct the time, and confirm the observation. Check the saved summary and reopen the linked night to verify its end.
 
 Local tracking and deterministic guidance do not require a cloud-provider credential. Optional Debug cloud coaching follows the configuration and consent boundaries in [SECURITY.md](docs/SECURITY.md); provider credentials must not be embedded in the distributed app.
 
@@ -167,26 +208,44 @@ xcodebuild test \
 
 Substitute an available destination when using another simulator/runtime. Native app and simulator tests require macOS and Xcode.
 
-Regression coverage includes accounting across midnight, awake intervals, unresolved sessions, morning-wake synchronization, evidence invalidation, historical corrections, storage failures, privacy permissions, and important recording/review interactions.
+### What to verify
 
-The CI workflow provides:
+- **Recording** — Switch a past night to Still Sleeping and check that confirmation resets. Cancel and verify that no record was added.
+- **History** — Check a running nap against Home, review a night across midnight, and verify that an awake break is subtracted once.
+- **Coach** — Compare plans after a wake correction. Check that an unsuccessful settling attempt adds no sleep and that private check-in and settling details stay out of provider prompts.
+- **Storage** — Exercise recovery from failed writes and verify that stale confirmations cannot grant learning eligibility.
 
-- **Draft feedback:** app-hosted XCTest on the standard simulator. Passing this tier does not satisfy the merge gate.
-- **Full validation:** the shared scheme on standard and compact simulators for ready PRs, main updates, and configured merge/release/manual events.
-- **Explicit UI checkpoints:** native UI evidence during draft iteration, bound to the selected PR revision.
-- **Reviewable artifacts:** result bundles, logs, summaries, and screenshots for UI/full validation.
-- **CodeQL:** analysis of Swift, GitHub Actions, Python, and JavaScript/TypeScript.
+### Family access tests
+
+With Node.js 24, run the [standalone prototype tests](backend/family/README.md) from the repository root. Each test uses synthetic data. No database server, service account, or API key is required.
+
+```bash
+cd backend/family
+npm ci --ignore-scripts
+npm test
+```
+
+### GitHub Actions
+
+| Trigger | Native validation |
+| --- | --- |
+| Draft PR update | App-hosted XCTest on iPhone 16 Pro. Developers can request a separate UI checkpoint for the selected revision. Draft checks alone cannot approve a merge. |
+| Ready PR update | Full shared scheme with coverage on both devices. A failed device job can cancel its sibling. |
+| Merge queue, push to main, version tag, or manual run | Full validation on both devices. |
+
+Each simulator has its own repository-wide queue on macOS 15 ARM. The standard and compact jobs can run concurrently, with one active job per device. Swift CodeQL runs in a separate queue on `macos-15-intel`. Newer updates cancel superseded runs for the same PR or main push within a workflow.
+
+Merge validation requires both simulator passes and CodeQL. CodeQL covers Swift, GitHub Actions, Python, and JavaScript/TypeScript. Review the job summaries, logs, result bundles, and UI screenshots when diagnosing a failure.
 
 Current results are available in [iOS CI](https://github.com/busrayildiiz/SleepCoach.AI/actions/workflows/ios-ci.yml) and [CodeQL](https://github.com/busrayildiiz/SleepCoach.AI/actions/workflows/codeql.yml). See the [workflow configuration](.github/workflows/ios-ci.yml), [reusable native runner](.github/workflows/ios-test.yml), and [CI guide](docs/CI.md) for routing, gates, and evidence access.
 
 ## Next milestones
 
-1. Complete the Home/History review experience and integrate the trusted evidence provider with learning eligibility.
-2. Deliver the first personalized assessment and connect verified eligibility to the relevant coaching and prediction decisions.
-3. Implement the production AI service and Premium purchase/entitlement lifecycle.
-4. Validate the complete parent journey through interface refinement, physical-device checks, and a focused beta before App Store preparation.
-
-Cloud synchronization, expanded reporting, and broader longitudinal analytics remain future product work.
+1. Connect verified observation quality to live coaching and deliver the first personalized assessment.
+2. Complete pediatric review before activating additional schedule adjustments.
+3. Implement production AI access and Premium purchases with entitlement checks.
+4. Validate account ownership, separate transfer consent, restore behavior, and offline conflicts before enabling family sync.
+5. Verify data protection and recovery on physical devices before beta distribution.
 
 ## Project documentation
 
