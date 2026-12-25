@@ -131,13 +131,31 @@ struct VaultObservationQueue {
 #if DEBUG
 /// A separate vault for the synthetic test profile. Never opens shared or legacy storage.
 struct DevelopmentVault {
-    enum Status: Equatable { case empty, queued, confirmed(revision: Int), conflict }
+    struct Review: Equatable, Sendable {
+        let account: UUID
+        let revision: Int
+        let local: Int
+        let server: Int
+    }
+
+    enum Status: Equatable {
+        case empty, queued(minutes: Int), confirmed(revision: Int, minutes: Int = 30)
+        case review(Review), conflict
+    }
 
     private static let profile = UUID(uuidString: "aaaaaaaa-1111-4111-8111-111111111111")!
     private static let record = UUID(uuidString: "81c4abfa-65a7-4337-b151-2fb07a373a7d")!
     private static let start = Date(timeIntervalSinceReferenceDate: 810086400)
-    private static let nap = OfflineSync.Observation(kind: .nap, time: start, duration: 30,
-        endDate: start.addingTimeInterval(1800), createdAt: start, isOngoing: false)
+    static let durations = [30, 45, 60]
+
+    private static func fixture(_ minutes: Int) -> OfflineSync.Observation {
+        .init(kind: .nap, time: start, duration: minutes,
+              endDate: start.addingTimeInterval(Double(minutes * 60)), createdAt: start, isOngoing: false)
+    }
+
+    private static func minutes(_ value: OfflineSync.Observation?) -> Int? {
+        durations.first { fixture($0) == value }
+    }
 
     private let scope: Scope
     private let store: SecureDataStore
@@ -160,10 +178,16 @@ struct DevelopmentVault {
 
     func status() throws -> Status {
         let replica = try store.offlineReplica(for: scope)
-        if !replica.conflicts.isEmpty { return .conflict }
-        if replica.pendingCount > 0 { return .queued }
-        guard let version = replica.serverVersions[Self.record] else { return .empty }
-        return version.value == Self.nap ? .confirmed(revision: version.revision) : .conflict
+        let version = replica.serverVersions[Self.record]
+        if replica.pendingCount > 0 {
+            guard let local = Self.minutes(replica.records[Self.record]) else { return .conflict }
+            if replica.conflicts.isEmpty { return .queued(minutes: local) }
+            guard let version, let server = Self.minutes(version.value) else { return .conflict }
+            return .review(Review(account: scope.account, revision: version.revision, local: local, server: server))
+        }
+        guard let version else { return .empty }
+        guard let minutes = Self.minutes(version.value) else { return .conflict }
+        return .confirmed(revision: version.revision, minutes: minutes)
     }
 
     func enqueue() throws -> Status {
@@ -174,18 +198,31 @@ struct DevelopmentVault {
         // Stage through the vault queue without publishing dashboard recording notifications.
         guard store.object(forKey: "sleepRecords") == nil else { throw SecureStorageFailure.corruptData }
         try store.write(["sleepRecords": try JSONEncoder().encode([nap])])
-        guard try status() == .queued else { throw SecureStorageFailure.writeFailed }
-        return .queued
+        guard try status() == .queued(minutes: 30) else { throw SecureStorageFailure.writeFailed }
+        return .queued(minutes: 30)
     }
 
-    /// Explicitly repeat the test after the original fixture was already confirmed.
-    /// Keep the record ID and content, and use optimistic concurrency for the new operation.
-    func repeatFixture() throws -> Status {
+    func repeatFixture(minutes: Int? = nil) throws -> Status {
         let current = try status()
-        guard case .confirmed = current else { return current }
+        guard case .confirmed(_, let existing) = current else { return current }
+        let duration = minutes ?? existing
+        guard Self.durations.contains(duration) else { throw SyncFailure.invalidChange }
         var replica = try store.offlineReplica(for: scope)
-        try replica.write(Self.nap, id: Self.record)
-        return .queued
+        try replica.write(Self.fixture(duration), id: Self.record)
+        return try status()
+    }
+
+    func resolve(_ review: Review, keeping choice: Replica.Choice, using transport: any Transport) async throws -> Status {
+        guard review.account == scope.account, try status() == .review(review) else {
+            throw SecureStorageFailure.staleOperation
+        }
+        // Recheck membership and the displayed revision before discarding either edit.
+        let current = try await synchronize(using: transport)
+        guard current == .review(review) else { return current }
+        try Task.checkCancellation()
+        var replica = try store.offlineReplica(for: scope)
+        try replica.resolve(Self.record, keeping: choice)
+        return try status()
     }
 
     func synchronize(using transport: any Transport) async throws -> Status {
@@ -193,8 +230,8 @@ struct DevelopmentVault {
         try await replica.sync(using: FixtureTransport(base: transport))
         // Both devices may independently enqueue the exact same immutable fixture.
         if replica.conflicts.contains(Self.record),
-           replica.serverVersions[Self.record]?.value == Self.nap,
-           replica.records[Self.record] == Self.nap {
+           let local = Self.minutes(replica.records[Self.record]),
+           Self.minutes(replica.serverVersions[Self.record]?.value) == local {
             try replica.resolve(Self.record, keeping: .server)
         }
         return try status()
@@ -205,7 +242,7 @@ struct DevelopmentVault {
 
         func apply(_ mutation: Mutation, scope: Scope) async throws {
             guard scope.profile == profile, mutation.recordID == record,
-                  mutation.value == nap else { throw SyncFailure.invalidChange }
+                  DevelopmentVault.minutes(mutation.value) != nil else { throw SyncFailure.invalidChange }
             try await base.apply(mutation, scope: scope)
         }
 
@@ -219,7 +256,10 @@ struct DevelopmentVault {
 /// Serialize access across settings windows, including retries after a transient failure.
 actor DevelopmentVaultRunner {
     static let shared = DevelopmentVaultRunner()
-    enum Action: Equatable { case inspect, enqueue, repeatFixture, synchronize }
+    enum Action: Equatable {
+        case inspect, enqueue, repeatFixture, edit(Int), synchronize
+        case resolve(DevelopmentVault.Review, Replica.Choice)
+    }
     private var busy = false
 
     func refresh(session: SupabaseSession, project: String) async throws -> DevelopmentVault.Status? {
@@ -243,6 +283,9 @@ actor DevelopmentVaultRunner {
         case .inspect: return try vault.status()
         case .enqueue: return try vault.enqueue()
         case .repeatFixture: return try vault.repeatFixture()
+        case .edit(let minutes): return try vault.repeatFixture(minutes: minutes)
+        case .resolve(let review, let choice):
+            return try await vault.resolve(review, keeping: choice, using: session)
         case .synchronize: return try await vault.synchronizeWithRetry(using: session)
         }
     }
@@ -267,7 +310,7 @@ extension DevelopmentVault {
 /// failures while active, even if the system never reports another path change.
 @MainActor
 final class VaultAutoSync {
-    enum Event: Equatable { case empty, waiting(seconds: UInt64), confirmed(revision: Int), conflict, denied, failed, signedOut }
+    enum Event: Equatable { case empty, waiting(seconds: UInt64), confirmed(revision: Int, minutes: Int = 30), review(DevelopmentVault.Review), conflict, denied, failed, signedOut }
     typealias Attempt = @MainActor () async throws -> DevelopmentVault.Status?
     private let attempt: Attempt
     private let report: @MainActor (Event) -> Void
@@ -329,7 +372,8 @@ final class VaultAutoSync {
                 let status = try await attempt()
                 guard generation == epoch else { return }
                 switch status {
-                case .confirmed(let revision): report(.confirmed(revision: revision))
+                case .confirmed(let revision, let minutes): report(.confirmed(revision: revision, minutes: minutes))
+                case .review(let review): report(.review(review)); return
                 case .conflict: report(.conflict); return
                 case .empty: report(.empty)
                 case nil, .queued: continue

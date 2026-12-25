@@ -928,6 +928,10 @@ final class DevelopmentSyncModel: ObservableObject {
         pathMonitor.start(queue: DispatchQueue(label: "SleepCoach.test-vault.network"))
     }
 
+    func showReview(_ review: DevelopmentVault.Review) {
+        event = .review(review)
+    }
+
     func checkQueue() {
         event = nil
         sync.request()
@@ -949,6 +953,7 @@ private struct PersistentSessionSection: View {
     @Environment(\.scenePhase) private var phase
     @State private var account = DevelopmentCheck.Account.mother
     @State private var password = ""
+    @State private var minutes = 45
     @State private var saved = false
     @State private var busy = false
     @State private var message = ""
@@ -969,8 +974,24 @@ private struct PersistentSessionSection: View {
                             .accessibilityIdentifier("supabase.automaticResult")
                     }
                     Button("Kasa durumunu göster") { run(.vault(.inspect)) }
-                    Button("30 dk uykuyu kuyruğa ekle") { run(.vault(.enqueue)) }
-                    Button("Aynı kaydı tekrar kuyruğa al") { run(.vault(.repeatFixture)) }
+                    if case .review(let review)? = automatic.event {
+                        Button("Sunucudaki \(review.server) dakikayı koru") {
+                            run(.vault(.resolve(review, .server)))
+                        }
+                        Button("Bu cihazdaki \(review.local) dakikayı gönder") {
+                            run(.vault(.resolve(review, .local)))
+                        }
+                    } else {
+                        Button("30 dk uykuyu kuyruğa ekle") { run(.vault(.enqueue)) }
+                        Button("Aynı kaydı tekrar kuyruğa al") { run(.vault(.repeatFixture)) }
+                        Picker("Test uykusu", selection: $minutes) {
+                            ForEach(DevelopmentVault.durations, id: \.self) { value in
+                                Text("\(value) dk").tag(value)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        Button("Süreyi \(minutes) dk olarak kuyruğa al") { run(.vault(.edit(minutes))) }
+                    }
                     Button("Test kaydını eşitle") { run(.vault(.synchronize)) }
                     Divider()
                     Button("Çıkış yap", role: .destructive) { run(.logout) }
@@ -995,6 +1016,7 @@ private struct PersistentSessionSection: View {
         }
         .onChange(of: automatic.event) { event in
             guard let event else { return }
+            if case .waiting = event { return }
             if event == .signedOut {
                 saved = false
                 message = automaticResult(event)
@@ -1019,7 +1041,10 @@ private struct PersistentSessionSection: View {
     private func automaticResult(_ event: VaultAutoSync.Event) -> String {
         switch event {
         case .empty: return "Sunucuda henüz test kaydı yok."
-        case .confirmed(let revision): return "Otomatik eşitleme tamamlandı · Sürüm \(revision)"
+        case .confirmed(let revision, let duration):
+            return "Otomatik eşitleme tamamlandı · Sürüm \(revision) · \(duration) dk"
+        case .review(let review):
+            return "Süreler farklı. Bu cihazda \(review.local) dk, sunucuda \(review.server) dk (sürüm \(review.revision)). Hangi süre korunsun?"
         case .waiting(let seconds): return "Eşitleme bekliyor · \(seconds) saniye sonra yeniden denenecek."
         case .conflict: return "Sunucudaki farklı kaydın üzerine yazılmadı."
         case .denied: return "Erişim reddedildi. Otomatik eşitleme durdu."
@@ -1046,18 +1071,23 @@ private struct PersistentSessionSection: View {
                 case .vault(let command):
                     let project = automatic.project
                     let status = try await DevelopmentVaultRunner.shared.run(command, session: session, project: project)
-                    if status == .queued, command == .enqueue || command == .repeatFixture {
+                    try Task.checkCancellation()
+                    if case .resolve = command {
+                        automatic.checkQueue()
+                    } else if command == .synchronize, case .review? = automatic.event {
+                        automatic.checkQueue()
+                    } else if case .queued = status, command != .inspect {
                         automatic.checkQueue()
                     }
-                    try Task.checkCancellation()
                     switch status {
-                    case .empty: message = "Bu hesapta 30 dakikalık test kaydı yok."
-                    case .queued: message = "30 dakika · Gönderilmeyi bekliyor."
-                    case .confirmed(let revision):
+                    case .empty: message = "Bu hesapta test kaydı yok."
+                    case .queued(let duration): message = "\(duration) dakika · Gönderilmeyi bekliyor."
+                    case .review(let review): automatic.showReview(review)
+                    case .confirmed(let revision, let duration):
                         if command == .enqueue {
                             message = "Sürüm \(revision) zaten kasada. Yeni test için “Aynı kaydı tekrar kuyruğa al” seçeneğini kullan."
                         } else {
-                            message = "30 dakika · Kasadaki sürüm \(revision) · Bekleyen işlem yok."
+                            message = "\(duration) dakika · Kasadaki sürüm \(revision) · Bekleyen işlem yok."
                         }
                     case .conflict: message = "Test kaydı farklı veya silinmiş. Üzerine yazılmadı."
                     }
