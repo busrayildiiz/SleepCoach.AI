@@ -24,14 +24,6 @@ This is MVVM-inspired, not a strict view → view-model → repository architect
 The deterministic agents are ordinary Swift services, not autonomous LLM agents.
 For detailed extraction contracts, reuse the [existing refactor guide](architecture/sleep-list-view-refactor.md).
 
-## Legacy or unused paths
-
-| Component | Verified distinction |
-| --- | --- |
-| `BabySleepTracker.xcdatamodeld` | Included in the project, but current app entry/persistence paths do not configure a Core Data stack. |
-
-Do not remove, activate, migrate, or consolidate this model incidentally.
-
 ## Implementation boundaries
 
 - Current main groups daily totals by session start date; it does not contain the separate interval-union `SleepAccounting` implementation from the fix branch.

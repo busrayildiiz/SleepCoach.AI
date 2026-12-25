@@ -94,7 +94,6 @@
 		FAEF10462F4E207F00E76FD4 /* SleepListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10452F4E207F00E76FD4 /* SleepListView.swift */; };
 		FAEF10482F4E208000E76FD4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FAEF10472F4E208000E76FD4 /* Assets.xcassets */; };
 		FAEF104B2F4E208000E76FD4 /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FAEF104A2F4E208000E76FD4 /* Preview Assets.xcassets */; };
-		FAEF10502F4E208000E76FD4 /* BabySleepTracker.xcdatamodeld in Sources */ = {isa = PBXBuildFile; fileRef = FAEF104E2F4E208000E76FD4 /* BabySleepTracker.xcdatamodeld */; };
 		FAEF10572F4E20BC00E76FD4 /* DayDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10562F4E20BC00E76FD4 /* DayDetailView.swift */; };
 		FAEF10592F4E20D600E76FD4 /* AddRecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10582F4E20D600E76FD4 /* AddRecordView.swift */; };
 		FAEF105B2F4E210600E76FD4 /* SleepRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF105A2F4E210600E76FD4 /* SleepRecord.swift */; };
@@ -234,7 +233,6 @@
 		FAEF10452F4E207F00E76FD4 /* SleepListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepListView.swift; sourceTree = "<group>"; };
 		FAEF10472F4E208000E76FD4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		FAEF104A2F4E208000E76FD4 /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
-		FAEF104F2F4E208000E76FD4 /* BabySleepTracker.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = BabySleepTracker.xcdatamodel; sourceTree = "<group>"; };
 		FAEF10562F4E20BC00E76FD4 /* DayDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayDetailView.swift; sourceTree = "<group>"; };
 		FAEF10582F4E20D600E76FD4 /* AddRecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddRecordView.swift; sourceTree = "<group>"; };
 		FAEF105A2F4E210600E76FD4 /* SleepRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepRecord.swift; sourceTree = "<group>"; };
@@ -417,7 +415,6 @@
 				FAEF105F2F4E26B100E76FD4 /* Views */,
 				FAEF105E2F4E269E00E76FD4 /* Models */,
 				FAEF10472F4E208000E76FD4 /* Assets.xcassets */,
-				FAEF104E2F4E208000E76FD4 /* BabySleepTracker.xcdatamodeld */,
 				FAEF10492F4E208000E76FD4 /* Preview Content */,
 			);
 			path = BabySleepTracker;
@@ -716,7 +713,6 @@
 				FA9DB0A52FD49E91000B9211 /* LandingView.swift in Sources */,
 				FA41DF64303396B4005F63A3 /* BabyAgeCalculator.swift in Sources */,
 				FA9DB09D2FD44997000B9211 /* InsightView.swift in Sources */,
-				FAEF10502F4E208000E76FD4 /* BabySleepTracker.xcdatamodeld in Sources */,
 				FA9DB09F2FD44B3F000B9211 /* SettingView.swift in Sources */,
 				FA91C5E82FDB472E0089E1EE /* InsightAgent.swift in Sources */,
 				FAB4BAFC2FE11F9800702F49 /* ProfileEditSheet.swift in Sources */,
@@ -1079,18 +1075,6 @@
 		};
 /* End XCSwiftPackageProductDependency section */
 
-/* Begin XCVersionGroup section */
-		FAEF104E2F4E208000E76FD4 /* BabySleepTracker.xcdatamodeld */ = {
-			isa = XCVersionGroup;
-			children = (
-				FAEF104F2F4E208000E76FD4 /* BabySleepTracker.xcdatamodel */,
-			);
-			currentVersion = FAEF104F2F4E208000E76FD4 /* BabySleepTracker.xcdatamodel */;
-			path = BabySleepTracker.xcdatamodeld;
-			sourceTree = "<group>";
-			versionGroupType = wrapper.xcdatamodel;
-		};
-/* End XCVersionGroup section */
 	};
 	rootObject = FAEF10382F4E207F00E76FD4 /* Project object */;
 }
