@@ -18,16 +18,27 @@ private actor SyntheticTransport: Transport {
     init(beforeReply: @escaping () -> Void = {}) { self.beforeReply = beforeReply }
     var online = false
     var requests = 0
+    private var receipts: [UUID: Mutation] = [:]
+    private var forcedReply: [UUID: Version]?
+    func overrideSnapshot(_ reply: [UUID: Version]?) { forcedReply = reply }
     private var versions: [UUID: Version] = [:]
     func connect() { online = true }
     func apply(_ change: Mutation, scope: Scope) throws {
         requests += 1
         guard online else { throw SyncFailure.unavailable }
-        versions[change.recordID] = Version(revision: 1, value: change.value)
+        if let original = receipts[change.operationID] {
+            guard original == change else { throw SyncFailure.invalidChange }
+            return
+        }
+        guard (versions[change.recordID]?.revision ?? 0) == change.baseRevision else {
+            throw SyncFailure.conflict
+        }
+        receipts[change.operationID] = change
+        versions[change.recordID] = Version(revision: change.baseRevision + 1, value: change.value)
     }
     func snapshot(scope: Scope) throws -> [UUID: Version] {
         beforeReply()
-        return versions
+        return forcedReply ?? versions
     }
 }
 
@@ -73,6 +84,54 @@ final class VaultSyncCheckpointTests: XCTestCase {
         XCTAssertEqual(synced.pendingCount, 0)
         XCTAssertEqual(synced.records[id], nap)
         XCTAssertEqual(reopened.data(forKey: "sleepRecords"), existing)
+    }
+
+    func testMissingAcknowledgedRecordKeepsEncryptedQueueAcrossRestart() async throws {
+        let server = SyntheticTransport()
+        await server.connect()
+        await server.overrideSnapshot([:])
+        let store = SecureDataStore(files: files, keys: keys)
+        var replica = try store.offlineReplica(for: scope)
+        try replica.write(nap, id: id)
+        let before = try files.read()
+        do {
+            try await replica.sync(using: server)
+            XCTFail("Missing record acknowledged")
+        } catch SyncFailure.unavailable {}
+        XCTAssertTrue(try files.read() == before)
+        store.reload()
+        var reopened = try store.offlineReplica(for: scope)
+        XCTAssertEqual(reopened.pendingCount, 1)
+        XCTAssertEqual(reopened.records[id], nap)
+        await server.overrideSnapshot(nil)
+        try await reopened.sync(using: server)
+        XCTAssertEqual(reopened.pendingCount, 0)
+        XCTAssertEqual(reopened.serverVersions[id]?.revision, 1)
+        XCTAssertTrue(reopened.conflicts.isEmpty)
+    }
+
+    func testStaleSnapshotCannotRollBackOrResurrectVaultRecords() async throws {
+        let server = SyntheticTransport()
+        await server.connect()
+        let store = SecureDataStore(files: files, keys: keys)
+        var replica = try store.offlineReplica(for: scope)
+        try replica.write(nap, id: id)
+        try await replica.sync(using: server)
+        try replica.write(nil, id: id)
+        try await replica.sync(using: server)
+        let before = try files.read()
+        for revision in [1, 2, 3] {
+            await server.overrideSnapshot([id: Version(revision: revision, value: nap)])
+            do {
+                try await replica.sync(using: server)
+                XCTFail("Deleted observation restored")
+            } catch SyncFailure.unavailable {}
+            XCTAssertTrue(try files.read() == before)
+        }
+        store.reload()
+        let reopened = try store.offlineReplica(for: scope)
+        XCTAssertTrue(reopened.records.isEmpty)
+        XCTAssertEqual(reopened.serverVersions[id]?.revision, 2)
     }
 
     func testIsolationAndStaleCopies() throws {

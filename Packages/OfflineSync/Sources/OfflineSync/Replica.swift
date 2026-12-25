@@ -46,6 +46,8 @@ public enum SyncFailure: Error, Equatable {
 /// and deduplicate operation IDs before checking the expected revision.
 public protocol Transport: Sendable {
     func apply(_ mutation: Mutation, scope: Scope) async throws
+    /// Return the full profile, including tombstones. Each accepted operation
+    /// advances its record revision by one and record IDs are never reused.
     func snapshot(scope: Scope) async throws -> [UUID: Version]
 }
 
@@ -98,7 +100,9 @@ public struct Replica {
     public mutating func write(_ value: Observation?, id: UUID) throws {
         guard !state.conflicts.contains(id) else { throw SyncFailure.conflict }
         let previous = state.pending.last { $0.recordID == id }
+        guard previous?.baseRevision != Int.max else { throw SyncFailure.invalidChange }
         let revision = previous.map { $0.baseRevision + 1 } ?? state.remote[id]?.revision ?? 0
+        guard revision < Int.max - 1 else { throw SyncFailure.invalidChange }
         guard records[id] != nil || (revision == 0 && value != nil) else {
             throw SyncFailure.invalidChange
         }
@@ -123,7 +127,10 @@ public struct Replica {
             }
             try validateCheckpoint()
             do {
+                guard op.baseRevision < Int.max else { throw SyncFailure.invalidChange }
                 try await transport.apply(op, scope: state.scope)
+                // Keep the minimum expected version until the full read confirms it.
+                next.remote[op.recordID] = Version(revision: op.baseRevision + 1, value: op.value)
             } catch SyncFailure.conflict {
                 next.conflicts.insert(op.recordID)
                 remaining.append(op)
@@ -131,8 +138,22 @@ public struct Replica {
         }
         // An interrupted request or failed disk write leaves the original queue intact.
         try validateCheckpoint()
-        next.remote = try await transport.snapshot(scope: state.scope)
+        let snapshot = try await transport.snapshot(scope: state.scope)
         try Task.checkCancellation()
+        // Never replace a good encrypted checkpoint with a partial or stale read.
+        guard snapshot.values.allSatisfy({ $0.revision > 0 && $0.revision < Int.max }),
+              next.conflicts.allSatisfy({ snapshot[$0] != nil }) else {
+            throw SyncFailure.unavailable
+        }
+        for (id, expected) in next.remote {
+            guard let received = snapshot[id],
+                  received.revision >= expected.revision,
+                  received.revision != expected.revision || received.value == expected.value,
+                  expected.value != nil || received.value == nil else {
+                throw SyncFailure.unavailable
+            }
+        }
+        next.remote = snapshot
         next.pending = remaining
         try commit(next)
     }
