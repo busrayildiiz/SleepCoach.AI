@@ -186,6 +186,11 @@ public struct Replica {
                 throw SyncFailure.unavailable
             }
         }
+        // Foreground polling should not rewrite an unchanged encrypted checkpoint.
+        if state.pending.isEmpty, snapshot == state.remote {
+            try validateCheckpoint()
+            return
+        }
         next.remote = snapshot
         next.pending = remaining
         try commit(next)

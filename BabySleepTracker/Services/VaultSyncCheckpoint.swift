@@ -188,11 +188,6 @@ struct DevelopmentVault {
         return .queued
     }
 
-    func sendPending(using transport: any Transport) async throws -> Status? {
-        guard try status() == .queued else { return nil }
-        return try await synchronize(using: transport)
-    }
-
     func synchronize(using transport: any Transport) async throws -> Status {
         var replica = try store.offlineReplica(for: scope)
         try await replica.sync(using: FixtureTransport(base: transport))
@@ -227,14 +222,14 @@ actor DevelopmentVaultRunner {
     enum Action: Equatable { case inspect, enqueue, repeatFixture, synchronize }
     private var busy = false
 
-    func flush(session: SupabaseSession, project: String) async throws -> DevelopmentVault.Status? {
+    func refresh(session: SupabaseSession, project: String) async throws -> DevelopmentVault.Status? {
         guard !busy else { throw SecureStorageFailure.staleOperation }
         busy = true
         defer { busy = false }
         guard let account = try await session.savedAccount() else { return nil }
         try Task.checkCancellation()
         let vault = try DevelopmentVault(account: account, project: project)
-        return try await vault.sendPending(using: session)
+        return try await vault.synchronize(using: session)
     }
 
     func run(_ action: Action, session: SupabaseSession, project: String) async throws -> DevelopmentVault.Status {
@@ -272,11 +267,13 @@ extension DevelopmentVault {
 /// failures while active, even if the system never reports another path change.
 @MainActor
 final class VaultAutoSync {
-    enum Event: Equatable { case waiting(seconds: UInt64), confirmed(revision: Int), conflict, denied, failed, signedOut }
+    enum Event: Equatable { case empty, waiting(seconds: UInt64), confirmed(revision: Int), conflict, denied, failed, signedOut }
     typealias Attempt = @MainActor () async throws -> DevelopmentVault.Status?
     private let attempt: Attempt
     private let report: @MainActor (Event) -> Void
     private let sleep: (UInt64) async throws -> Void
+    private let pollSeconds: UInt64?
+    private var polling = false
     private var active = false
     private var backingOff = false
     private var task: Task<Void, Never>?
@@ -284,10 +281,11 @@ final class VaultAutoSync {
     private var requested = false
 
     init(attempt: @escaping Attempt, report: @escaping @MainActor (Event) -> Void,
-         sleep: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }) {
+         pollSeconds: UInt64? = nil, sleep: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }) {
         self.attempt = attempt
         self.report = report
         self.sleep = sleep
+        self.pollSeconds = pollSeconds
     }
 
     func setActive(_ value: Bool) {
@@ -299,13 +297,14 @@ final class VaultAutoSync {
     // A missing or stale NWPath must never prevent an actual request. A positive
     // hint just shortens a retry delay, without cancelling an in-flight upload.
     func pathChanged(connected: Bool) {
-        guard active, connected, backingOff else { return }
+        guard active, connected, backingOff || polling else { return }
         cancel()
         request()
     }
 
     func cancel() {
         generation = UUID()
+        polling = false
         backingOff = false
         task?.cancel()
         task = nil
@@ -314,6 +313,7 @@ final class VaultAutoSync {
 
     func request() {
         guard active else { return }
+        if polling { cancel() }
         requested = true
         guard task == nil else { return }
         let epoch = generation
@@ -321,7 +321,7 @@ final class VaultAutoSync {
     }
 
     private func drain(_ epoch: UUID) async {
-        defer { if generation == epoch { task = nil; backingOff = false } }
+        defer { if generation == epoch { task = nil; backingOff = false; polling = false } }
         var seconds: UInt64 = 2
         while requested && generation == epoch && !Task.isCancelled {
             requested = false
@@ -330,9 +330,17 @@ final class VaultAutoSync {
                 guard generation == epoch else { return }
                 switch status {
                 case .confirmed(let revision): report(.confirmed(revision: revision))
-                case .conflict: report(.conflict)
-                default: break
+                case .conflict: report(.conflict); return
+                case .empty: report(.empty)
+                case nil, .queued: continue
                 }
+                seconds = 2
+                guard let pollSeconds, !requested, generation == epoch else { continue }
+                polling = true
+                do { try await sleep(pollSeconds * 1_000_000_000) } catch { return }
+                guard generation == epoch else { return }
+                polling = false
+                requested = true
             } catch {
                 guard generation == epoch, !Task.isCancelled else { return }
                 switch error {

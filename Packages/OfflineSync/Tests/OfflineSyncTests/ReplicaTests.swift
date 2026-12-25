@@ -68,6 +68,20 @@ final class ReplicaTests: XCTestCase {
         try Replica(scope: Scope(account: user, profile: baby), storage: storage)
     }
 
+    func testUnchangedPollSkipsDiskWriteButStillChecksMembership() async throws {
+        let disk = Memory()
+        var replica = try device(mother, disk)
+        try replica.write(nap, id: record)
+        try await replica.sync(using: server)
+        disk.fail = true
+        try await replica.sync(using: server)
+        await server.revoke(mother)
+        do {
+            try await replica.sync(using: server)
+            XCTFail("Revoked user could refresh")
+        } catch SyncFailure.forbidden {}
+    }
+
     func testDiskReopenAndNewDeviceBeforeAndAfterUpload() async throws {
         struct SyntheticFile: Checkpoint {
             let url: URL

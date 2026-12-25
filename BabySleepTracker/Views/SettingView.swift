@@ -893,8 +893,10 @@ final class DevelopmentSyncModel: ObservableObject {
     private var monitorID = UUID()
     private lazy var sync = VaultAutoSync(attempt: { [weak self] in
         guard let self, let session = self.session else { return nil }
-        return try await DevelopmentVaultRunner.shared.flush(session: session, project: self.project)
-    }, report: { [weak self] in self?.event = $0 })
+        return try await DevelopmentVaultRunner.shared.refresh(session: session, project: self.project)
+    }, report: { [weak self] event in
+        if self?.event != event { self?.event = event }
+    }, pollSeconds: 15)
 
     private init() {
         let env = ProcessInfo.processInfo.environment
@@ -959,7 +961,7 @@ private struct PersistentSessionSection: View {
                     Button("Oturumu doğrula") { run(.check) }
                     Divider()
                     Text("Şifreli test kasası").font(.headline)
-                    Text("Bekleyen test kaydı bağlantı gelince uygulama açıkken otomatik gönderilir.")
+                    Text("Uygulama ön plandayken bekleyen kayıt gönderilir. Diğer ebeveynin değişiklikleri 15 saniyede bir kontrol edilir.")
                         .font(.footnote)
                     if let event = automatic.event {
                         Text(automaticResult(event))
@@ -1016,8 +1018,9 @@ private struct PersistentSessionSection: View {
 
     private func automaticResult(_ event: VaultAutoSync.Event) -> String {
         switch event {
+        case .empty: return "Sunucuda henüz test kaydı yok."
         case .confirmed(let revision): return "Otomatik eşitleme tamamlandı · Sürüm \(revision)"
-        case .waiting(let seconds): return "Gönderim bekliyor · \(seconds) saniye sonra yeniden denenecek."
+        case .waiting(let seconds): return "Eşitleme bekliyor · \(seconds) saniye sonra yeniden denenecek."
         case .conflict: return "Sunucudaki farklı kaydın üzerine yazılmadı."
         case .denied: return "Erişim reddedildi. Otomatik eşitleme durdu."
         case .signedOut: return "Tekrar giriş yap."

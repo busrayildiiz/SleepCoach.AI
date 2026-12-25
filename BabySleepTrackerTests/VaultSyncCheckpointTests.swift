@@ -417,6 +417,86 @@ extension VaultSyncCheckpointTests {
 #if DEBUG
 extension VaultSyncCheckpointTests {
     @MainActor
+    func testIdleParentReceivesTwoRevisionsWithoutUploading() async throws {
+        let server = SyntheticTransport()
+        await server.connect()
+        let project = "abcdefghijklmnopqrst"
+        let mother = try DevelopmentVault(account: UUID(), project: project, root: directory, testKeys: SyntheticKeys())
+        let father = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        let done = expectation(description: "Second revision received")
+        var events: [VaultAutoSync.Event] = []
+        var ticks = 0
+        let auto = VaultAutoSync(attempt: { try await father.synchronize(using: server) },
+            report: { event in
+                events.append(event)
+                if event == .confirmed(revision: 2) { done.fulfill() }
+            }, pollSeconds: 15, sleep: { delay in
+                XCTAssertEqual(delay, 15_000_000_000)
+                ticks += 1
+                if ticks > 2 { throw CancellationError() }
+                let queued = try ticks == 1 ? mother.enqueue() : mother.repeatFixture()
+                XCTAssertEqual(queued, .queued)
+                _ = try await mother.synchronize(using: server)
+            })
+        auto.setActive(true)
+        await fulfillment(of: [done], timeout: 3)
+        auto.setActive(false)
+        XCTAssertEqual(events, [.empty, .confirmed(revision: 1), .confirmed(revision: 2)])
+        let writes = await server.requests
+        XCTAssertEqual(writes, 2)
+        let reopened = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        XCTAssertEqual(try reopened.status(), .confirmed(revision: 2))
+    }
+
+    @MainActor
+    func testFamilyPollingYieldsToLocalRequestAndStopsOnDenial() async {
+        let waiting = expectation(description: "Idle until next snapshot")
+        let denied = expectation(description: "Revoked membership")
+        var calls = 0
+        let auto = VaultAutoSync(attempt: {
+            calls += 1
+            if calls == 1 { return .empty }
+            throw SyncFailure.forbidden
+        }, report: { if $0 == .denied { denied.fulfill() } }, pollSeconds: 15, sleep: { delay in
+            waiting.fulfill()
+            try await Task.sleep(nanoseconds: delay)
+        })
+        auto.setActive(true)
+        await fulfillment(of: [waiting], timeout: 2)
+        auto.request()
+        await fulfillment(of: [denied], timeout: 2)
+        auto.pathChanged(connected: true)
+        await Task.yield()
+        XCTAssertEqual(calls, 2)
+        auto.cancel()
+    }
+
+    @MainActor
+    func testFamilyPollingStopsInBackgroundAndOnLogout() async {
+        let background = expectation(description: "Background cancelled poll")
+        let logout = expectation(description: "Logout cancelled poll")
+        let first = expectation(description: "Active")
+        let second = expectation(description: "Resumed")
+        var calls = 0
+        let auto = VaultAutoSync(attempt: { calls += 1; return .empty },
+            report: { _ in }, pollSeconds: 15, sleep: { delay in
+                let initial = calls == 1
+                (initial ? first : second).fulfill()
+                do { try await Task.sleep(nanoseconds: delay) }
+                catch { (initial ? background : logout).fulfill(); throw error }
+            })
+        auto.setActive(true)
+        await fulfillment(of: [first], timeout: 2)
+        auto.setActive(false)
+        await fulfillment(of: [background], timeout: 2)
+        auto.setActive(true)
+        await fulfillment(of: [second], timeout: 2)
+        auto.cancel()
+        await fulfillment(of: [logout], timeout: 2)
+        XCTAssertEqual(calls, 2)
+    }
+
+    @MainActor
     func testAutoSyncReopensQueueOnReconnectWithoutManualSync() async throws {
         let project = "abcdefghijklmnopqrst"
         let server = SyntheticTransport()
@@ -427,7 +507,7 @@ extension VaultSyncCheckpointTests {
         var attempts = 0
         let auto = VaultAutoSync(attempt: {
             attempts += 1
-            return try await reopened.sendPending(using: server)
+            return try await reopened.synchronize(using: server)
         }, report: {
             XCTAssertEqual($0, .confirmed(revision: 1))
             done.fulfill()
@@ -442,11 +522,11 @@ extension VaultSyncCheckpointTests {
         await fulfillment(of: [done], timeout: 3)
         XCTAssertEqual(attempts, 1)
         XCTAssertEqual(try reopened.status(), .confirmed(revision: 1))
-        let clean = try await reopened.sendPending(using: server)
-        XCTAssertNil(clean)
+        let clean = try await reopened.synchronize(using: server)
+        XCTAssertEqual(clean, .confirmed(revision: 1))
         XCTAssertEqual(try reopened.repeatFixture(), .queued)
         XCTAssertEqual(try reopened.repeatFixture(), .queued)
-        let result = try await reopened.sendPending(using: server)
+        let result = try await reopened.synchronize(using: server)
         XCTAssertEqual(result, .confirmed(revision: 2))
         let applied = await server.appliedIDs
         XCTAssertEqual(applied.count, 2)
@@ -529,7 +609,7 @@ extension VaultSyncCheckpointTests {
         XCTAssertEqual(try vault.repeatFixture(), .queued)
         let done = expectation(description: "Repeated fixture confirmed")
         var events: [VaultAutoSync.Event] = []
-        let auto = VaultAutoSync(attempt: { try await vault.sendPending(using: server) },
+        let auto = VaultAutoSync(attempt: { try await vault.synchronize(using: server) },
                                  report: { events.append($0); done.fulfill() })
         auto.setActive(true)
         await fulfillment(of: [done], timeout: 3)
@@ -552,7 +632,7 @@ extension VaultSyncCheckpointTests {
         let done = expectation(description: "Queued revision sent without a path callback")
         let auto = VaultAutoSync(attempt: {
             attempts += 1
-            return try await vault.sendPending(using: attempts == 1 ? offline : server)
+            return try await vault.synchronize(using: attempts == 1 ? offline : server)
         }, report: { if $0 == .confirmed(revision: 2) { done.fulfill() } },
         sleep: { _ in await Task.yield() })
         auto.setActive(true)
