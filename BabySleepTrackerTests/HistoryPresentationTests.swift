@@ -23,6 +23,23 @@ final class HistoryPresentationTests: XCTestCase {
             accounting: .init(records: records, now: at(17, 12, 41), calendar: calendar), activeID: active)
     }
 
+    func testAddOptionsOnlyOfferMissingWakeAndNightButAlwaysAllowAnotherNap() {
+        let nap = SleepRecord(date: at(16, 11), duration: 50)
+        let night = SleepRecord(date: at(16, 20), duration: 0, kind: .nightSleep, isOngoing: true)
+        XCTAssertEqual(project([nap]).recordOptions, [.nap, .night])
+        XCTAssertEqual(project([nap, night]).recordOptions, [.nap])
+        XCTAssertTrue(project([], readable: false).recordOptions.isEmpty)
+
+        func options(_ wakes: [DailyWakeRecord]) -> [HistoryDay.RecordOption] {
+            HistoryDay(day: at(16), snapshot: .init(records: [nap], wakeRecords: wakes),
+                       accounting: .init(records: [nap], now: at(16, 15), calendar: calendar),
+                       activeID: nil).recordOptions
+        }
+        XCTAssertEqual(options([]), [.wake, .nap, .night])
+        XCTAssertEqual(options([.init(day: at(16), wakeTime: at(16, 7)),
+                                .init(day: at(16), wakeTime: at(16, 8))]), [.nap, .night])
+    }
+
     private func liveDay(_ records: [SleepRecord], now: Date, day: Date? = nil,
                          confirmation: StillSleepingConfirmation? = nil) -> HistoryDay {
         let wake = DailyWakeRecord(day: at(23), wakeTime: at(23, 8, 32))
@@ -32,6 +49,37 @@ final class HistoryPresentationTests: XCTestCase {
         let active = assessment.active.flatMap { $0.elapsed == nil ? nil : $0.record.id }
         return HistoryDay(day: day ?? at(23), snapshot: snapshot,
                           accounting: .init(records: records, now: now, calendar: calendar), activeID: active)
+    }
+
+    func testOvernightProgressUsesLocalMidnightWithoutMovingTheNight() throws {
+        let night = SleepRecord(date: at(23, 20, 8), duration: 0, kind: .nightSleep, isOngoing: true)
+        let now = at(24, 0, 43)
+        let today = liveDay([night], now: now, day: at(24))
+        XCTAssertEqual(today.status, .overnight)
+        XCTAssertTrue(today.showsLiveProgress)
+        XCTAssertEqual(today.overnight?.record.id, night.id)
+        XCTAssertEqual(today.overnight?.minutes, 43)
+        XCTAssertEqual(liveDay([night], now: at(24), day: at(24)).overnight?.minutes, 0)
+        XCTAssertEqual(liveDay([night], now: at(24, 0, 44), day: at(24)).overnight?.minutes, 44)
+        XCTAssertTrue(today.sleeps.isEmpty)
+        XCTAssertNil(today.total)
+        XCTAssertNil(today.bedtime)
+        XCTAssertNil(today.sample)
+        XCTAssertEqual(liveDay([night], now: now).night, 275)
+        XCTAssertNil(liveDay([night], now: at(26), day: at(26)).overnight)
+    }
+
+    func testCompletedOvernightClipsBreakAndKeepsNewNapsSeparate() {
+        let night = SleepRecord(date: at(23, 20), duration: 660, kind: .nightSleep)
+        let pause = SleepRecord(date: at(23, 23, 50), duration: 25, kind: .break, parentNapID: night.id)
+        let nap = SleepRecord(date: at(24, 12), duration: 40)
+        let today = liveDay([night, pause, nap], now: at(24, 14), day: at(24))
+        XCTAssertEqual(today.overnight?.minutes, 405)
+        XCTAssertFalse(today.showsLiveProgress)
+        XCTAssertEqual(today.total, 40)
+        XCTAssertEqual(today.sleeps.map(\.id), [nap.id])
+        let ended = SleepRecord(date: at(23, 20), duration: 240, kind: .nightSleep)
+        XCTAssertEqual(liveDay([ended], now: at(24, 9), day: at(24)).status, .empty)
     }
 
     func testLiveNapProgressIgnoresArchivedOpenSessionWithoutClosingIt() {

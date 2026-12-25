@@ -296,6 +296,36 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(app.buttons["home.plan.coach"].exists)
     }
 
+    func testHistoryAddOffersOnlyNewRecordsAndOpensSelectedDayEditor() throws {
+        let calendar = Calendar.current
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: Date())))
+        let reference = try XCTUnwrap(calendar.date(bySettingHour: 20, minute: 21, second: 0, of: yesterday))
+        for dark in [false, true] {
+            let app = launch("nap-without-bedtime", dark: dark, arcReferenceNow: reference)
+            app.buttons["History"].tap()
+            let day = app.buttons["history.strip.\(Int(yesterday.timeIntervalSince1970))"]
+            XCTAssertTrue(day.waitForExistence(timeout: 5))
+            day.tap()
+            let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
+            let addRecord = app.buttons["history.records.add"]
+            history.tap(addRecord)
+            let nap = app.buttons["history.records.nap"]
+            let night = app.buttons["history.records.night"]
+            XCTAssertTrue(nap.waitForExistence(timeout: 5))
+            XCTAssertTrue(night.isHittable)
+            XCTAssertFalse(app.buttons["history.records.wake"].exists)
+            XCTAssertFalse(app.buttons["Day details"].exists)
+            capture("history-add-\(dark ? "dark" : "light")", app: app)
+            app.buttons["history.records.close"].tap()
+            waitForDismissal(nap)
+            history.tap(addRecord)
+            XCTAssertTrue(night.waitForExistence(timeout: 5))
+            night.tap()
+            XCTAssertTrue(app.navigationBars["Record Night Sleep"].waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
     func testNapArcSurvivesAddingDeletingAndReaddingNightInBothAppearances() throws {
         let calendar = Calendar.current
         // Keep the scenario in the past for the real recording editor on any CI run.

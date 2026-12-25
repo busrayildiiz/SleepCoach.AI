@@ -41,7 +41,10 @@ struct HistoryOrbit: View {
     private var summary: some View {
         Button { action(.details) } label: {
             SleepOrbitSummary(caption: caption) {
-                if let minutes = day.total {
+                if day.sleeps.isEmpty, let night = day.overnight {
+                    if let minutes = night.minutes { HistoryAmount(minutes: minutes) }
+                    else { Text("Review night sleep") }
+                } else if let minutes = day.total {
                     HistoryAmount(minutes: minutes)
                 } else {
                     Text(day.sleeps.isEmpty ? "No sleep logged" : "Unavailable").homeFont(18, weight: .semibold)
@@ -52,6 +55,7 @@ struct HistoryOrbit: View {
     }
 
     private var caption: String {
+        if day.sleeps.isEmpty && day.overnight != nil { return "Since midnight" }
         if day.total == nil { return day.id.formatted(.dateTime.month().day()) }
         if day.activeNapMinutes != nil { return "Live · Sleep so far" }
         if day.active != nil || accounting.calendar.isDate(day.id, inSameDayAs: accounting.now) { return "Sleep so far" }

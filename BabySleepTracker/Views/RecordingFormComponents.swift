@@ -184,7 +184,7 @@ struct RecordingIntervalCard: View {
     @Binding var end: Date
     var ongoing: Binding<Bool>? = nil
     var entryKind: SleepKind? = nil
-    var editingNap = false
+    var editingSleep = false
     var endUnconfirmed = false
     var lockedStartCalendar: Calendar? = nil
     var recordingCalendar: Calendar? = nil
@@ -211,10 +211,13 @@ struct RecordingIntervalCard: View {
                 TimelineView(.everyMinute) { _ in
                     RecordingEntryCard(kind: entryKind, start: start, end: end,
                                        now: Date(), ongoingBinding: ongoing, showsDates: crossesMidnight,
-                                       endUnconfirmed: endUnconfirmed,
-                                       editStart: { endpoint = .start }, editEnd: { endpoint = .end }) { dateButton }
-                        .environment(\.calendar, calendar)
-                        .environment(\.timeZone, calendar.timeZone)
+                                       endUnconfirmed: endUnconfirmed, editingSleep: editingSleep,
+                                       startLocked: lockedStartCalendar != nil,
+                                       editStart: { endpoint = .start }, editEnd: { endpoint = .end }) {
+                        entryHeader
+                    }
+                    .environment(\.calendar, calendar)
+                    .environment(\.timeZone, calendar.timeZone)
                 }
             } else {
                 standardInterval
@@ -228,7 +231,7 @@ struct RecordingIntervalCard: View {
                 fixedCalendar: lockedStartCalendar ?? recordingCalendar,
                 newEntry: entryKind == nil ? nil : endpoint,
                 onStillSleeping: ongoing.map { binding in { binding.wrappedValue = true } },
-                editingNap: editingNap,
+                editingSleep: editingSleep,
                 feedback: { value in feedback(endpoint == .start ? value : start, endpoint == .end ? value : end) },
                 validation: { value in validation(endpoint == .start ? value : start, endpoint == .end ? value : end) },
                 onDone: { selection in
@@ -244,6 +247,24 @@ struct RecordingIntervalCard: View {
             .presentationDetents(dynamicType.isAccessibilitySize || compactHeight ? [.large] :
                 (entryKind != nil && endpoint == .end ? [.height(490), .large] : [.medium, .large]))
             .presentationDragIndicator(.visible)
+        }
+    }
+
+    @ViewBuilder private var entryHeader: some View {
+        if let lockedStartCalendar {
+            HStack(spacing: 10) {
+                HomeArt.plan.image(size: 36)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Recorded start").homeFont(13, weight: .medium).foregroundStyle(HomeColor.muted)
+                    Text(RecordingFormat.timestamp(start, calendar: lockedStartCalendar))
+                        .homeFont(15, weight: .semibold).foregroundStyle(HomeColor.heading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+        } else {
+            dateButton
         }
     }
 
@@ -398,13 +419,13 @@ struct RecordingTimeEditor: View {
     let newEntry: RecordingEndpoint?
     let onStillSleeping: (() -> Void)?
     let isBreak: Bool
-    let editingNap: Bool
+    let editingSleep: Bool
     @State private var invalidSelection = false
     @Environment(\.dismiss) private var dismiss
     @State private var selection: RecordingEndpointSelection
 
     init(title: String, identifier: String, initialValue: Date, fixedCalendar: Calendar? = nil,
-         newEntry: RecordingEndpoint?, onStillSleeping: (() -> Void)?, isBreak: Bool = false, editingNap: Bool = false,
+         newEntry: RecordingEndpoint?, onStillSleeping: (() -> Void)?, isBreak: Bool = false, editingSleep: Bool = false,
          feedback: @escaping (Date) -> String, validation: @escaping (Date) -> String?,
          onDone: @escaping (RecordingEndpointSelection) -> Void) {
         self.title = title
@@ -416,13 +437,13 @@ struct RecordingTimeEditor: View {
         self.newEntry = newEntry
         self.onStillSleeping = onStillSleeping
         self.isBreak = isBreak
-        self.editingNap = editingNap
+        self.editingSleep = editingSleep
         _selection = State(initialValue: RecordingEndpointSelection(initialValue))
     }
 
     private func pickerBinding(changesDay: Bool) -> Binding<Date> {
         Binding(get: { selection.value }, set: { selected in
-            if newEntry != nil && fixedCalendar == nil && !isBreak && !editingNap {
+            if newEntry != nil && fixedCalendar == nil && !isBreak && !editingSleep {
                 selection.select(RecordingEndpointSelection.minute(selected, calendar: .current))
                 return
             }
@@ -562,49 +583,6 @@ struct RecordingSaveButton: View {
     }
 }
 
-struct RecordingKindPicker: View {
-    @Binding var selection: SleepKind
-    @Environment(\.dynamicTypeSize) private var dynamicType
-
-    var body: some View {
-        Group {
-            if dynamicType.isAccessibilitySize {
-                VStack(spacing: 6) { choices }
-            } else {
-                HStack(spacing: 6) { choices }
-            }
-        }
-        .padding(6)
-        .background(RecordingSurface(cornerRadius: dynamicType.isAccessibilitySize ? 18 : 28))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("recording.kind")
-    }
-
-    @ViewBuilder private var choices: some View {
-        choice(.dayNap, title: "Nap", icon: "bed.double", identifier: "recording.kind.nap")
-        choice(.nightSleep, title: "Night Sleep", icon: "moon", identifier: "recording.kind.night")
-    }
-
-    private func choice(_ kind: SleepKind, title: String, icon: String, identifier: String) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.18)) { selection = kind }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: icon).recordingFont(20)
-                Text(title).recordingFont(14, weight: selection == kind ? .semibold : .medium)
-            }
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .padding(.horizontal, 4)
-                .foregroundStyle(selection == kind ? RecordingColor.accent : RecordingColor.secondary)
-                .background(Capsule().fill(selection == kind ? RecordingColor.accent.opacity(0.10) : Color.clear))
-                .overlay(Capsule().stroke(selection == kind ? RecordingColor.accent.opacity(0.10) : Color.clear, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selection == kind ? .isSelected : [])
-        .accessibilityIdentifier(identifier)
-    }
-}
-
 // MARK: - New sleep entry
 
 struct SleepTypeSelector: View {
@@ -649,6 +627,8 @@ struct RecordingEntryCard<Header: View>: View {
     private var ongoing: Bool { ongoingBinding?.wrappedValue ?? false }
     let showsDates: Bool
     var endUnconfirmed = false
+    var editingSleep = false
+    var startLocked = false
     let editStart: () -> Void
     let editEnd: () -> Void
     @ViewBuilder let header: () -> Header
@@ -673,7 +653,13 @@ struct RecordingEntryCard<Header: View>: View {
                 summary
                 let layout = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
                 layout {
-                    timeButton(start, isStart: true)
+                    if startLocked {
+                        tile("Start", date: start, live: false, locked: true)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("recording.start.fixed")
+                    } else {
+                        timeButton(start, isStart: true)
+                    }
                     if ongoing && endUnconfirmed {
                         VStack(alignment: .leading, spacing: 5) {
                             Text("End").homeFont(13, weight: .medium).foregroundStyle(HomeColor.accent)
@@ -728,19 +714,20 @@ struct RecordingEntryCard<Header: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(awake ? Text(label) : Text(isStart ? "Start time" : "End time"))
-        .accessibilityValue(date.formatted(Date.FormatStyle(date: .complete, time: .shortened, locale: locale,
-                                                            calendar: calendar, timeZone: calendar.timeZone)))
+        .accessibilityValue(startLocked ? RecordingFormat.timestamp(date, calendar: calendar) :
+            date.formatted(Date.FormatStyle(date: .complete, time: .shortened, locale: locale,
+                                            calendar: calendar, timeZone: calendar.timeZone)))
         .accessibilityHint("Opens the time and date editor")
         .accessibilityIdentifier(isStart ? "recording.start.edit" : "recording.end.edit")
     }
 
-    private func tile(_ title: LocalizedStringKey, date: Date, live: Bool) -> some View {
+    private func tile(_ title: LocalizedStringKey, date: Date, live: Bool, locked: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(title).homeFont(13, weight: .medium, relativeTo: .footnote)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Image(systemName: live ? "circle.fill" : "chevron.right")
+                Image(systemName: locked ? "lock.fill" : (live ? "circle.fill" : "chevron.right"))
                     .homeFont(live ? 8 : 11, weight: .semibold).accessibilityHidden(true)
             }
             .foregroundStyle(live ? HomeColor.live : HomeColor.accent)
@@ -759,9 +746,16 @@ struct RecordingEntryCard<Header: View>: View {
         .contentShape(Rectangle())
     }
 
+    private var sleepingHintText: LocalizedStringKey {
+        if editingSleep && !nap {
+            return ongoing ? "Turn off to enter the time your baby woke up." : "Turn on to leave the end time open."
+        }
+        return ongoing ? (nap ? "Finish this nap from Home when your baby wakes." : "End this sleep from Home when your baby wakes.") :
+            "Save just the start time and add the end later."
+    }
+
     private var sleepingHint: some View {
-        Text(ongoing ? (nap ? "Finish this nap from Home when your baby wakes." : "End this sleep from Home when your baby wakes.") :
-                "Save just the start time and add the end later.")
+        Text(sleepingHintText)
             .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
             .fixedSize(horizontal: false, vertical: true)
     }

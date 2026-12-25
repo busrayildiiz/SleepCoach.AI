@@ -60,12 +60,13 @@ struct HistoryWeek {
 /// A descriptive view of recorded sessions. Never used as evidence of Sleep Day coverage.
 struct HistoryDay: Identifiable {
     enum Status: Equatable {
-        case unavailable, empty, recorded, inProgress, conflict, wake, night, nightEnd, napEnd, awake, coverage, unverified
+        case unavailable, empty, overnight, recorded, inProgress, conflict, wake, night, nightEnd, napEnd, awake, coverage, unverified
 
         var explanation: String {
             switch self {
             case .unavailable: return "Records are unavailable. Unlock your device and try again."
             case .empty: return "No records for this day."
+            case .overnight: return "Night sleep from the previous day"
             case .recorded: return "Recorded sleep"
             case .inProgress: return "Day in progress"
             case .conflict: return "Review conflicting records."
@@ -90,11 +91,15 @@ struct HistoryDay: Identifiable {
     let id: Date
     let status: Status
     let wake: Date?
+    enum RecordOption: String { case wake, nap, night }
+    let recordOptions: [RecordOption]
     let verifiedWake: Bool
     let verifiedBedtime: Bool
     let sleeps: [SleepRecord]
     let breaks: [SleepRecord]
     let active: SleepRecord?
+    let overnight: SleepAccounting.Overnight?
+    var showsLiveProgress: Bool { active != nil || overnight?.record.isOngoing == true }
     let activeNapMinutes: Int?
     let total: Int?
     let daytime: Int?
@@ -148,6 +153,7 @@ struct HistoryDay: Identifiable {
             verifiedWake = false
         }
         wake = start
+        overnight = snapshot.storageIsReadable ? accounting.overnight(on: day, activeID: activeID) : nil
         let owned = snapshot.storageIsReadable ? accounting.records(on: day).filter { $0.date <= now }
             .sorted { $0.date < $1.date } : []
         let sessions = owned.filter { $0.kind != .break }
@@ -155,6 +161,14 @@ struct HistoryDay: Identifiable {
         let pauses = owned.filter { $0.kind == .break }
         breaks = pauses
         let nights = sessions.filter { $0.kind == .nightSleep }
+        // Ambiguous wakes and unfinished nights need review, not another record.
+        var options: [RecordOption] = []
+        if snapshot.storageIsReadable {
+            if morning == .missing { options.append(.wake) }
+            options.append(.nap)
+            if nights.isEmpty { options.append(.night) }
+        }
+        recordOptions = options
         let naps = sessions.filter { $0.kind == .dayNap }
         let links = snapshot.wakes.filter { evidence in
             guard let id = evidence.completedNightID else { return false }
@@ -206,7 +220,7 @@ struct HistoryDay: Identifiable {
 
         if !snapshot.storageIsReadable { status = .unavailable }
         else if conflict { status = .conflict }
-        else if sessions.isEmpty && start == nil { status = .empty }
+        else if sessions.isEmpty && start == nil { status = overnight == nil ? .empty : .overnight }
         else if badBreak { status = .awake }
         else if let gap { status = gap.kind == .nightSleep ? .nightEnd : .napEnd }
         else if live != nil || !past { status = .inProgress }
