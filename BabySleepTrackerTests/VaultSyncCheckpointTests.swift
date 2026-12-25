@@ -413,3 +413,108 @@ extension VaultSyncCheckpointTests {
     }
 }
 #endif
+
+#if DEBUG
+extension VaultSyncCheckpointTests {
+    @MainActor
+    func testAutoSyncReopensQueueOnReconnectWithoutManualSync() async throws {
+        let project = "abcdefghijklmnopqrst"
+        let server = SyntheticTransport()
+        let vault = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        XCTAssertEqual(try vault.enqueue(), .queued)
+        let reopened = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        let done = expectation(description: "Automatic upload")
+        var attempts = 0
+        let auto = VaultAutoSync(attempt: {
+            attempts += 1
+            return try await reopened.sendPending(using: server)
+        }, report: {
+            XCTAssertEqual($0, .confirmed)
+            done.fulfill()
+        })
+        auto.pathChanged(connected: false)
+        auto.request()
+        await Task.yield()
+        XCTAssertEqual(attempts, 0)
+        await server.connect()
+        auto.pathChanged(connected: true)
+        auto.pathChanged(connected: true)
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertEqual(attempts, 1)
+        XCTAssertEqual(try reopened.status(), .confirmed)
+        let clean = try await reopened.sendPending(using: server)
+        XCTAssertNil(clean)
+        XCTAssertEqual(try reopened.repeatFixture(), .queued)
+        XCTAssertEqual(try reopened.repeatFixture(), .queued)
+        let result = try await reopened.sendPending(using: server)
+        XCTAssertEqual(result, .confirmed)
+        let applied = await server.appliedIDs
+        XCTAssertEqual(applied.count, 2)
+        XCTAssertEqual(Set(applied).count, 1)
+    }
+
+    @MainActor
+    func testAutoSyncContinuesAfterThreeFailuresAndCapsDelay() async {
+        var delays: [UInt64] = []
+        var attempts = 0
+        let done = expectation(description: "Network recovered")
+        let auto = VaultAutoSync(attempt: {
+            attempts += 1
+            if attempts <= 7 { throw SyncFailure.unavailable }
+            return .confirmed
+        }, report: { if $0 == .confirmed { done.fulfill() } },
+        sleep: { delays.append($0 / 1_000_000_000) })
+        auto.pathChanged(connected: true)
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertEqual(delays, [2, 4, 8, 16, 32, 60, 60])
+    }
+
+    @MainActor
+    func testAutoSyncCancellationSuppressesLateReplyAndForegroundResumes() async {
+        let started = expectation(description: "First attempt")
+        let done = expectation(description: "New foreground attempt")
+        var held: CheckedContinuation<Void, Never>?
+        var events: [VaultAutoSync.Event] = []
+        var count = 0
+        let auto = VaultAutoSync(attempt: {
+            count += 1
+            if count == 1 {
+                await withCheckedContinuation { held = $0; started.fulfill() }
+                return .confirmed
+            }
+            throw SyncFailure.forbidden
+        }, report: {
+            events.append($0)
+            if $0 == .denied { done.fulfill() }
+        }, sleep: { _ in XCTFail("Permission errors must not be retried") })
+        auto.pathChanged(connected: true)
+        await fulfillment(of: [started], timeout: 3)
+        auto.pathChanged(connected: false)
+        held?.resume()
+        auto.pathChanged(connected: true)
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertEqual(events, [.denied])
+        XCTAssertEqual(count, 2)
+    }
+
+    @MainActor
+    func testAutoSyncCoalescesEventsDuringQueueInspection() async {
+        var count = 0
+        let done = expectation(description: "Enqueue during initial inspection")
+        var auto: VaultAutoSync!
+        auto = VaultAutoSync(attempt: {
+            count += 1
+            if count == 1 {
+                auto.request()
+                auto.request()
+                return nil
+            }
+            return .confirmed
+        }, report: { _ in done.fulfill() })
+        auto.pathChanged(connected: true)
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertEqual(count, 2)
+        auto = nil
+    }
+}
+#endif

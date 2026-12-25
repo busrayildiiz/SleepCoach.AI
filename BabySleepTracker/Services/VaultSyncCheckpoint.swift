@@ -178,6 +178,21 @@ struct DevelopmentVault {
         return .queued
     }
 
+    /// Explicitly repeat the test after the original fixture was already confirmed.
+    /// Keep the record ID and content, and use optimistic concurrency for the new operation.
+    func repeatFixture() throws -> Status {
+        let current = try status()
+        guard current == .confirmed else { return current }
+        var replica = try store.offlineReplica(for: scope)
+        try replica.write(Self.nap, id: Self.record)
+        return .queued
+    }
+
+    func sendPending(using transport: any Transport) async throws -> Status? {
+        guard try status() == .queued else { return nil }
+        return try await synchronize(using: transport)
+    }
+
     func synchronize(using transport: any Transport) async throws -> Status {
         var replica = try store.offlineReplica(for: scope)
         try await replica.sync(using: FixtureTransport(base: transport))
@@ -195,7 +210,7 @@ struct DevelopmentVault {
 
         func apply(_ mutation: Mutation, scope: Scope) async throws {
             guard scope.profile == profile, mutation.recordID == record,
-                  mutation.baseRevision == 0, mutation.value == nap else { throw SyncFailure.invalidChange }
+                  mutation.value == nap else { throw SyncFailure.invalidChange }
             try await base.apply(mutation, scope: scope)
         }
 
@@ -209,8 +224,18 @@ struct DevelopmentVault {
 /// Serialize access across settings windows, including retries after a transient failure.
 actor DevelopmentVaultRunner {
     static let shared = DevelopmentVaultRunner()
-    enum Action { case inspect, enqueue, synchronize }
+    enum Action: Equatable { case inspect, enqueue, repeatFixture, synchronize }
     private var busy = false
+
+    func flush(session: SupabaseSession, project: String) async throws -> DevelopmentVault.Status? {
+        guard !busy else { throw SecureStorageFailure.staleOperation }
+        busy = true
+        defer { busy = false }
+        guard let account = try await session.savedAccount() else { return nil }
+        try Task.checkCancellation()
+        let vault = try DevelopmentVault(account: account, project: project)
+        return try await vault.sendPending(using: session)
+    }
 
     func run(_ action: Action, session: SupabaseSession, project: String) async throws -> DevelopmentVault.Status {
         guard !busy else { throw SecureStorageFailure.staleOperation }
@@ -222,6 +247,7 @@ actor DevelopmentVaultRunner {
         switch action {
         case .inspect: return try vault.status()
         case .enqueue: return try vault.enqueue()
+        case .repeatFixture: return try vault.repeatFixture()
         case .synchronize: return try await vault.synchronizeWithRetry(using: session)
         }
     }
@@ -239,6 +265,79 @@ extension DevelopmentVault {
             }
         }
         return try await synchronize(using: transport)
+    }
+}
+
+/// A satisfied path does not guarantee that Supabase is reachable. Retry transient
+/// failures while active, even if the system never reports another path change.
+@MainActor
+final class VaultAutoSync {
+    enum Event: Equatable { case waiting, confirmed, conflict, denied, failed, signedOut }
+    typealias Attempt = @MainActor () async throws -> DevelopmentVault.Status?
+    private let attempt: Attempt
+    private let report: @MainActor (Event) -> Void
+    private let sleep: (UInt64) async throws -> Void
+    private var online = false
+    private var task: Task<Void, Never>?
+    private var generation = UUID()
+    private var requested = false
+
+    init(attempt: @escaping Attempt, report: @escaping @MainActor (Event) -> Void,
+         sleep: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }) {
+        self.attempt = attempt
+        self.report = report
+        self.sleep = sleep
+    }
+
+    func pathChanged(connected: Bool) {
+        guard online != connected else { return }
+        online = connected
+        if connected { request() } else { cancel() }
+    }
+
+    func cancel() {
+        generation = UUID()
+        task?.cancel()
+        task = nil
+        requested = false
+    }
+
+    func request() {
+        guard online else { return }
+        requested = true
+        guard task == nil else { return }
+        let epoch = generation
+        task = Task { [weak self] in await self?.drain(epoch) }
+    }
+
+    private func drain(_ epoch: UUID) async {
+        defer { if generation == epoch { task = nil } }
+        var seconds: UInt64 = 2
+        while requested && generation == epoch && !Task.isCancelled {
+            requested = false
+            do {
+                let status = try await attempt()
+                guard generation == epoch else { return }
+                switch status {
+                case .confirmed: report(.confirmed)
+                case .conflict: report(.conflict)
+                default: break
+                }
+            } catch {
+                guard generation == epoch, !Task.isCancelled else { return }
+                switch error {
+                case SyncFailure.unavailable, SecureStorageFailure.staleOperation:
+                    if error as? SyncFailure == .unavailable { report(.waiting) }
+                    do { try await sleep(seconds * 1_000_000_000) } catch { return }
+                    guard generation == epoch else { return }
+                    seconds = min(60, seconds * 2)
+                    requested = true
+                case SyncFailure.forbidden: report(.denied); return
+                case SessionFailure.signedOut: report(.signedOut); return
+                default: report(.failed); return
+                }
+            }
+        }
     }
 }
 #endif

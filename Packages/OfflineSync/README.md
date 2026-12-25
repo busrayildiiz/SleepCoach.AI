@@ -1,6 +1,6 @@
 # OfflineSync
 
-Bağımsız Swift prototipi. Bu dizinde `swift test` çalıştırılır. Uygulama hedefi paketi yerel bağımlılık olarak içerir. Otomatik ağ aktarımı yoktur. Sentetik gündüz ve gece uykuları, bağlı uyanık aralar ve sabah uyanışları desteklenir.
+Bağımsız Swift prototipi. Bu dizinde `swift test` çalıştırılır. Uygulama hedefi paketi yerel bağımlılık olarak içerir. Otomatik gönderim yalnızca Debug şemasındaki sentetik test kasasında etkindir. Sentetik gündüz ve gece uykuları, bağlı uyanık aralar ve sabah uyanışları desteklenir.
 
 - Her hesap ve bebek çifti için tek yazarlı bir Replica ve ayrı Checkpoint kullanın. Aynı depoyu kullanan kopyaları paralel çalıştırmayın. Yerel görünüm, son sunucu görüntüsüne bekleyen işlemler uygulanarak hesaplanır.
 - Bağlantı döndüğünde sync çağrılır. Sunucu işlemleri kimlik ve içerik üzerinden tekilleştirir. Kesilen tur aynı işlem kimlikleriyle yeniden denenir. Her başarılı değişiklik kayıt sürümünü bir artırır.
@@ -47,15 +47,17 @@ Debug sürümünde aynı iki ortam değişkeniyle Ayarlar → Supabase · Kalıc
 
 Uygulama proje başına tek SupabaseSession kullanır. Keychain öğesi yalnızca kilidi açık bu cihazdan erişilebilir ve iCloud ile eşitlenmez. Hesap kimliği, geçerlilik süresi ve iki token birlikte güncellenir. Parola saklanmaz. Kayıtlı hesap tek başına erişim kanıtı değildir.
 
-Yenileme istek öncesinde son 60 saniyede veya ilk 401 yanıtında yapılır. Arka planda zamanlayıcı çalışmaz. Eşzamanlı çağrılar tek yenileme bekler. Sunucu geçersiz yenileme tokenını açıkça bildirdiğinde oturum temizlenir. Çıkış diğer cihazları etkilemez. Bu ekran yerel kasayı açmaz, kayıtları eşitlemez. Gerçek kullanıcı arayüzü ve hesap silme ayrıca ele alınacak.
+Yenileme istek öncesinde son 60 saniyede veya ilk 401 yanıtında yapılır. Arka planda zamanlayıcı çalışmaz. Eşzamanlı çağrılar tek yenileme bekler. Sunucu geçersiz yenileme tokenını açıkça bildirdiğinde oturum temizlenir. Çıkış diğer cihazları etkilemez. Oturum açıldığında bekleyen sentetik test işlemleri denetlenir. Gerçek kullanıcı arayüzü ve hesap silme ayrıca ele alınacak.
 
 ## Şifreli test kasasını Supabase ile eşitleme
 
 Debug, yalnızca `sleepcoach-dev` ve Test 7'de paylaşılan sentetik profil için tasarlandı. Xcode'da iki ortam değişkeninin etkin olduğu şemadan başlatın. Ayarlar → Supabase · Kalıcı test oturumu bölümünü kullanın.
 
-1. Anne ile oturum açın. İnterneti kapatın ve “30 dk uykuyu kuyruğa ekle” düğmesine dokunun. Bu adım ağa çıkmaz. Uygulamayı durdurup Xcode'dan yeniden başlatın. “Kasa durumunu göster” bekleyen kaydı göstermeli.
-2. “Test kaydını eşitle” düğmesine basın. Ekranda kalın. Bağlantı hatasında 2, 4 ve 8 saniye aralıklarla üç ek deneme yapılır. İnterneti açın. Denemeler bittiyse tekrar eşitleyin. “30 dakika · Sunucu kaydı şifreli kasada.” mesajını bekleyin.
-3. Çıkış yapıp baba hesabıyla oturum açın. İlk kez kullanılan baba kasası boş olmalı. Kuyruğa eklemeden “Test kaydını eşitle” düğmesine basın. Aynı mesajı bekleyin. İnterneti kapatın ve yeniden başlattıktan sonra “Kasa durumunu göster” ile yerel kopyayı kontrol edin.
-4. Yabancı hesapla eşitleme erişim reddi vermeli. Erişim reddi otomatik denenmez. Yerel durum son başarılı eşitlemeyi gösterir ve güncel sunucu yetkisini kanıtlamaz.
+1. Anne ile oturum açın. İnterneti kapatın. Kayıt daha önce doğrulandıysa “Aynı kaydı tekrar kuyruğa al” seçeneğini kullanın. Boş kasada “30 dk uykuyu kuyruğa ekle” seçeneğini kullanın. Tekrar denemede aynı kimlik ve içerik yeni işlem kimliğiyle gönderilir. Sürüm bir artabilir.
+2. “Gönderilmeyi bekliyor” mesajından sonra en az 30 saniye çevrimdışı kalın. İnterneti açın. Eşitleme düğmesine dokunmadan “30 dakika · Otomatik eşitleme tamamlandı.” mesajını bekleyin. Başka bir sekmeye geçseniz de uygulama ön plandayken gönderim devam eder. “Kasa durumunu göster” yalnızca son yerel durumu okur.
+3. Yeniden başlatma testi için ilk adımı tekrarlayın. Uygulamayı kapatın. İnterneti açıp aynı şemayla Xcode'dan başlatın. Ayarlar açılmadan da kuyruk kontrol edilir. Kasa durumunda sunucu kaydının doğrulandığını kontrol edin.
+4. Baba hesabında ilk indirme için “Test kaydını eşitle” seçeneği kullanılabilir. Yabancı hesapta bu işlem reddedilmelidir. Boş kuyrukta otomatik indirme yapılmaz.
 
-Kasa dosyası ve cihaz anahtarı proje, hesap ve profil bazında ayrılır. Çıkış kuyruktaki veriyi silmez. Gönderim yalnızca sabit kimlikli sentetik uykunun ilk sürümüne izin verir. Tekrarlanan testler ikinci kayıt oluşturmaz. Sunucudaki farklı değer veya silme işareti ezilmez. Sunucu profil görüntüsünden yalnızca test kaydı bu kasanın şifreli Replica durumunda tutulur. Test kaydı Supabase'de kalır. Ana uygulamanın uyku geçmişi, eski kayıtlar ve arka planda sürekli eşitleme bu denemeye dahil değildir.
+Uygulama aktifken NWPathMonitor bağlantıyı izler. İlk uygun bağlantı, tekrar bağlanma, kalıcı giriş ve yeni kuyruk işlemi denetim başlatır. Sunucuya ulaşılamazsa bekleme 2 saniyeden başlayarak 60 saniyeye kadar ikiye katlanır. Erişim reddi ve sürüm çakışması tekrarlı denemeyi durdurur. Çıkış veya arka plana geçiş devam eden otomatik görevi iptal eder. Sonraki girişte veya ön plana dönüşte yalnızca geçerli hesabın kuyruğu açılır. Uygulama kapalıyken gönderim yapılmaz.
+
+Kasa dosyası ve cihaz anahtarı proje, hesap ve profil bazında ayrılır. Çıkış kuyruktaki veriyi silmez. Gönderim yalnızca sabit kimlikli sentetik uykuya izin verir. Sunucudaki farklı bir değer veya silme işareti ezilmez. Sunucu profil görüntüsünden yalnızca test kaydı bu kasanın şifreli Replica durumunda tutulur. Test kaydı Supabase'de kalır. Ana uygulamanın uyku geçmişi ve eski kayıtlar bu denemeye dahil değildir.

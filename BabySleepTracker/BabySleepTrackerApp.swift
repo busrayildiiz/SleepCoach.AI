@@ -2,6 +2,9 @@ import SwiftUI
 
 @main
 struct BabySleepTrackerApp: App {
+    #if DEBUG
+    @Environment(\.scenePhase) private var phase
+    #endif
     @AppStorage("appAppearance") private var appAppearance: String = "system"
 
     init() {
@@ -51,6 +54,10 @@ struct BabySleepTrackerApp: App {
         WindowGroup {
             RootView()
                 .preferredColorScheme(colorScheme)
+                #if DEBUG
+                .onAppear { DevelopmentSyncModel.shared.setActive(phase == .active) }
+                .onChange(of: phase) { DevelopmentSyncModel.shared.setActive($0 == .active) }
+                #endif
         }
     }
 

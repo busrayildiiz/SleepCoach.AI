@@ -10,6 +10,7 @@ import SwiftUI
 import PhotosUI
 #if DEBUG
 import OfflineSync
+import Network
 #endif
 
 @MainActor
@@ -883,12 +884,62 @@ private struct SupabaseTestSection: View {
 
 #if DEBUG
 @MainActor
-private struct PersistentSessionSection: View {
-    private static let session: SupabaseSession? = {
+final class DevelopmentSyncModel: ObservableObject {
+    static let shared = DevelopmentSyncModel()
+    @Published private(set) var event: VaultAutoSync.Event?
+    let session: SupabaseSession?
+    let project: String
+    private var monitor: NWPathMonitor?
+    private var monitorID = UUID()
+    private lazy var sync = VaultAutoSync(attempt: { [weak self] in
+        guard let self, let session = self.session else { return nil }
+        return try await DevelopmentVaultRunner.shared.flush(session: session, project: self.project)
+    }, report: { [weak self] in self?.event = $0 })
+
+    private init() {
         let env = ProcessInfo.processInfo.environment
-        return try? SupabaseSession(project: env["SC_SUPABASE_REF"] ?? "",
-                                    publishableKey: env["SC_SUPABASE_PUBLISHABLE_KEY"] ?? "")
-    }()
+        let ref = env["SC_SUPABASE_REF"] ?? ""
+        project = ref
+        session = try? SupabaseSession(project: ref, publishableKey: env["SC_SUPABASE_PUBLISHABLE_KEY"] ?? "")
+    }
+
+    func setActive(_ active: Bool) {
+        guard session != nil else { return }
+        if !active {
+            monitorID = UUID()
+            monitor?.cancel()
+            monitor = nil
+            sync.pathChanged(connected: false)
+            return
+        }
+        guard monitor == nil else { return }
+        let pathMonitor = NWPathMonitor()
+        monitor = pathMonitor
+        let id = monitorID
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let connected = path.status == .satisfied
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.monitorID == id else { return }
+                self.sync.pathChanged(connected: connected)
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "SleepCoach.test-vault.network"))
+    }
+
+    func checkQueue() {
+        event = nil
+        sync.request()
+    }
+
+    func reset() {
+        sync.cancel()
+        event = nil
+    }
+}
+
+@MainActor
+private struct PersistentSessionSection: View {
+    @ObservedObject private var automatic = DevelopmentSyncModel.shared
 
     private enum Action { case login, check, logout, vault(DevelopmentVaultRunner.Action) }
     @State private var operation: Task<Void, Never>?
@@ -908,10 +959,11 @@ private struct PersistentSessionSection: View {
                     Button("Oturumu doğrula") { run(.check) }
                     Divider()
                     Text("Şifreli test kasası").font(.headline)
-                    Text("Yalnızca 30 dakikalık sentetik uyku. Eşitleme bağlantı hatasında üç kez yeniden denenir.")
+                    Text("Bekleyen test kaydı bağlantı gelince uygulama açıkken otomatik gönderilir.")
                         .font(.footnote)
                     Button("Kasa durumunu göster") { run(.vault(.inspect)) }
                     Button("30 dk uykuyu kuyruğa ekle") { run(.vault(.enqueue)) }
+                    Button("Aynı kaydı tekrar kuyruğa al") { run(.vault(.repeatFixture)) }
                     Button("Test kaydını eşitle") { run(.vault(.synchronize)) }
                     Divider()
                     Button("Çıkış yap", role: .destructive) { run(.logout) }
@@ -934,6 +986,17 @@ private struct PersistentSessionSection: View {
             }
             .disabled(busy)
         }
+        .onChange(of: automatic.event) { event in
+            guard let event else { return }
+            switch event {
+            case .confirmed: message = "30 dakika · Otomatik eşitleme tamamlandı."
+            case .waiting: message = "Bağlantı bekleniyor. Otomatik yeniden denenecek."
+            case .conflict: message = "Sunucudaki farklı kaydın üzerine yazılmadı."
+            case .denied: message = "Erişim reddedildi. Otomatik eşitleme durdu."
+            case .signedOut: saved = false; message = "Tekrar giriş yap."
+            case .failed: message = "Otomatik eşitleme durdu. Kasa ve oturumu kontrol et."
+            }
+        }
         .task(id: active && phase == .active) {
             guard active, phase == .active else {
                 operation?.cancel()
@@ -941,7 +1004,7 @@ private struct PersistentSessionSection: View {
                 message = ""
                 return
             }
-            guard let session = Self.session else { message = "Supabase ayarlarını kontrol et."; return }
+            guard let session = automatic.session else { message = "Supabase ayarlarını kontrol et."; return }
             await restore(session)
         }
         .onDisappear { operation?.cancel(); password = "" }
@@ -953,7 +1016,7 @@ private struct PersistentSessionSection: View {
     }
 
     private func run(_ action: Action) {
-        guard !busy, let session = Self.session else { return }
+        guard !busy, let session = automatic.session else { return }
         let secret = password
         password = ""
         busy = true
@@ -963,8 +1026,11 @@ private struct PersistentSessionSection: View {
             do {
                 switch action {
                 case .vault(let command):
-                    let project = ProcessInfo.processInfo.environment["SC_SUPABASE_REF"] ?? ""
+                    let project = automatic.project
                     let status = try await DevelopmentVaultRunner.shared.run(command, session: session, project: project)
+                    if status == .queued, command == .enqueue || command == .repeatFixture {
+                        automatic.checkQueue()
+                    }
                     try Task.checkCancellation()
                     switch status {
                     case .empty: message = "Bu hesapta 30 dakikalık test kaydı yok."
@@ -975,10 +1041,12 @@ private struct PersistentSessionSection: View {
                 case .login:
                     try await session.signIn(email: account.rawValue, password: secret)
                     message = "Oturum kaydedildi."
+                    automatic.checkQueue()
                 case .check:
                     let profiles = try await session.profiles()
                     message = "Oturum doğrulandı. Erişilebilir profil sayısı \(profiles.count)."
                 case .logout:
+                    automatic.reset()
                     try await session.signOut()
                     message = "Çıkış yapıldı."
                 }
