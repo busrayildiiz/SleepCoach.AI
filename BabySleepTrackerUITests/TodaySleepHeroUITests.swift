@@ -3,13 +3,14 @@ import XCTest
 @MainActor
 final class TodaySleepHeroUITests: XCTestCase {
     private func launch(_ scenario: String, live: Bool = false, large: Bool = false, dark: Bool = false,
-                        xxl: Bool = false, historicalNightStart: Date? = nil, cardReference: Bool = false) -> XCUIApplication {
+                        nightStartsToday: Bool = false, xxl: Bool = false, historicalNightStart: Date? = nil, cardReference: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM agent.
         app.launchEnvironment["SLEEP_HERO_UI_TESTS"] = "1"
         app.launchEnvironment["SLEEP_HERO_SCENARIO"] = scenario
         if live { app.launchEnvironment["SLEEP_HERO_LIVE_CLOCK"] = "1" }
+        if nightStartsToday { app.launchEnvironment["SLEEP_HERO_NIGHT_STARTS_TODAY"] = "1" }
         if dark { app.launchEnvironment["SLEEP_HERO_DARK"] = "1" }
         if xxl { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"] }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
@@ -31,14 +32,19 @@ final class TodaySleepHeroUITests: XCTestCase {
         image.lifetime = .keepAlways
         add(image)
     }
-    private func reveal(_ element: XCUIElement, app: XCUIApplication) {
+    private func reveal(_ element: XCUIElement, app: XCUIApplication, aboveSave: Bool = false) {
         for _ in 0..<8 {
             let window = app.windows.firstMatch.frame
             let tab = app.buttons["recording.addSleep"]
-            let bottom = tab.exists && tab.isHittable ? tab.frame.minY : window.maxY
+            // Even a disabled Save footer can cover the middle of a large confirmation row.
+            let bottom = aboveSave ? app.buttons["recording.save"].frame.minY - 12 :
+                (tab.exists && tab.isHittable ? tab.frame.minY : window.maxY)
             let visible = CGRect(x: window.minX, y: window.minY + 44, width: window.width,
                                  height: max(0, bottom - window.minY - 44))
-            if element.exists && element.isHittable && visible.contains(CGPoint(x: element.frame.midX, y: element.frame.midY)) { return }
+            if element.exists && element.isHittable {
+                let frame = element.frame
+                if aboveSave ? visible.contains(frame) : visible.contains(CGPoint(x: frame.midX, y: frame.midY)) { return }
+            }
             // Keep large-type hero actions reachable on SE without overshooting them.
             let distance = element.exists ? element.frame.midY - visible.midY : visible.height
             let step = min(abs(distance), visible.height * 0.4)
@@ -82,6 +88,53 @@ final class TodaySleepHeroUITests: XCTestCase {
             assertCenteredPlanUpdate(in: app, blocking: app.buttons["recording.addSleep"])
             capture(screenshot, app: app)
         }
+    }
+
+    func testCoachReasoningKeepsCurrentSleepSeparateFromAnObservedEnd() {
+        let app = launch("coachNapActive", live: true, dark: true)
+        app.buttons["AI Coach"].tap()
+        XCTAssertTrue(app.staticTexts["coach.currentSleep"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["coach.currentSleep"].label, "Sleeping now")
+        XCTAssertFalse(app.staticTexts["coach.nextSleep"].exists)
+        capture("coach-current-sleep", app: app)
+        app.buttons["Reasoning"].tap()
+        XCTAssertTrue(app.staticTexts["MEDICAL EVIDENCE"].waitForExistence(timeout: 5))
+        let context = app.staticTexts["coach.reasoning.context"]
+        reveal(context, app: app)
+        XCTAssertTrue(context.label.contains("still sleeping"))
+        XCTAssertFalse(app.staticTexts["coach.reasoning.details"].exists)
+        capture("coach-reasoning-active", app: app)
+    }
+
+    func testLiveNapAppearsInHistoryBeforeBedtimeAndStopsOnFinish() {
+        let app = launch("napActive", live: true)
+        let finish = app.buttons["home.plan.finishNap"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        app.buttons["History"].tap()
+        // The fixture starts 72 minutes ago and can belong to yesterday.
+        let owner = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'history.strip.' AND value CONTAINS 'Day in progress'"
+        )).firstMatch
+        XCTAssertTrue(owner.waitForExistence(timeout: 5))
+        if !owner.isSelected { owner.tap() }
+        let segment = app.buttons["history.arc.22222222-2222-2222-2222-222222222222"]
+        let total = app.buttons["history.overview.total"]
+        XCTAssertTrue(segment.waitForExistence(timeout: 5))
+        XCTAssertTrue(total.label.contains("Live"), total.label)
+        XCTAssertFalse(app.buttons["history.overview.review"].exists)
+        capture("history-live-nap", app: app)
+
+        app.buttons["Home"].tap()
+        tapHomeButton("home.plan.finishNap", app: app)
+        let editor = app.navigationBars["Finish Nap"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        app.buttons["recording.save"].tap()
+        dismissed(editor)
+        assertUpdateFeedback(app, screenshot: "history-finish-nap-update")
+        app.buttons["History"].tap()
+        XCTAssertTrue(segment.waitForExistence(timeout: 5))
+        XCTAssertFalse(total.label.contains("Live"), total.label)
+        XCTAssertFalse(total.label.contains("Unavailable"), total.label)
     }
 
     func testNapEndRequiresSaveAndBreakKeepsParentRoute() {
@@ -224,7 +277,16 @@ final class TodaySleepHeroUITests: XCTestCase {
         tapHomeButton("home.plan.event.bedtime", app: app)
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].waitForExistence(timeout: 5), app.debugDescription)
         let ongoing = app.switches["recording.ongoing"]
-        reveal(ongoing, app: app)
+        // The switch is the final control above the fixed Save footer.
+        // A partially covered SwiftUI row can still report itself as hittable.
+        let form = app.scrollViews.containing(.switch, identifier: "recording.ongoing").firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 5))
+        for _ in 0..<4 {
+            if ongoing.isHittable && ongoing.frame.maxY <= app.buttons["recording.save"].frame.minY - 12 { break }
+            form.swipeUp()
+        }
+        XCTAssertTrue(ongoing.isHittable)
+        XCTAssertLessThanOrEqual(ongoing.frame.maxY, app.buttons["recording.save"].frame.minY - 12)
         XCTAssertEqual(ongoing.value as? String, "0")
         ongoing.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -20, dy: 0)).tap()
@@ -253,6 +315,12 @@ extension TodaySleepHeroUITests {
         tapHomeButton("home.plan.endSleep", app: app)
         let editor = app.navigationBars["Edit Night Sleep"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["recording.date.edit"].exists)
+        XCTAssertFalse(app.buttons["recording.start.edit"].exists)
+        XCTAssertFalse(app.buttons["recording.kind.nap"].exists)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Sleep duration")
+        XCTAssertTrue(app.buttons["recording.end.edit"].exists)
+        capture(large ? "edit-night-end-large" : "edit-night-end", app: app)
         let save = app.buttons["recording.save"]
         reveal(save, app: app)
         XCTAssertTrue(save.isEnabled); save.tap()
@@ -280,7 +348,7 @@ extension TodaySleepHeroUITests {
 
 extension TodaySleepHeroUITests {
     func testHomeEndNightStillSleepingConfirmsWithoutRecordingWake() {
-        let app = launch("nightActive", live: true, large: true)
+        let app = launch("nightActive", live: true, large: true, nightStartsToday: true)
         let end = app.buttons["home.plan.endSleep"]
         reveal(end, app: app); end.tap()
         let editor = app.navigationBars["Edit Night Sleep"]
@@ -410,7 +478,7 @@ extension TodaySleepHeroUITests {
         let save = app.buttons["recording.save"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
-        reveal(confirmation, app: app)
+        reveal(confirmation, app: app, aboveSave: true)
         confirmation.tap()
         XCTAssertTrue(save.isEnabled, "The unchanged endpoint can be explicitly confirmed.")
 
@@ -484,9 +552,14 @@ extension TodaySleepHeroUITests {
         XCTAssertFalse(save.isEnabled)
 
         let confirmation = app.buttons["recording.end.confirm"]
-        reveal(confirmation, app: app)
+        reveal(confirmation, app: app, aboveSave: true)
+        XCTAssertTrue(confirmation.isEnabled)
         confirmation.tap()
+        let confirmed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Observed end confirmed"), object: confirmation)
+        XCTAssertEqual(XCTWaiter.wait(for: [confirmed], timeout: 5), .completed)
         XCTAssertEqual(confirmation.label, "Observed end confirmed")
+        XCTAssertFalse(confirmation.isEnabled)
         reveal(save, app: app)
         XCTAssertTrue(save.isEnabled)
         save.tap()
@@ -540,9 +613,22 @@ extension TodaySleepHeroUITests {
         let wheels = app.datePickers["recording.end.time"].pickerWheels
         let hours = wheels.element(boundBy: 0)
         reveal(hours, app: app)
-        hours.adjust(toPickerWheelValue: "7")
-        wheels.element(boundBy: 1).adjust(toPickerWheelValue: "21")
-        if wheels.count == 3 { wheels.element(boundBy: 2).adjust(toPickerWheelValue: "AM") }
+        // A wheel may still be decelerating when adjust returns on compact
+        // devices. Let each selection settle before moving the next wheel.
+        func select(_ wheel: XCUIElement, _ target: String) {
+            for _ in 0..<2 {
+                wheel.adjust(toPickerWheelValue: target)
+                let ready = XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value == %@ OR value BEGINSWITH %@", target, target + " "),
+                    object: wheel)
+                if XCTWaiter.wait(for: [ready], timeout: 3) == .completed { return }
+            }
+            XCTFail("The time picker did not settle on \(target). Current value: \(String(describing: wheel.value))")
+        }
+        // Scrolling the hour through 12 can flip AM/PM. Set the period last.
+        select(hours, "7")
+        select(wheels.element(boundBy: 1), "21")
+        if wheels.count == 3 { select(wheels.element(boundBy: 2), "AM") }
     }
 
     private func selectedMinute(in wheel: XCUIElement) throws -> Int {
@@ -618,6 +704,9 @@ extension TodaySleepHeroUITests {
         let editor = app.navigationBars["Edit Night Sleep"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["recording.start.edit"].exists)
+        XCTAssertFalse(app.buttons["recording.date.edit"].exists)
+        XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "End unconfirmed")
+        XCTAssertEqual(app.staticTexts["recording.duration"].label, "–")
         XCTAssertFalse(app.buttons["recording.save"].isEnabled)
         let deferReview = app.buttons["recording.cancel"]
         XCTAssertEqual(deferReview.label, "Review later")

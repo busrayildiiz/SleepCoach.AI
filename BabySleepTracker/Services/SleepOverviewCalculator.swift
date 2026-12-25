@@ -164,6 +164,37 @@ struct SleepAccounting {
     let now: Date
     let calendar: Calendar
 
+
+    // Calendar context only. Keep the original night and its breaks on their Sleep Day.
+    struct Overnight {
+        let record: SleepRecord
+        let minutes: Int?
+    }
+
+    func overnight(on day: Date, activeID: UUID?) -> Overnight? {
+        guard let bounds = calendar.dateInterval(of: .day, for: day), bounds.start <= now else { return nil }
+        let nights = records.filter { record in
+            guard record.kind == .nightSleep, record.date < bounds.start else { return false }
+            if let end = record.completedEnd(at: now) { return end > bounds.start }
+            return record.isOngoing && record.id == activeID
+        }
+        guard nights.count == 1, let night = nights.first else { return nil }
+        let end = min(bounds.end, night.completedEnd(at: now) ?? now)
+        let window = DateInterval(start: bounds.start, end: end)
+        let uncertain = records.contains { record in
+            if record.kind == .break {
+                guard record.parentNapID == night.id, record.date < end else { return false }
+                guard let stop = record.completedEnd(at: now) else { return true }
+                return stop > bounds.start && (record.date < night.date || stop > (night.completedEnd(at: now) ?? now))
+            }
+            guard record.id != night.id, record.date < end else { return false }
+            return (record.completedEnd(at: now) ?? record.date) > bounds.start || record.date >= bounds.start
+        }
+        let minutes = uncertain ? nil : Self.netMinutes(records: records, now: now, window: window,
+                                                        sleepIDs: [night.id], completedBreaksOnly: true)
+        return Overnight(record: night, minutes: minutes)
+    }
+
     func records(on day: Date) -> [SleepRecord] {
         let sleeps = records.filter { $0.kind != .break && calendar.isDate($0.date, inSameDayAs: day) }
         let ids = Set(sleeps.map(\.id))
@@ -233,14 +264,16 @@ struct SleepAccounting {
         return completedSubtotal(for: selected, window: window)
     }
 
-    /// The Home subtotal can include one trusted current session. Archived open
+    /// The Home and History subtotal can include one trusted current session. Archived open
     /// records and intervals under review still require an observed end.
     func recordedProgress(on day: Date, kind: SleepKind? = nil, active: SleepRecord?) -> CompletedRecordedSubtotal {
         let completed = completedSubtotal(on: day, kind: kind)
         guard let active, active.isOngoing, active.date <= now,
               calendar.isDate(active.date, inSameDayAs: day),
               kind == nil || kind == active.kind else { return completed }
-        let conflict = conflicts(affecting: [active])
+        // An archived onset without an end is not evidence of sleeping through
+        // today's nap. Keep known cross-day intervals and all same-day conflicts.
+        let conflict = conflicts(affecting: [active], unresolvedSince: calendar.startOfDay(for: day))
         guard !conflict.assignment, !conflict.classification else {
             return .incomplete(completed.minutes, reason: .conflict)
         }
@@ -327,9 +360,15 @@ struct SleepAccounting {
     }
 
     /// No allocation rule is invented when user records disagree.
-    func conflicts(affecting selected: [SleepRecord], completedOnly: Bool = false, window: DateInterval? = nil) -> (classification: Bool, assignment: Bool) {
+    func conflicts(affecting selected: [SleepRecord], completedOnly: Bool = false,
+                   window: DateInterval? = nil, unresolvedSince: Date? = nil) -> (classification: Bool, assignment: Bool) {
         let ids = Set(selected.map(\.id))
-        let sleeps = records.filter { $0.kind != .break && (!completedOnly || $0.completedEnd(at: now) != nil) }
+        let sleeps = records.filter { record in
+            guard record.kind != .break else { return false }
+            if completedOnly { return record.completedEnd(at: now) != nil }
+            if let unresolvedSince, record.date < unresolvedSince { return record.observedEnd != nil }
+            return true
+        }
         var classification = false
         var assignment = false
         for (index, first) in sleeps.enumerated() where ids.contains(first.id) {

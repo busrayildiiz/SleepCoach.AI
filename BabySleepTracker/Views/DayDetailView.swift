@@ -84,9 +84,7 @@ struct DayDetailView: View {
         return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    dateHeader
-                    recordedSummary(accounting.completedSubtotal(on: day), readable: snapshot.storageIsReadable)
-                    morningWake(observations.wake(on: day, at: now, calendar: cal))
+                    dayOverview(accounting: accounting, observations: observations)
                     sleepRecords(sleeps, breaks: breaks, accounting: accounting, observations: observations)
                     planningSuggestions(hasNight: (snapshot.storageIsReadable ? sleeps : records)
                         .contains { $0.kind == .nightSleep })
@@ -99,14 +97,14 @@ struct DayDetailView: View {
                     .accessibilityFocused($coachFocused)
                     .accessibilityIdentifier("history.day.coach")
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 24)
             }
             .accessibilityIdentifier("history.day.scroll")
-            .foregroundStyle(RecordingColor.ink)
-            .background(RecordingColor.background.ignoresSafeArea())
-            .toolbarBackground(RecordingColor.background, for: .navigationBar)
+            .foregroundStyle(HomeColor.heading)
+            .background(HomeColor.stage.ignoresSafeArea())
+            .toolbarBackground(HomeColor.stage, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("Day detail")
             .navigationBarTitleDisplayMode(.inline)
@@ -125,7 +123,7 @@ struct DayDetailView: View {
                 }
             }
             .confirmationDialog("Add", isPresented: $showAddMenu, titleVisibility: .hidden) {
-                Button("Add Nap") { recordingSheet = .sleep(editing: nil, date: day) }
+                Button("Add Nap") { recordingSheet = .sleep(editing: nil, date: isToday ? Self.referenceNow : day) }
                 if isToday {
                     Button("Record Historical Morning Wake") { showHistoricalWake = true }
                         .accessibilityIdentifier("history.wake.open")
@@ -175,7 +173,8 @@ struct DayDetailView: View {
                 switch destination {
                 case .sleep(let editing, let date):
                     AddRecordView(defaultDate: date, editingRecord: editing,
-                                  vm: AddRecordViewModel(), onSave: onRecordUpsert)
+                                  vm: AddRecordViewModel(), recordingCalendar: editing == nil && !isToday ? cal : nil,
+                                  onSave: onRecordUpsert)
                 case .awakeBreak(let parent):
                     AddBreakView(parent: parent,
                                  existingBreaks: breaks.filter { $0.parentNapID == parent.id },
@@ -196,7 +195,7 @@ struct DayDetailView: View {
                 }
             }
         }
-        .tint(RecordingColor.accent)
+        .tint(HomeColor.accent)
         .homePlanUpdate(visibleUpdate, onDismiss: { planUpdate = nil }, onRetry: retryRefresh)
         .interactiveDismissDisabled(visibleUpdate != nil)
     }
@@ -264,76 +263,53 @@ struct DayDetailView: View {
     private var fullDate: Date.FormatStyle { shortDate.weekday(.abbreviated).year() }
     private var timeFormat: Date.FormatStyle { dateFormat.hour().minute() }
 
-    private var dateHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Group {
-                if isToday {
-                    Text("Today · \(day.formatted(shortDate))")
-                        .accessibilityLabel(Text("Today, \(day.formatted(fullDate))"))
-                } else {
-                    Text(day, format: fullDate)
-                        .accessibilityLabel(Text(day.formatted(fullDate)))
+    private func dayOverview(accounting: SleepAccounting, observations: DayDetailObservationProjection) -> some View {
+        let readable = observations.snapshot.storageIsReadable
+        let subtotal = accounting.completedSubtotal(on: day)
+        let selected = readable ? accounting.records(on: day) : []
+        return HistoryCard(hero: true) {
+            let layout = dynamicType >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                dateHeader
+                if readable && subtotal.isIncomplete && subtotal.unavailableReason != .missing {
+                    Label("Incomplete", systemImage: "clock")
+                        .homeFont(12, weight: .semibold, relativeTo: .caption)
+                        .foregroundStyle(HomeColor.warm)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(HomeColor.breakTile, in: Capsule())
+                        .accessibilityHidden(true)
                 }
             }
-            .font(.title2.weight(.bold))
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("history.day.date")
-            Text("Sleep Day · \(day.formatted(dateFormat.timeZone(.localizedGMT(.short))))")
-                .font(.footnote)
-                .foregroundStyle(RecordingColor.secondary)
+            DaySleepMetrics(subtotal: subtotal, readable: readable, records: selected)
+            Divider()
+            morningWake(observations.wake(on: day, at: now, calendar: cal))
         }
     }
 
-    private func recordedSummary(_ subtotal: CompletedRecordedSubtotal, readable: Bool) -> some View {
-        let amount = readable ? subtotal.minutes.map(TimeFormat.minutes) : nil
-        let value: String
-        if !readable { value = String(localized: "Unavailable") }
-        else { value = amount ?? String(localized: "Unknown") }
-        let total = Text(value).font(.title.weight(.bold)).monospacedDigit()
-        let status = summaryStatus(subtotal, readable: readable)
-        return VStack(alignment: .leading, spacing: 5) {
-            Text("Recorded sleep").font(.footnote).foregroundStyle(RecordingColor.secondary)
-            if dynamicType.isAccessibilitySize {
-                total
-                status
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline) { total; Spacer(); status }
-                    VStack(alignment: .leading, spacing: 6) { total; status }
+    private var dateHeader: some View {
+        HStack(spacing: 9) {
+            HomeArt.overview.image(size: 46)
+            VStack(alignment: .leading, spacing: 3) {
+                Group {
+                    if isToday {
+                        Text("Today · \(day.formatted(shortDate))")
+                            .accessibilityLabel(Text("Today, \(day.formatted(fullDate))"))
+                    } else {
+                        Text(day, format: fullDate)
+                            .accessibilityLabel(Text(day.formatted(fullDate)))
+                    }
                 }
+                .homeFont(19, weight: .semibold, relativeTo: .title3)
+                .foregroundStyle(HomeColor.heading)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("history.day.date")
+                Text("Sleep Day · \(day.formatted(dateFormat.timeZone(.localizedGMT(.short))))")
+                    .homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted)
             }
-            if readable {
-                switch subtotal.unavailableReason {
-                case .conflict:
-                    Text("Review the conflicting sleep records.").font(.footnote).foregroundStyle(RecordingColor.secondary)
-                case .unresolvedBreak:
-                    Text("An awake break needs a confirmed end.").font(.footnote).foregroundStyle(RecordingColor.secondary)
-                default:
-                    EmptyView()
-                }
-            }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .detailSurface()
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("history.day.summary")
-    }
-
-    @ViewBuilder
-    private func summaryStatus(_ subtotal: CompletedRecordedSubtotal, readable: Bool) -> some View {
-        if !readable {
-            Text("Saved sleep records could not be opened.").font(.footnote).foregroundStyle(RecordingColor.secondary)
-        } else if subtotal.unavailableReason == .missing {
-            Text("No recorded subtotal").font(.footnote).foregroundStyle(RecordingColor.secondary)
-        } else if subtotal.isIncomplete {
-            Label("Incomplete", systemImage: "minus.circle")
-                .font(.footnote)
-                .foregroundStyle(ObservationStatusColor.caution)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(ObservationStatusColor.caution.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
-        }
     }
 
     private func morningWake(_ wake: DayDetailObservationProjection.Wake) -> some View {
@@ -342,20 +318,15 @@ struct DayDetailView: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
             if !dynamicType.isAccessibilitySize {
-                Image(systemName: "sun.max")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(RecordingColor.accent)
-                    .padding(10)
-                    .background(RecordingColor.inset, in: RoundedRectangle(cornerRadius: 13))
-                    .accessibilityHidden(true)
+                HomeArt.morningWake.image(size: 44)
             }
             VStack(alignment: .leading, spacing: 4) {
                 if dynamicType.isAccessibilitySize {
                     Label("Morning wake", systemImage: "sun.max")
-                        .font(.footnote)
-                        .foregroundStyle(RecordingColor.secondary)
+                        .homeFont(13, relativeTo: .footnote)
+                        .foregroundStyle(HomeColor.muted)
                 } else {
-                    Text("Morning wake").font(.footnote).foregroundStyle(RecordingColor.secondary)
+                    Text("Morning wake").homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                 }
                 wakeDescription(wake)
             }
@@ -368,13 +339,10 @@ struct DayDetailView: View {
                 switch wake {
                 case .recorded:
                     Button(action: openWakeCorrection) {
-                        Label("Edit", systemImage: "pencil")
-                            .font(.subheadline)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                        DetailEditLabel()
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(RecordingColor.accent)
+                    .foregroundStyle(HomeColor.accent)
                     .accessibilityLabel(Text("Edit morning wake, \(day.formatted(fullDate))"))
                     .accessibilityIdentifier(isHistorical ? "history.wake.review" : "history.wake.edit")
                 case .missing:
@@ -388,18 +356,17 @@ struct DayDetailView: View {
                 }
             }
         }
-        .padding(13)
-        .detailSurface()
+        .frame(minHeight: 48)
     }
 
     @ViewBuilder
     private func wakeDescription(_ wake: DayDetailObservationProjection.Wake) -> some View {
         switch wake {
         case .recorded(let time, let verified):
-            let value = Text(time, format: timeFormat).font(.title3.weight(.bold)).monospacedDigit()
+            let value = Text(time, format: timeFormat).homeFont(20, weight: .semibold, relativeTo: .title3).monospacedDigit()
             let status = Group {
                 if verified { verifiedObservation }
-                else { Text("Recorded").font(.caption).foregroundStyle(RecordingColor.secondary) }
+                else { Text("Recorded").homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted) }
             }
             if dynamicType.isAccessibilitySize {
                 value
@@ -411,33 +378,33 @@ struct DayDetailView: View {
                 }
             }
         case .missing:
-            Text("No wake recorded").font(.headline)
+            Text("No wake recorded").homeFont(17, weight: .semibold, relativeTo: .headline)
             if isToday {
                 Text("Add today's wake-up time for better predictions")
-                    .font(.footnote)
-                    .foregroundStyle(RecordingColor.secondary)
+                    .homeFont(13, relativeTo: .footnote)
+                    .foregroundStyle(HomeColor.muted)
             } else if isHistorical {
-                Text("Add the wake time you observed.").font(.footnote).foregroundStyle(RecordingColor.secondary)
+                Text("Add the wake time you observed.").homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
             }
         case .ambiguous:
-            Text("Conflicting morning wakes").font(.headline).foregroundStyle(ObservationStatusColor.caution)
+            Text("Conflicting morning wakes").homeFont(17, weight: .semibold, relativeTo: .headline).foregroundStyle(HomeColor.warm)
             Text("Multiple wakes are recorded for this date. Resolve the duplicates before confirming a morning wake.")
-                .font(.footnote).foregroundStyle(RecordingColor.secondary)
+                .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
         case .unavailable:
-            Text("Morning wake unavailable").font(.headline)
-            Text("Saved observations could not be opened.").font(.footnote).foregroundStyle(RecordingColor.secondary)
+            Text("Morning wake unavailable").homeFont(17, weight: .semibold, relativeTo: .headline)
+            Text("Saved observations could not be opened.").homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
         }
     }
 
     private func historicalWakeButton(_ title: LocalizedStringKey, icon: String, spokenLabel: LocalizedStringKey) -> some View {
         Button { showHistoricalWake = true } label: {
             Label(title, systemImage: icon)
-                .font(.subheadline)
+                .homeFont(14, relativeTo: .subheadline)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(RecordingColor.accent)
+        .foregroundStyle(HomeColor.accent)
         .accessibilityLabel(Text(spokenLabel))
         .accessibilityHint(Text(day, format: fullDate))
         .accessibilityIdentifier("history.wake.review")
@@ -446,11 +413,11 @@ struct DayDetailView: View {
     private func sleepRecords(_ sleeps: [SleepRecord], breaks: [SleepRecord], accounting: SleepAccounting,
                               observations: DayDetailObservationProjection) -> some View {
         let naps = sleeps.filter { $0.kind == .dayNap }
-        let heading = Text("Sleep records").font(.headline).accessibilityAddTraits(.isHeader)
+        let heading = Text("Sleep records").homeFont(18, weight: .semibold, relativeTo: .headline).accessibilityAddTraits(.isHeader)
         return VStack(alignment: .leading, spacing: 8) {
             if !sleeps.isEmpty {
                 let count = Text(sleeps.count == 1 ? "1 record" : "\(sleeps.count) records")
-                    .font(.footnote).foregroundStyle(RecordingColor.secondary)
+                    .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                 if dynamicType.isAccessibilitySize {
                     heading
                     count
@@ -466,42 +433,29 @@ struct DayDetailView: View {
             if sleeps.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     if observations.snapshot.storageIsReadable {
-                        Text("No sleep records").font(.headline)
-                        Text("Use + to add a sleep record.").font(.footnote).foregroundStyle(RecordingColor.secondary)
+                        Text("No sleep records").homeFont(17, weight: .semibold, relativeTo: .headline)
+                        Text("Use + to add a sleep record.").homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                     } else {
-                        Text("Sleep records unavailable").font(.headline)
+                        Text("Sleep records unavailable").homeFont(17, weight: .semibold, relativeTo: .headline)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
                 .detailSurface()
             } else {
-                VStack(spacing: dynamicType.isAccessibilitySize ? 8 : 0) {
-                    ForEach(Array(sleeps.enumerated()), id: \.element.id) { index, sleep in
-                        if index > 0 && !dynamicType.isAccessibilitySize {
-                            Divider().padding(.leading, 43).padding(.trailing, 12)
-                        }
-                        let napNumber = naps.firstIndex { $0.id == sleep.id }.map { $0 + 1 }
-                        sleepRow(sleep, number: napNumber, breaks: breaks.filter { $0.parentNapID == sleep.id },
-                                 accounting: accounting, verified: observations.isVerified(sleep))
-                            .detailSurface(visible: dynamicType.isAccessibilitySize)
-                    }
+                ForEach(sleeps) { sleep in
+                    let napNumber = naps.firstIndex { $0.id == sleep.id }.map { $0 + 1 }
+                    sleepRow(sleep, number: napNumber, breaks: breaks.filter { $0.parentNapID == sleep.id },
+                             accounting: accounting, verified: observations.isVerified(sleep))
+                        .detailSurface()
                 }
-                .background(alignment: .leading) {
-                    if !dynamicType.isAccessibilitySize && sleeps.count > 1 {
-                        Rectangle().fill(RecordingColor.border)
-                            .frame(width: 1).padding(.leading, 23).padding(.vertical, 26)
-                            .accessibilityHidden(true).allowsHitTesting(false)
-                    }
-                }
-                .detailSurface(visible: !dynamicType.isAccessibilitySize)
                 if sleeps.contains(where: { $0.completedEnd(at: now) == nil }) {
                     Text("Sleep with an unconfirmed end is not included in this subtotal.")
-                        .font(.footnote).foregroundStyle(RecordingColor.secondary)
+                        .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                 }
                 if sleeps.contains(where: { $0.kind == .nightSleep && cal.isDate($0.date, inSameDayAs: day) }) {
                     Text("Night sleep stays with the day it started.")
-                        .font(.footnote).foregroundStyle(RecordingColor.secondary)
+                        .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                 }
             }
         }
@@ -531,12 +485,12 @@ struct DayDetailView: View {
             let bedtime = hasNight ? nil : snapshot.night.recommendation.value
             if nap != nil || bedtime != nil {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Planning suggestions").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("Planning suggestions").homeFont(18, weight: .semibold, relativeTo: .headline).accessibilityAddTraits(.isHeader)
                     DayDetailPlanningSuggestions(nap: nap, napSource: snapshot.daytime.source,
                                                  expectedDuration: snapshot.daytime.expectedDurationMinutes,
                                                  bedtime: bedtime, bedtimeSource: snapshot.night.source,
                                                  timeFormat: timeFormat)
-                    Text("Suggestions are not sleep records.").font(.footnote).foregroundStyle(RecordingColor.secondary)
+                    Text("Suggestions are not sleep records.").homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                 }
                 .accessibilityIdentifier("history.day.planning")
             }
@@ -546,23 +500,23 @@ struct DayDetailView: View {
     private var daytimeReviewLink: some View {
         let title: LocalizedStringKey = isHistorical ? "Review daytime recording" : "Review a past day"
         return VStack(spacing: 3) {
-            Divider().overlay(RecordingColor.border)
             NavigationLink {
                 DaytimeCoverageReviewView(initialDay: isHistorical ? day : nil, initialCalendar: cal, onRecordSaved: onRecordUpsert)
                     .onAppear { showingDaytimeReview = true }
                     .onDisappear { showingDaytimeReview = false }
             } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: "checklist").accessibilityHidden(true)
+                    HomeArt.plan.image(size: 36)
                     Text(title).frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
                 }
-                .font(.body)
-                .frame(minHeight: 44)
+                .homeFont(15, weight: .semibold)
+                .frame(minHeight: 44).padding(.horizontal, 12).padding(.vertical, 6)
+                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 17))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(RecordingColor.accent)
+            .foregroundStyle(HomeColor.accent)
             .accessibilityIdentifier("daytimeReview.open")
         }
     }
@@ -743,6 +697,91 @@ struct DayDetailObservationProjection {
     }
 }
 
+private struct DaySleepMetrics: View {
+    let subtotal: CompletedRecordedSubtotal
+    let readable: Bool
+    let records: [SleepRecord]
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var detail: String? {
+        guard readable else { return String(localized: "Saved sleep records could not be opened.") }
+        switch subtotal.unavailableReason {
+        case .missing: return String(localized: "No recorded subtotal")
+        case .conflict: return String(localized: "Review the conflicting sleep records.")
+        case .unresolvedBreak: return String(localized: "An awake break needs a confirmed end.")
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        let total = readable ? subtotal.minutes : nil
+        let missing = readable ? String(localized: "Unknown") : String(localized: "Unavailable")
+        let incomplete = readable && subtotal.isIncomplete && subtotal.unavailableReason != .missing
+        let napCount = records.filter { $0.kind == .dayNap }.count
+        let breakCount = records.filter { $0.kind == .break }.count
+        let stack = type >= .xxLarge
+        let layout = stack ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        VStack(alignment: .leading, spacing: 8) {
+            layout {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Recorded sleep").homeFont(12, weight: .medium, relativeTo: .caption)
+                        .foregroundStyle(HomeColor.accent)
+                    if let total {
+                        HomeDuration(RecordingFormat.duration(total), number: 26, unit: 16)
+                            .lineLimit(1).minimumScaleFactor(0.72)
+                    } else {
+                        Text(missing).homeFont(18, weight: .semibold).foregroundStyle(HomeColor.heading)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
+                if readable && !records.isEmpty {
+                    HStack(spacing: 8) {
+                        count("Naps", value: napCount, warm: false)
+                        count("Breaks", value: breakCount, warm: true)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            if let detail {
+                Text(detail).homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([
+            String(localized: "Recorded sleep"), total.map(TimeFormat.minutes) ?? missing,
+            incomplete ? String(localized: "Incomplete") : nil,
+            readable && !records.isEmpty ? String(localized: "Naps: \(napCount), breaks: \(breakCount)") : nil,
+            detail
+        ].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityIdentifier("history.day.summary")
+    }
+
+    private func count(_ label: LocalizedStringKey, value: Int, warm: Bool) -> some View {
+        VStack(spacing: 4) {
+            Text(label).homeFont(12, weight: .medium, relativeTo: .caption)
+            Text("\(value)").homeFont(24, weight: .semibold, relativeTo: .title2).monospacedDigit()
+        }
+        .foregroundStyle(warm ? HomeColor.warm : HomeColor.accent)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 72)
+        .background(warm ? HomeColor.breakTile : HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+private struct DetailEditLabel: View {
+    var body: some View {
+        Label("Edit", systemImage: "pencil")
+            .homeFont(13, weight: .semibold, relativeTo: .subheadline)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(HomeColor.inset, in: Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+}
+
 private struct DayDetailSleepRow: View {
     let record: SleepRecord
     let napNumber: Int?
@@ -781,71 +820,43 @@ private struct DayDetailSleepRow: View {
     private var netMinutes: Int? { accounting.completedMinutes(sleepIDs: [record.id]) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 9) {
-            if !dynamicType.isAccessibilitySize { marker }
-            VStack(alignment: .leading, spacing: 2) {
-                if dynamicType.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: 7) {
+            if dynamicType >= .xxLarge {
+                description
+                editButton
+            } else {
+                HStack(spacing: 10) {
+                    HistoryArt(napNumber == nil ? "TodaySleepNightActive" : "TodaySleepNapActive", 48)
                     description
                     editButton
-                } else {
-                    HStack(alignment: .top, spacing: 6) {
-                        description
-                        editButton
-                    }
-                }
-                rowActions
-                if breaksExpanded {
-                    ForEach(breaks) { record in
-                        Divider()
-                        breakRow(record)
-                    }
                 }
             }
+            Divider()
+            rowActions
+            if breaksExpanded {
+                ForEach(breaks) { record in breakRow(record) }
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-    }
-
-    private var marker: some View {
-        Group {
-            if let napNumber { Text("\(napNumber)").font(.caption2.weight(.semibold)) }
-            else { Image(systemName: "moon.fill").font(.caption) }
-        }
-        .foregroundStyle(RecordingColor.accent)
-        .padding(5)
-        .frame(minWidth: 22, minHeight: 22)
-        .background(RecordingColor.inset, in: Circle())
-        .background(RecordingColor.background, in: Circle())
-        .padding(.top, 3)
-        .accessibilityHidden(true)
+        .padding(.horizontal, 15)
+        .padding(.top, 14).padding(.bottom, 8)
     }
 
     private var description: some View {
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
-                if dynamicType.isAccessibilitySize {
-                    Text(title).font(.subheadline).foregroundStyle(RecordingColor.secondary)
-                    timeRange
+                let layout = dynamicType >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                                      : AnyLayout(HStackLayout(spacing: 7))
+                layout {
+                    Text(title).homeFont(14, weight: .semibold, relativeTo: .subheadline).foregroundStyle(HomeColor.accent)
                     if verified { verifiedObservation }
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 7) {
-                            timeRange
-                            if verified { verifiedObservation }
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            timeRange
-                            if verified { verifiedObservation }
-                        }
-                    }
                 }
+                timeRange
                 if end == nil {
-                    Text(dynamicType.isAccessibilitySize ? "End unconfirmed" : "\(title) · End unconfirmed")
-                        .font(.subheadline)
-                        .foregroundStyle(ObservationStatusColor.caution)
+                    Text("End unconfirmed")
+                        .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.warm)
                 }
                 if let end, !accounting.calendar.isDate(end, inSameDayAs: record.date) {
-                    Text("Ends \(end.formatted(dateFormat))").font(.footnote).foregroundStyle(RecordingColor.secondary)
+                    Text("Ends \(end.formatted(dateFormat))").homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                 }
             }
             .contentShape(Rectangle())
@@ -870,15 +881,14 @@ private struct DayDetailSleepRow: View {
             .accessibilityAction(.default, onEdit)
             .accessibilityAction(named: Text("Actions for \(title)"), onActions)
             if let netMinutes {
-                Text(dynamicType.isAccessibilitySize ? "\(TimeFormat.minutes(netMinutes)) net sleep" :
-                        "\(title) · \(TimeFormat.minutes(netMinutes)) net sleep")
-                    .font(.subheadline)
-                    .foregroundStyle(RecordingColor.secondary)
+                Text("\(TimeFormat.minutes(netMinutes)) net sleep")
+                    .homeFont(14, relativeTo: .subheadline)
+                    .foregroundStyle(HomeColor.muted)
                     .accessibilityIdentifier("sleep.netSleep.\(record.id)")
             } else {
                 Text("Net sleep unknown")
-                    .font(.subheadline)
-                    .foregroundStyle(RecordingColor.secondary)
+                    .homeFont(14, relativeTo: .subheadline)
+                    .foregroundStyle(HomeColor.muted)
                     .accessibilityIdentifier("sleep.netSleepUnknown.\(record.id)")
             }
         }
@@ -891,44 +901,46 @@ private struct DayDetailSleepRow: View {
         let start = record.date.formatted(timeFormat)
         if let end {
             Text("\(start)–\(end.formatted(timeFormat))")
-                .font(.headline).monospacedDigit()
+                .homeFont(17, weight: .semibold, relativeTo: .headline).monospacedDigit()
         } else {
-            Text("Started \(start)").font(.headline).monospacedDigit()
+            Text("Started \(start)").homeFont(17, weight: .semibold, relativeTo: .headline).monospacedDigit()
         }
     }
 
     private var editButton: some View {
         Button(action: onEdit) {
-            Text(dynamicType.isAccessibilitySize ? (napNumber == nil ? "Edit night sleep" : "Edit nap") : "Edit")
-                .font(.subheadline)
-                .frame(minWidth: 44, minHeight: 44, alignment: dynamicType.isAccessibilitySize ? .leading : .trailing)
-                .contentShape(Rectangle())
+            if dynamicType.isAccessibilitySize {
+                Text(napNumber == nil ? "Edit night sleep" : "Edit nap")
+                    .homeFont(15, weight: .semibold).frame(minHeight: 44)
+            } else {
+                DetailEditLabel()
+            }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(RecordingColor.accent)
+        .foregroundStyle(HomeColor.accent)
         .accessibilityLabel("Edit \(title)")
         .accessibilityHint(Text(record.date, format: dateFormat))
         .accessibilityIdentifier("history.sleep.edit.\(record.id)")
     }
 
     private var rowActions: some View {
-        let layout = dynamicType.isAccessibilitySize
+        let layout = dynamicType >= .xxLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             Button(action: onBreak) {
-                Text("Add awake break")
-                    .font(.subheadline)
+                Label("Add awake break", systemImage: "plus")
+                    .homeFont(14, weight: .semibold, relativeTo: .subheadline)
                     .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(RecordingColor.accent)
+            .foregroundStyle(HomeColor.accent)
             .accessibilityLabel("Add awake break to \(title)")
             .accessibilityHint(Text(record.date, format: dateFormat))
             .accessibilityIdentifier("sleep.addBreak.\(record.id)")
             if !breaks.isEmpty {
-                if !dynamicType.isAccessibilitySize { Spacer(minLength: 0) }
+                if dynamicType < .xxLarge { Spacer(minLength: 0) }
                 Button {
                     breaksExpanded.toggle()
                 } label: {
@@ -936,19 +948,22 @@ private struct DayDetailSleepRow: View {
                         Text(breaks.count == 1 ? "1 awake break" : "\(breaks.count) awake breaks")
                         Image(systemName: breaksExpanded ? "chevron.up" : "chevron.down").accessibilityHidden(true)
                     }
-                    .font(.footnote)
+                    .homeFont(13, relativeTo: .footnote)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(RecordingColor.secondary)
+                .foregroundStyle(HomeColor.muted)
                 .accessibilityValue(breaksExpanded ? "Expanded" : "Collapsed")
             }
         }
     }
 
     private func breakRow(_ record: SleepRecord) -> some View {
-        let time = Text(record.date, format: timeFormat).monospacedDigit()
+        let range = record.date.formatted(timeFormat) + (record.completedEnd(at: accounting.now).map {
+            " – " + $0.formatted(timeFormat) + (accounting.calendar.isDate(record.date, inSameDayAs: $0) ? "" : " · " + $0.formatted(dateFormat))
+        } ?? "")
+        let time = Text(range).monospacedDigit()
         let minutes = record.completedEnd(at: accounting.now).flatMap { end in
             Int(exactly: (end.timeIntervalSince(record.date) / 60).rounded(.down))
         }
@@ -958,9 +973,10 @@ private struct DayDetailSleepRow: View {
             HStack(spacing: 10) { time; Spacer(); duration }
             VStack(alignment: .leading, spacing: 4) { time; duration }
         }
-        .font(.footnote)
-        .foregroundStyle(RecordingColor.secondary)
-        .padding(.vertical, 6)
+        .homeFont(13, relativeTo: .footnote)
+        .foregroundStyle(HomeColor.warm)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(HomeColor.breakTile, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
 }
@@ -1010,59 +1026,47 @@ private struct DayDetailPlanningSuggestions: View {
     }
 
     private func napSuggestion(_ nap: Date) -> some View {
-        suggestion("Next nap", icon: "sun.max", time: nap, source: napSource, duration: expectedDuration > 0 ? expectedDuration : nil)
+        suggestion("Next nap", icon: "TodaySleepNapActive", time: nap, source: napSource, duration: expectedDuration > 0 ? expectedDuration : nil)
     }
 
     private func bedtimeSuggestion(_ bedtime: Date) -> some View {
-        suggestion("Bedtime", icon: "moon.fill", time: bedtime, source: bedtimeSource)
+        suggestion("Bedtime", icon: "TodayPlanBedtime", time: bedtime, source: bedtimeSource)
     }
 
     private func suggestion(_ title: LocalizedStringKey, icon: String, time: Date,
                             source: SleepPlanningSource, duration: Int? = nil) -> some View {
-        let sourceChip = Text(source == .routine ? "Routine" : "Estimated")
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(RecordingColor.inset, in: RoundedRectangle(cornerRadius: 7))
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: icon).foregroundStyle(RecordingColor.accent).accessibilityHidden(true)
-                Text(title)
-            }
-            .font(.subheadline)
-            .foregroundStyle(RecordingColor.secondary)
-            Text(time, format: timeFormat).font(.title2.weight(.bold)).monospacedDigit()
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    sourceChip
-                    if let duration { Text("~\(TimeFormat.minutes(duration))") }
-                }
+        let layout = dynamicType >= .xxLarge || (nap != nil && bedtime != nil)
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 9))
+        return layout {
+            HStack(spacing: 9) {
+                if !dynamicType.isAccessibilitySize { HistoryArt(icon, 42) }
                 VStack(alignment: .leading, spacing: 4) {
-                    sourceChip
-                    if let duration { Text("~\(TimeFormat.minutes(duration))") }
+                    Text(title).homeFont(15, weight: .semibold).foregroundStyle(HomeColor.heading)
+                    Text(source == .routine ? "Routine" : "Estimated")
+                        .homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted)
                 }
             }
-            .font(.caption)
-            .foregroundStyle(RecordingColor.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(time, format: timeFormat)
+                    .homeFont(21, weight: .semibold, relativeTo: .title3)
+                    .monospacedDigit().foregroundStyle(HomeColor.accent)
+                if let duration {
+                    Text("~\(TimeFormat.minutes(duration))").homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted)
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
 }
 
 private var verifiedObservation: some View {
     Label("Verified", systemImage: "checkmark.circle.fill")
-        .font(.caption)
-        .foregroundStyle(ObservationStatusColor.verified)
+        .homeFont(12, weight: .medium, relativeTo: .caption)
+        .foregroundStyle(HomeColor.live)
 }
 
 private extension View {
-    @ViewBuilder
-    func detailSurface(visible: Bool = true) -> some View {
-        if visible {
-            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-            background(RecordingColor.surface, in: shape)
-                .overlay(shape.strokeBorder(RecordingColor.border, lineWidth: 1).allowsHitTesting(false))
-        } else {
-            self
-        }
-    }
+    func detailSurface() -> some View { modifier(HomeCardSurface(overview: true)) }
 }

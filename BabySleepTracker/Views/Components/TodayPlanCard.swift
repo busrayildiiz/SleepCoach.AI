@@ -7,7 +7,7 @@ struct TodayPlanCard: View {
     let plan: HomePlanPresentation
     let selection: HomePlanPresentation.Selection
     let compact: Bool
-    let onSelect: (String?) -> Void
+    let onSelect: (HomePlanPresentation.Selection?) -> Void
     let onAction: (HomePlanPresentation.Action) -> Void
     let onDate: () -> Void
     let onToday: () -> Void
@@ -34,13 +34,14 @@ struct TodayPlanCard: View {
 
     @ViewBuilder private var planContent: some View {
         if plan.readable && (plan.isEmptyDay || !plan.isEmpty || plan.nextNap != nil || plan.bedtime.estimate != nil) {
-            HomePlanArc(plan: plan, selection: selection, copy: copy, onSelect: { onSelect($0) }, onAction: onAction)
+            HomePlanArc(plan: plan, selection: selection, copy: copy, onSelect: onSelect, onAction: onAction)
                 .padding(.top, 11)
-                .padding(.horizontal, -2)
+                // Compact Home has 20 pt of total inset per side, History has 29 pt.
+                .padding(.horizontal, compact ? 9 : 0)
         } else {
             HomePlanFocus(copy: copy, selection: selection).padding(.vertical, 16)
         }
-        if selection != plan.defaultSelection {
+        if selection != plan.defaultSelection && !selection.isAwakeWindow {
             Button {
                 onSelect(nil)
             } label: {
@@ -76,7 +77,7 @@ struct TodayPlanCard: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("home.plan.emptyCoachNote")
                 .padding(.top, 13)
-        } else {
+        } else if !selection.isAwakeWindow {
             HomeCoachInvitation(
                 title: copy.coachTitle(selection),
                 subtitle: copy.coachSubtitle(selection),
@@ -484,6 +485,12 @@ struct HomePlanCopy {
             return (String(localized: "This day"), .status(String(localized: "Start with a record")),
                     String(localized: "Add a sleep or wake time"))
         }
+        if case .awake(let window) = selection {
+            let end = window.end(at: plan.now)
+            let minutes = Int(end.timeIntervalSince(window.start) / 60)
+            let until = window.nextSleep == nil ? String(localized: "now") : format.time(end)
+            return (String(localized: "Awake time"), .duration(minutes), "\(format.time(window.start))–\(until)")
+        }
         if plan.isMissingNightContext(selection), let event = plan.lastRecordedDaytimeEvent,
            let time = event.end ?? event.start {
             let detail = event.number.map { String(localized: "Nap \($0) ended") }
@@ -590,7 +597,7 @@ struct HomePlanCopy {
 private extension HomePlanPresentation.Action {
     var title: LocalizedStringKey {
         switch self {
-        case .addNap: return "Add Nap"
+        case .addNap, .addNapInWindow: return "Add Nap"
         case .addHistoricalSleep: return "Add sleep"
         case .recordNight: return "Record night sleep"
         case .finishNap: return "Finish Nap"
@@ -607,7 +614,7 @@ private extension HomePlanPresentation.Action {
 
     var symbol: String {
         switch self {
-        case .addNap, .addHistoricalSleep: return "plus"
+        case .addNap, .addNapInWindow, .addHistoricalSleep: return "plus"
         case .recordNight: return "moon.stars"
         case .finishNap, .endNight: return "stop"
         case .addBreak: return "sun.max"
@@ -620,7 +627,7 @@ private extension HomePlanPresentation.Action {
 
     var identifier: String {
         switch self {
-        case .addNap: return "home.plan.addNap"
+        case .addNap, .addNapInWindow: return "home.plan.addNap"
         case .addHistoricalSleep: return "home.plan.addSleep"
         case .recordNight: return "home.plan.recordNight"
         case .finishNap: return "home.plan.finishNap"

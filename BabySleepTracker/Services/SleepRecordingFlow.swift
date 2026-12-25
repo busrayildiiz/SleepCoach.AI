@@ -5,6 +5,27 @@ extension Notification.Name {
     static let sleepStillSleepingConfirmed = Notification.Name("sleepStillSleepingConfirmed")
 }
 
+/// A gap is identified by its neighboring observations, never by a nap number.
+/// An open right boundary follows the clock until another sleep starts.
+struct NapRecordingWindow: Equatable {
+    let calendar: Calendar
+    let start: Date
+    let nextSleep: Date?
+    let afterID: String
+    let beforeID: String?
+
+    func end(at now: Date) -> Date { min(nextSleep ?? now, now) }
+
+    func allowsLiveStart(_ proposed: Date, now: Date) -> Bool {
+        nextSleep == nil && proposed > start && proposed <= now && calendar.isDate(start, inSameDayAs: now)
+    }
+
+    func contains(start proposed: Date, end: Date, now: Date) -> Bool {
+        proposed >= start && end <= self.end(at: now) && end.timeIntervalSince(proposed) >= 60 &&
+            calendar.isDate(proposed, inSameDayAs: start) && calendar.isDate(end, inSameDayAs: start)
+    }
+}
+
 /// Transient form state; the persisted SleepRecord format is unchanged.
 struct SleepRecordingDraft {
     var start: Date {
@@ -26,7 +47,10 @@ struct SleepRecordingDraft {
     }
     var isOngoing: Bool {
         didSet {
-            if isOngoing != oldValue { hasConfirmedBackfillTimes = false }
+            if isOngoing != oldValue {
+                hasConfirmedBackfillTimes = false
+                hasConfirmedNapTimes = false
+            }
             if isOngoing {
                 confirmedEnd = nil
                 hasConfirmedNapTimes = false
@@ -34,6 +58,7 @@ struct SleepRecordingDraft {
         }
     }
     let requiresNapTimeConfirmation: Bool
+    let napWindow: NapRecordingWindow?
     let backfillCalendar: Calendar?
     private(set) var hasConfirmedNapTimes = false
     private(set) var hasConfirmedBackfillTimes = false
@@ -52,14 +77,30 @@ struct SleepRecordingDraft {
         return isOngoing || !requiresEndConfirmation || hasConfirmedEnd
     }
 
+    // Only the new manual-entry screen works at minute precision. Establish the
+    // baseline here so a prefilled time never counts as an observed picker edit.
+    static func newEntry(defaultDate: Date, now: Date, calendar: Calendar) -> Self {
+        Self(defaultDate: RecordingEndpointSelection.minute(defaultDate, calendar: calendar),
+             now: RecordingEndpointSelection.minute(now, calendar: calendar))
+    }
+
     init(defaultDate: Date, editing: SleepRecord? = nil, now: Date = Date(),
-         requiresNapTimeConfirmation: Bool = false, backfillCalendar: Calendar? = nil) {
-        self.requiresNapTimeConfirmation = requiresNapTimeConfirmation
+         requiresNapTimeConfirmation: Bool = false, backfillCalendar: Calendar? = nil,
+         napWindow: NapRecordingWindow? = nil) {
+        self.napWindow = napWindow
+        self.requiresNapTimeConfirmation = requiresNapTimeConfirmation || napWindow != nil
         self.backfillCalendar = backfillCalendar.map(DaytimeReviewWindow.capture)
         observationID = editing?.id ?? UUID()
         creationIntent = ObservationCreationIntent(recordID: observationID)
-        start = editing?.date ?? min(defaultDate, now.addingTimeInterval(-3600))
-        end = editing.map { $0.observedEnd ?? $0.date } ?? min(start.addingTimeInterval(3600), now)
+        if let window = napWindow {
+            let upper = window.end(at: now)
+            let minute = window.calendar.dateInterval(of: .minute, for: upper)?.start ?? upper
+            end = minute.timeIntervalSince(window.start) >= 60 ? minute : upper
+            start = max(window.start, end.addingTimeInterval(-3600))
+        } else {
+            start = editing?.date ?? min(defaultDate, now.addingTimeInterval(-3600))
+            end = editing.map { $0.observedEnd ?? $0.date } ?? min(start.addingTimeInterval(3600), now)
+        }
         initialStart = start
         initialEnd = end
         isOngoing = editing?.isOngoing ?? false
@@ -82,7 +123,7 @@ struct SleepRecordingDraft {
 
     /// Acknowledges the displayed interval for saving. Timestamp provenance follows the capture rules.
     mutating func confirmObservedNapTimes(now: Date) {
-        guard requiresNapTimeConfirmation, !isOngoing, validationMessage(now: now) == nil else { return }
+        guard requiresNapTimeConfirmation, !isOngoing || napWindow != nil, validationMessage(now: now) == nil else { return }
         hasConfirmedNapTimes = true
     }
 
@@ -107,6 +148,14 @@ struct SleepRecordingDraft {
     }
 
     func validationMessage(now: Date) -> String? {
+        if let napWindow {
+            if isOngoing && !napWindow.allowsLiveStart(start, now: now) {
+                return "Choose a start after the last wake and no later than now."
+            }
+            if !isOngoing && !napWindow.contains(start: start, end: end, now: now) {
+                return "Choose a nap of at least one minute within the selected awake time."
+            }
+        }
         if start > now { return "Start must not be in the future." }
         if !isOngoing && end.timeIntervalSince(start) < 60 {
             return "End must be at least one minute after start. Check both dates for overnight sleep."
@@ -117,6 +166,7 @@ struct SleepRecordingDraft {
 
     func record(kind: SleepKind, editing: SleepRecord? = nil, now: Date) -> SleepRecord? {
         guard kind != .break, isReadyToSubmit, validationMessage(now: now) == nil else { return nil }
+        if napWindow != nil, kind != .dayNap || editing != nil { return nil }
         if backfillCalendar != nil, kind != .nightSleep || editing != nil { return nil }
         if nightCompletionIntent != nil, let editing, (kind != editing.kind || start != editing.date) {
             // The command still validates the exact original start for all direct submissions.
@@ -233,6 +283,10 @@ struct RecordingEndpointSelection {
     mutating func select(_ newValue: Date) {
         if value != newValue { hasChanged = true }
         value = newValue
+    }
+
+    static func minute(_ date: Date, calendar: Calendar) -> Date {
+        calendar.dateInterval(of: .minute, for: date)?.start ?? date
     }
 
     static func combine(day: Date, time: Date, preserving existing: Date, calendar: Calendar) -> Date? {

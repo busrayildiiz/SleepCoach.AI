@@ -22,6 +22,144 @@ final class HomePlanPresentationTests: XCTestCase {
               selectedDay: day, forecast: forecast)
     }
 
+    func testAwakeArcAfterNoonNapAddsThreePMNapInChronologicalOrder() throws {
+        let now = at(8, 16)
+        let noon = SleepRecord(date: at(8, 12), duration: 60)
+        let store = TestPrivateDataStore()
+        let sleeps = SleepRecordPersistence(defaults: store)
+        XCTAssertTrue(sleeps.save([noon]))
+        XCTAssertTrue(DailyWakeRecordPersistence(defaults: store).save([wake(on: 8)]))
+        func reload() -> HomePlanPresentation {
+            let evidence = TrustedObservationAdapter(defaults: store).snapshot(calendar: calendar)
+            return .init(evidence: evidence, evaluation: .init(now: now, calendar: calendar), selectedDay: nil)
+        }
+        let initial = reload()
+        let layout = HomePlanArcLayout(plan: initial)
+        XCTAssertTrue(layout.usesEventOrder)
+        XCTAssertEqual(initial.awakeWindows.count, 2)
+        let left = try XCTUnwrap(initial.awakeWindows.first)
+        let right = try XCTUnwrap(initial.awakeWindows.last)
+        let ribbon = try XCTUnwrap(layout.markers.first?.segment)
+        XCTAssertEqual(layout.awakeRange(left), 0...ribbon.lowerBound)
+        XCTAssertEqual(layout.awakeRange(right), ribbon.upperBound...1)
+        XCTAssertEqual(right.start, at(8, 13))
+        XCTAssertNil(right.nextSleep)
+        XCTAssertEqual(initial.selection(.awake(right)), .awake(right))
+        XCTAssertEqual(initial.actions(for: .awake(right)), [.addNapInWindow(right)])
+        XCTAssertNil(initial.coachEvent(for: .awake(right)))
+
+        var draft = SleepRecordingDraft(defaultDate: now, now: now, napWindow: right)
+        XCTAssertEqual(draft.start, at(8, 15))
+        XCTAssertEqual(draft.end, now)
+        XCTAssertFalse(draft.isReadyToSubmit)
+        draft.end = at(8, 15, 40)
+        draft.confirmObservedNapTimes(now: now)
+        var submission = RecordingSubmission()
+        submission.submit(draft: draft, kind: .dayNap, now: now, save: {
+            right.saveNap($0, using: sleeps, evaluation: initial.evaluation)
+        }, dismiss: {})
+        XCTAssertTrue(submission.isSubmitted)
+        let saved = reload()
+        XCTAssertEqual(saved.naps.map(\.start), [at(8, 12), at(8, 15)])
+        XCTAssertEqual(saved.naps.map(\.number), [1, 2])
+        XCTAssertEqual(saved.naps.first?.recordID, noon.id)
+        XCTAssertEqual(saved.awakeWindows.map(\.start), [at(8, 7), at(8, 13), at(8, 15, 40)])
+        XCTAssertEqual(saved.selection(.awake(right)), saved.defaultSelection)
+    }
+
+    func testAwakeArcCanStartANewLiveNapOnlyInTheCurrentWindow() throws {
+        let now = at(8, 15)
+        let first = SleepRecord(date: at(8, 12), duration: 60)
+        let morning = wake(on: 8)
+        let initial = plan(at: now, records: [first], wakes: [morning])
+        let left = try XCTUnwrap(initial.awakeWindows.first)
+        let right = try XCTUnwrap(initial.awakeWindows.last)
+        XCTAssertFalse(left.allowsLiveStart(at(8, 10), now: now))
+        XCTAssertFalse(right.allowsLiveStart(at(8, 15, 1), now: now))
+        var draft = SleepRecordingDraft(defaultDate: now, now: now, napWindow: right)
+        draft.isOngoing = true
+        draft.start = now
+        draft.confirmObservedNapTimes(now: now)
+        let live = try XCTUnwrap(draft.record(kind: .dayNap, now: now))
+        XCTAssertNil(live.observedEnd)
+        let store = TestPrivateDataStore()
+        let sleeps = SleepRecordPersistence(defaults: store)
+        XCTAssertTrue(sleeps.save([first]))
+        XCTAssertTrue(DailyWakeRecordPersistence(defaults: store).save([morning]))
+        XCTAssertTrue(right.saveNap(live, using: sleeps, evaluation: initial.evaluation))
+        let saved = plan(at: at(8, 15, 5), records: try XCTUnwrap(sleeps.load()), wakes: [morning])
+        XCTAssertEqual(saved.liveNapNumber, 2)
+        XCTAssertEqual(saved.naps.map(\.recordID), [first.id, live.id])
+        XCTAssertEqual(saved.awakeWindows.last?.nextSleep, now)
+        draft.isOngoing = false
+        XCTAssertFalse(draft.hasConfirmedNapTimes)
+    }
+
+    func testAwakeArcInsertsBetweenExistingNapsAndRejectsCrossingBoundaries() throws {
+        let now = at(8, 18)
+        let first = SleepRecord(date: at(8, 10), duration: 45)
+        let last = SleepRecord(date: at(8, 16), duration: 60)
+        let original = plan(at: now, records: [last, first], wakes: [wake(on: 8)])
+        let window = try XCTUnwrap(original.awakeWindows.first { $0.start == at(8, 10, 45) })
+        XCTAssertEqual(window.nextSleep, at(8, 16))
+        var draft = SleepRecordingDraft(defaultDate: now, now: now, napWindow: window)
+        for (start, end) in [(at(8, 10, 44), at(8, 12)), (at(8, 15), at(8, 16, 1)),
+                             (at(8, 17), now), (at(7, 12), at(7, 13))] {
+            draft.start = start
+            draft.end = end
+            draft.confirmObservedNapTimes(now: now)
+            XCTAssertNotNil(draft.validationMessage(now: now))
+            XCTAssertNil(draft.record(kind: .dayNap, now: now))
+        }
+        draft.start = at(8, 13)
+        draft.end = at(8, 14)
+        draft.confirmObservedNapTimes(now: now)
+        XCTAssertNil(draft.record(kind: .nightSleep, now: now))
+        let added = try XCTUnwrap(draft.record(kind: .dayNap, now: now))
+        let updated = plan(at: now, records: [last, first, added], wakes: [wake(on: 8)])
+        XCTAssertEqual(updated.naps.map(\.recordID), [first.id, added.id, last.id])
+        XCTAssertEqual(updated.naps.map(\.number), [1, 2, 3])
+        XCTAssertTrue(window.contains(start: at(8, 10, 45), end: at(8, 16), now: now))
+    }
+
+    func testAwakeArcDoesNotUseForecastOrUnknownEndAsObservation() throws {
+        let noon = SleepRecord(date: at(8, 12), duration: 60)
+        let forecast = HomePlanForecast(bedtime: .init(time: at(8, 20), source: .ageGuidance))
+        let current = plan(at: at(8, 13, 20), records: [noon], wakes: [wake(on: 8)], forecast: forecast)
+        let window = try XCTUnwrap(current.awakeWindows.last)
+        XCTAssertEqual(window.start, at(8, 13))
+        XCTAssertEqual(window.end(at: current.now), at(8, 13, 20))
+        let draft = SleepRecordingDraft(defaultDate: current.now, now: current.now, napWindow: window)
+        XCTAssertEqual(draft.start, at(8, 13))
+        XCTAssertFalse(window.contains(start: at(8, 13), end: at(8, 14), now: current.now))
+        let later = plan(at: at(8, 15), records: [noon], wakes: [wake(on: 8)])
+        XCTAssertEqual(later.selection(.awake(window)), .awake(window))
+        let open = SleepRecord(date: at(8, 12), duration: 0, isOngoing: true)
+        let ongoing = plan(at: at(8, 13), records: [open], wakes: [wake(on: 8)])
+        XCTAssertEqual(ongoing.awakeWindows.map(\.nextSleep), [at(8, 12)])
+        let historical = plan(at: at(9, 10), records: [noon], wakes: [wake(on: 8), wake(on: 9)], day: at(8, 0))
+        XCTAssertEqual(historical.awakeWindows.map(\.nextSleep), [at(8, 12)])
+        XCTAssertTrue(plan(at: at(8, 14), records: [], wakes: []).awakeWindows.isEmpty)
+    }
+
+    func testAwakeArcRejectsStaleWindowAfterAnotherNapIsSaved() throws {
+        let store = TestPrivateDataStore()
+        let sleeps = SleepRecordPersistence(defaults: store)
+        let noon = SleepRecord(date: at(8, 12), duration: 60)
+        let morning = wake(on: 8)
+        let now = at(8, 16)
+        let initial = plan(at: now, records: [noon], wakes: [morning])
+        let window = try XCTUnwrap(initial.awakeWindows.last)
+        var draft = SleepRecordingDraft(defaultDate: now, now: now, napWindow: window)
+        draft.confirmObservedNapTimes(now: now)
+        let proposed = try XCTUnwrap(draft.record(kind: .dayNap, now: now))
+        let concurrent = SleepRecord(date: at(8, 14, 50), duration: 30)
+        XCTAssertTrue(sleeps.save([noon, concurrent]))
+        XCTAssertTrue(DailyWakeRecordPersistence(defaults: store).save([morning]))
+        XCTAssertFalse(window.saveNap(proposed, using: sleeps, evaluation: initial.evaluation))
+        XCTAssertEqual(sleeps.load()?.map(\.id), [noon.id, concurrent.id])
+    }
+
     func testRecordUpdateComparesNightStartAndElapsedSleepAtOneInstant() {
         let day = at(8, 0)
         let now = at(9, 4, 18)
@@ -589,5 +727,35 @@ final class HomePlanPresentationTests: XCTestCase {
         var utc = calendar
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
         XCTAssertEqual(HomeGreeting.dayPart(at: at(8, 11, 59), calendar: utc), .afternoon)
+    }
+}
+
+extension HomePlanPresentationTests {
+    func testPeriodCoachUsesItsOwnSummaryAndCacheScope() throws {
+        let now = at(18, 12)
+        let period = HistoryPeriod(now: now, calendar: calendar)
+        let dates = period.seven(ending: at(16, 0))
+        var evidence = LearningEvidenceSnapshot(sleeps: [], wakes: [])
+        for day in 3...16 {
+            evidence.wakes.append(.init(record: wake(on: day), source: .verifiedObservation))
+            evidence.sleeps.append(.init(record: .init(date: at(day, 10), duration: day < 10 ? 60 : 30),
+                                         source: .verifiedObservation))
+            evidence.sleeps.append(.init(record: .init(date: at(day, 20), duration: 540, kind: .nightSleep),
+                                         source: .verifiedObservation))
+        }
+        let accounting = SleepAccounting(records: evidence.sleeps.map(\.record), now: now, calendar: calendar)
+        let days = dates.map { HistoryDay(day: $0, snapshot: evidence, accounting: accounting, activeID: nil) }
+        let profile = ScopedSleepGuidance.Profile(TestPrivateDataStore())
+        let comparison = try XCTUnwrap(HistoryComparison(kind: .week, days: days, evidence: evidence,
+                                                         accounting: accounting, birthDate: profile.birthDate))
+        let plan = HomePlanPresentation(evidence: evidence, evaluation: .init(now: now, calendar: calendar),
+                                        selectedDay: dates.last)
+        let week = ScopedSleepGuidance.Request(plan: plan, evidence: evidence, profile: profile, comparison: comparison)
+        let day = ScopedSleepGuidance.Request(plan: plan, evidence: evidence, profile: profile)
+        XCTAssertNotEqual(week.key, day.key)
+        XCTAssertEqual(week.summary.value, .duration(570))
+        XCTAssertNil(week.summary.badge)
+        XCTAssertEqual(DefaultInsightAgent().scopedGuidance(for: week),
+                       .guidance(interpretation: comparison.interpretation, nextStep: comparison.nextStep))
     }
 }

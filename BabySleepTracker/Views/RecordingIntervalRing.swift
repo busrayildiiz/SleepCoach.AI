@@ -61,70 +61,151 @@ struct RecordingIntervalPresentation {
     }
 }
 
-struct RecordingIntervalRing: View {
-    let presentation: RecordingIntervalPresentation
-    var diameter: CGFloat = 144
-    @Environment(\.colorScheme) private var colorScheme
+/// Never show the stored total as if it included an invalid or unresolved break.
+enum AwakeBreakPreview {
+    case invalid(String)
+    case pending
+    case unavailable
+    case completed(RecordingIntervalPresentation, end: Date)
 
-    var body: some View {
-        ZStack {
-            ForEach(presentation.segments) { segment in
-                Circle()
-                    .trim(from: CGFloat(segment.startFraction), to: CGFloat(segment.endFraction))
-                    .stroke(style(segment.kind), style: StrokeStyle(lineWidth: 12, lineCap: .butt))
-                    .rotationEffect(.degrees(-90))
-                    .accessibilityHidden(true)
+    init(draft: AwakeBreakDraft, existing: [SleepRecord], records: [SleepRecord],
+         now: Date, calendar: Calendar) {
+        if let message = draft.validationMessage(existing: existing, now: now) {
+            self = .invalid(message)
+        } else if let end = draft.parent.completedEnd(at: now) {
+            guard let candidate = draft.record(existing: existing, now: now),
+                  let result = RecordingIntervalPresentation(parent: draft.parent, existing: existing,
+                      proposed: candidate, editingID: draft.editing?.id, records: records,
+                      now: now, calendar: calendar) else {
+                self = .unavailable
+                return
             }
-            VStack(spacing: 3) {
-                Text(RecordingFormat.duration(presentation.netMinutes))
-                    .recordingFont(20, weight: .semibold, rounded: true)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .accessibilityLabel("Net sleep after saving")
-                    .accessibilityValue("\(presentation.netMinutes) minutes")
-                    .accessibilityIdentifier("recording.netSleep")
-                Text("Net Sleep").recordingFont(12).foregroundStyle(RecordingColor.secondary)
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle(RecordingColor.ink)
-            .padding(15)
+            self = .completed(result, end: end)
+        } else {
+            self = .pending
         }
-        .padding(6)
-        .frame(width: diameter, height: diameter)
     }
 
-    private func style(_ kind: RecordingIntervalPresentation.Kind) -> AnyShapeStyle {
-        switch kind {
-        case .sleep:
-            return AnyShapeStyle(AngularGradient(colors: [RecordingColor.accent.opacity(0.85), CoachColor.purple, RecordingColor.accent.opacity(colorScheme == .dark ? 0.9 : 0.55)], center: .center))
-        case .awake: return AnyShapeStyle(CoachColor.sun.opacity(0.5))
-        case .proposedAwake: return AnyShapeStyle(CoachColor.sun)
-        }
+    // Moving the start past the old end is allowed, but the first minute must fit
+    // in the parent session and be free of other breaks. Never change the real draft.
+    static func startValidation(_ draft: AwakeBreakDraft, existing: [SleepRecord], now: Date) -> String? {
+        var probe = draft
+        probe.end = probe.start.addingTimeInterval(60)
+        return probe.validationMessage(existing: existing, now: now)
     }
 }
 
-struct RecordingIntervalStrip: View {
-    let presentation: RecordingIntervalPresentation
+struct AwakeBreakSummary: View {
+    let preview: AwakeBreakPreview
+    let start: Date
+    let format: HomeDateFormat
+    @Environment(\.dynamicTypeSize) private var type
 
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                ForEach(presentation.segments) { segment in
-                    Rectangle()
-                        .fill(segment.kind == .sleep ? RecordingColor.accent : CoachColor.sun.opacity(0.5))
-                        .overlay {
-                            if segment.kind == .proposedAwake {
-                                Rectangle().strokeBorder(CoachColor.sun, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+    @ViewBuilder var body: some View {
+        switch preview {
+        case .invalid(let message):
+            RecordingValidation(message: message).padding(.horizontal, 4)
+        case .pending:
+            notice("Sleep end unconfirmed", "Saving this break keeps the session open. Confirm the end later to see net sleep.")
+                .accessibilityIdentifier("recording.break.pending")
+        case .unavailable:
+            notice("Net sleep unavailable", "Check the recorded times for this sleep session.")
+        case .completed(let result, let end):
+            VStack(spacing: 3) {
+                let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                              : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Text("Net sleep after saving").homeFont(15, weight: .semibold)
+                        .foregroundStyle(HomeColor.heading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HomeDuration(RecordingFormat.duration(result.netMinutes), number: 23, unit: 16)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("recording.resultingNetSleep")
+                }
+                if !type.isAccessibilitySize {
+                    VStack(spacing: 8) {
+                        timeline(result)
+                        HStack {
+                            Text(format.time(start))
+                            Spacer(minLength: 4)
+                            if result.segments.contains(where: { $0.kind == .awake }) {
+                                HStack(spacing: 5) {
+                                    Circle().fill(CoachColor.sun).frame(width: 8, height: 8)
+                                    Text("This break")
+                                }
+                                Spacer(minLength: 4)
+                                HStack(spacing: 5) {
+                                    Circle().fill(previousBreakColor).frame(width: 7, height: 7)
+                                    Text("Other breaks")
+                                }
+                                Spacer(minLength: 4)
                             }
+                            Text(format.time(end))
                         }
-                        .frame(width: geometry.size.width * CGFloat(segment.endFraction - segment.startFraction))
-                        .offset(x: geometry.size.width * CGFloat(segment.startFraction))
+                        .monospacedDigit().homeFont(12, weight: .medium, relativeTo: .caption)
+                        .foregroundStyle(HomeColor.muted)
+                    }
+                    .accessibilityHidden(true)
                 }
             }
-            .clipShape(Capsule())
+            .padding(16)
+            .modifier(HomeCardSurface(overview: true))
         }
-        .frame(height: 8)
-        .accessibilityHidden(true)
+    }
+
+    private var previousBreakColor: Color { HomeColor.warm.opacity(0.70) }
+
+    private func timeline(_ result: RecordingIntervalPresentation) -> some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let center = proxy.size.height - 6
+            ZStack {
+                Capsule().fill(HomeColor.ribbon.opacity(0.14)).frame(height: 12).position(x: width / 2, y: center)
+                Capsule().fill(LinearGradient(colors: [HomeColor.ribbon, HomeColor.accent.opacity(0.85), HomeColor.ribbon],
+                                              startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 6).position(x: width / 2, y: center)
+                ForEach(result.segments) { part in
+                    if part.kind != .sleep {
+                        let x = width * CGFloat((part.startFraction + part.endFraction) / 2)
+                        // The center remains exact. Widen subpixel breaks just enough to be seen.
+                        let length = width * CGFloat(part.endFraction - part.startFraction)
+                        Capsule()
+                            .fill(part.kind == .awake ? previousBreakColor : CoachColor.sun)
+                            .frame(width: max(6, length), height: part.kind == .awake ? 6 : 8)
+                            .background(Capsule().fill(HomeColor.card).padding(-1.5))
+                            .position(x: x, y: center)
+                            .zIndex(part.kind == .proposedAwake ? 1 : 0)
+                    }
+                }
+                // Draw the wake illustration once, above all segments, even for a very short break.
+                if let selected = result.segments.first(where: { $0.kind == .proposedAwake }) {
+                    let x = width * CGFloat((selected.startFraction + selected.endFraction) / 2)
+                    HomeArt.morningWake.image(size: 34)
+                        .shadow(color: CoachColor.sun.opacity(0.24), radius: 5, y: 2)
+                        .position(x: x, y: center - 19)
+                }
+            }
+            .frame(width: width, height: proxy.size.height)
+        }
+        .frame(height: 43)
+        .allowsHitTesting(false)
+    }
+
+    private func notice(_ title: String, _ detail: String) -> some View {
+        HStack(spacing: 12) {
+            if !type.isAccessibilitySize {
+                Image(systemName: "clock").homeFont(22).foregroundStyle(HomeColor.warm).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).homeFont(15, weight: .semibold).foregroundStyle(HomeColor.heading)
+                Text(detail).homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(16)
+        .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 21))
+        .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(HomeColor.coachLine) }
+        .accessibilityElement(children: .combine)
     }
 }

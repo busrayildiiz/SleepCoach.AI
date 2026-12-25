@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 @MainActor
 final class PrivacyUITests: XCTestCase {
@@ -43,9 +44,157 @@ final class PrivacyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["privacy.delete.confirm"].waitForExistence(timeout: 3))
     }
 
+    /// Check the rendered surface, not just the preference used by the fixture.
+    private func captureCheckIn(_ name: String, app: XCUIApplication, dark: Bool) throws {
+        let shot = app.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = "daily-check-in-" + (dark ? "dark-" : "light-") + name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        let image = try XCTUnwrap(shot.image.cgImage)
+        let size = 32
+        let context = try XCTUnwrap(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+            bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+        let buffer = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let pixels = UnsafeBufferPointer(start: buffer, count: size * size).sorted()
+        let median = pixels[pixels.count / 2]
+        XCTAssertEqual(median < 128, dark, "Wrong appearance in \(name), median brightness \(median)")
+        XCTAssertGreaterThan(Int(pixels.last!) - Int(pixels.first!), 30, "Blank screen in \(name)")
+    }
+
+    func testTodayCheckInAnswersBackSkipReviewAndReopen() throws {
+        let app = launchFixture()
+        app.buttons["History"].tap()
+        let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
+        let page = TestScrollViewport(app: app, scroll: app.scrollViews["checkIn.scroll"])
+        let start = app.buttons["history.checkIn"]
+        func tap(_ id: String, capture: String? = nil) throws {
+            let button = app.buttons["checkIn." + id]
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            page.reveal(button)
+            if let capture { try captureCheckIn(capture, app: app, dark: false) }
+            button.tap()
+        }
+        history.reveal(start)
+        try captureCheckIn("invitation", app: app, dark: false)
+        start.tap()
+        try tap("answer.easy", capture: "settling")
+        try tap("back")
+        try tap("answer.difficult")
+        try tap("answer.moreFeeds", capture: "feeding")
+        XCTAssertTrue(app.buttons["checkIn.answer.extraAtSleep"].waitForExistence(timeout: 5))
+        try tap("skip", capture: "closeness")
+        try tap("answer.movement", capture: "practice")
+        try tap("answer.normalDay", capture: "routine")
+        try tap("answer.resettled", capture: "waking")
+        try tap("answer.wokeContent", capture: "outcome")
+        try tap("edit.settling", capture: "review")
+        try tap("answer.easy")
+        let save = app.buttons["checkIn.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(save.isHittable)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+        history.reveal(start)
+        try captureCheckIn("saved", app: app, dark: false)
+        start.tap()
+        let row = app.buttons["checkIn.edit.settling"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Easily"))
+        XCTAssertTrue(app.buttons["checkIn.edit.closeness"].label.contains("Skipped"))
+    }
+
+    func testDailyCheckInDarkModeWithoutNaps() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
+        app.launchEnvironment["TODAY_PLAN_UI_TESTS"] = "1"
+        app.launchEnvironment["TODAY_PLAN_SCENARIO"] = "empty"
+        app.launchEnvironment["TODAY_PLAN_DARK"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["History"].waitForExistence(timeout: 10))
+        app.buttons["History"].tap()
+        let start = app.buttons["history.checkIn"]
+        TestScrollViewport(app: app, scroll: app.scrollViews["history.root"]).reveal(start)
+        try captureCheckIn("invitation", app: app, dark: true)
+        start.tap()
+        let page = TestScrollViewport(app: app, scroll: app.scrollViews["checkIn.scroll"])
+        for choice in ["difficult", "moreFeeds", "extraAllDay", "bothSkills", "normalDay"] {
+            let button = app.buttons["checkIn.answer." + choice]
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            page.reveal(button)
+            try captureCheckIn(choice, app: app, dark: true)
+            button.tap()
+        }
+        let skip = app.buttons["checkIn.skipNaps"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 5))
+        page.reveal(skip)
+        try captureCheckIn("skip-naps", app: app, dark: true)
+        skip.tap()
+        let save = app.buttons["checkIn.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(save.isHittable)
+        try captureCheckIn("review", app: app, dark: true)
+        XCTAssertTrue(app.buttons["checkIn.edit.waking"].label.contains("Skipped"))
+        XCTAssertTrue(app.buttons["checkIn.edit.outcome"].label.contains("Skipped"))
+    }
+
+    func testHistoryRangeDrillDownAndToday() {
+        let app = launchFixture()
+        app.buttons["History"].tap()
+        func capture(_ state: String) {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "history-" + state
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let day = app.buttons["history.range.day"]
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        XCTAssertTrue(day.isSelected)
+        XCTAssertTrue(app.buttons["history.overview.date"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["history.checkIn"].exists)
+        capture("day")
+        app.buttons["history.range.week"].tap()
+        let bars = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.bar.'"))
+        XCTAssertTrue(bars.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(bars.count, 7)
+        XCTAssertFalse(app.buttons["history.week.coach"].exists)
+        XCTAssertFalse(app.buttons["history.checkIn"].exists)
+        capture("week")
+        let date = bars.firstMatch.label
+        bars.firstMatch.tap()
+        XCTAssertTrue(day.isSelected)
+        let strip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.strip.' AND label == %@", date))
+        XCTAssertTrue(strip.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(strip.firstMatch.isSelected)
+        XCTAssertTrue(app.buttons["history.records.nap"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["history.checkIn"].exists)
+        capture("empty")
+        app.buttons["history.range.month"].tap()
+        let monthDay = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.month.' AND label == %@", date)).firstMatch
+        XCTAssertTrue(monthDay.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["history.month.coach"].exists)
+        capture("month")
+        if !monthDay.isHittable { app.scrollViews["history.root"].swipeUp() }
+        monthDay.tap()
+        XCTAssertTrue(strip.firstMatch.isSelected)
+        app.buttons["history.picker"].tap()
+        XCTAssertTrue(app.buttons["history.today"].waitForExistence(timeout: 5))
+        if !app.buttons["history.today"].isHittable { app.swipeUp() }
+        app.buttons["history.today"].tap()
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        XCTAssertTrue(day.isSelected)
+        let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.strip.' AND selected == true")).firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(current.label, date)
+    }
+
     func testRecordingEditorReturnsToHistoryTab() {
         let app = launchFixture()
-        let weekRange = app.buttons["Week"]
+        let weekRange = app.buttons["history.range.week"]
         XCTAssertFalse(weekRange.exists, app.debugDescription)
         XCTAssertFalse(app.buttons["privacy.dataHandling"].exists, app.debugDescription)
 
@@ -62,7 +211,7 @@ final class PrivacyUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [editorDismissed], timeout: 5), .completed)
 
-        let weekView = app.staticTexts["Week view coming soon"]
+        let weekView = app.buttons["history.week.period"]
         XCTAssertFalse(weekView.exists)
         XCTAssertTrue(weekRange.isHittable)
         weekRange.tap()

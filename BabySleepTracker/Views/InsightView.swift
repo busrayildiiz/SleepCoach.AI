@@ -7,26 +7,13 @@ struct InsightsView: View {
     private enum CoachTab: String, CaseIterable {
         case overview = "Coach"
         case predictions = "Reasoning"
-
-        var icon: String {
-            switch self {
-            case .overview: return "sparkles"
-            case .predictions: return "bubble.left.and.exclamationmark.bubble.right.fill"
-            }
-        }
-
-        var subtitle: String {
-            switch self {
-            case .overview: return "What to do next"
-            case .predictions: return "Why this plan"
-            }
-        }
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedTab: CoachTab = .overview
     @State private var manualActionOverrides: [String: Bool] = [:]
     @StateObject private var orchestrator = SleepCoachOrchestrator.shared
-    
+
     @SecureStorage("babyName") private var babyName: String = "Baby"
 
     var body: some View {
@@ -49,13 +36,16 @@ struct InsightsView: View {
                 }
             }
 
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 13)
             .padding(.top, 18)
             .padding(.bottom, 112)
             .accessibilityElement(children: .contain)
             .accessibilityHidden(!isTabActive)
         }
-        .background(CoachColor.background)
+        .background(HomeColor.stage)
+        .foregroundStyle(HomeColor.ink)
+        .fontDesign(.rounded)
+        .tint(HomeColor.accent)
         .onAppear {
             orchestrator.loadCachedLLMResponse()
             refresh()
@@ -70,46 +60,65 @@ struct InsightsView: View {
     @ViewBuilder
     private var sleepDaySummary: some View {
         if let snapshot = orchestrator.snapshot {
-            let summary = "Sleep Day: \(snapshot.recordedSleepDay.display) | Rolling 24h: \(snapshot.recordedRolling24h.display)"
-
-            Text(summary)
-                .font(.caption)
+            adaptiveRow {
+                metric("Sleep Day", snapshot.recordedSleepDay.display)
+                metric("Rolling 24h", snapshot.recordedRolling24h.display)
+            }
             if !snapshot.subtotalsAreReliable {
                 let reason = [snapshot.recordedSleepDay, snapshot.recordedDaytime, snapshot.recordedRolling24h]
                     .compactMap(\.unavailableReason).first { $0 == .conflict || $0 == .unresolvedBreak }
-                Text("\(reason?.rawValue ?? "Sleep records need review").")
-                    .font(.caption).foregroundStyle(.orange)
+                notice(reason?.rawValue ?? "Sleep records need review")
             }
         }
     }
 
-    // MARK: - Header
-    
-    private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                HStack(spacing: 1) {
-                    Image(systemName: "sparkle")
-                        .font(.system(size: 11, weight: .bold))
-                    Image(systemName: "sparkle")
-                        .font(.system(size: 14, weight: .bold))
-                }
-                .foregroundStyle(CoachColor.purpleDeep)
+    private func adaptiveRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout { content() }
+    }
 
-                Text("AI Coach")
-                    .font(.system(size: 21, weight: .bold, design: .rounded))
-                    .foregroundStyle(CoachColor.ink)
-
-                Spacer()
-
-                CoachMoonArtwork()
-                    .frame(width: 52, height: 40)
-            }
-
-            Text(headerSubtitle)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(CoachColor.muted)
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(spacing: 3) {
+            Text(title).font(.caption).foregroundStyle(HomeColor.muted)
+            Text(value).font(.subheadline.bold()).monospacedDigit()
         }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func card<Content: View>(_ title: String, _ asset: String,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 7) {
+                Image(asset).resizable().scaledToFit().frame(width: 31, height: 31).accessibilityHidden(true)
+                Text(title).tracking(1).homeFont(11.5, weight: .bold, relativeTo: .caption)
+                    .foregroundStyle(HomeColor.accent).accessibilityAddTraits(.isHeader)
+            }
+            content()
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(15)
+        .modifier(HomeCardSurface())
+    }
+
+    private func notice(_ message: String) -> some View {
+        Label(message, systemImage: "info.circle").font(.footnote).foregroundStyle(HomeColor.warm)
+    }
+
+    private var headerSection: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("AI Coach").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(headerSubtitle).font(.subheadline).foregroundStyle(HomeColor.muted)
+            }
+            Spacer()
+            HomeArt.coach.image(size: 56)
+        }
+        .padding(.horizontal, 6)
     }
 
     private var headerSubtitle: String {
@@ -119,43 +128,26 @@ struct InsightsView: View {
     }
 
     private var tabPicker: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             ForEach(CoachTab.allCases, id: \.self) { tab in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { selectedTab = tab }
-                } label: {
+                let selected = selectedTab == tab
+                Button { selectedTab = tab } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 10.5, weight: .bold))
-                        Text(tab.rawValue)
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                        if tab == .overview { Image(systemName: "sparkles").accessibilityHidden(true) }
+                        Text(tab.rawValue).font(.subheadline.weight(.semibold))
                     }
-                    .foregroundStyle(selectedTab == tab ? CoachColor.purpleDeep : CoachColor.muted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(
-                        Capsule()
-                            .fill(selectedTab == tab ? CoachColor.purple.opacity(0.12) : Color.clear)
-                    )
-                    .overlay(
-                        Capsule()
-                            .stroke(selectedTab == tab ? CoachColor.purple.opacity(0.18) : Color.clear, lineWidth: 1)
-                    )
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .foregroundStyle(selected ? HomeColor.accent : HomeColor.muted)
+                    .background(selected ? HomeColor.card : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(3)
-        .background(
-            Capsule()
-                .fill(Color(.systemBackground))
-        )
-        .overlay(
-            Capsule()
-                .stroke(CoachColor.purple.opacity(0.12), lineWidth: 1)
-        )
+        .background(HomeColor.track.opacity(0.7), in: RoundedRectangle(cornerRadius: 15))
     }
-    // MARK: - Overview
 
     private var coachHeroCard: some View {
         let snapshot = orchestrator.snapshot
@@ -167,98 +159,50 @@ struct InsightsView: View {
         let source = current != nil ? .currentActivity : (isBedtime ? snapshot?.night.source : snapshot?.daytime.source)
         let limitation = isBedtime ? snapshot?.night.recommendation.limitation : snapshot?.daytime.recommendation.limitation
 
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(isBedtime ? "TONIGHT'S PLAN" : "TODAY'S PLAN")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(CoachColor.purpleDeep)
-                .tracking(0.4)
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
-
-            HStack(alignment: .center, spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(CoachColor.purpleDeep.opacity(0.85))
-                        .frame(width: 46, height: 46)
-                    Image(systemName: isBedtime ? "moon.fill" : "moon.zzz.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(current != nil ? "Current sleep" : (isBedtime ? "Bedtime" : "Next nap"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(CoachColor.muted)
+        return card(isBedtime ? "TONIGHT’S PLAN" : "TODAY’S PLAN",
+                    isBedtime ? HomeArt.bedtime.rawValue : "TodaySleepNapActive") {
+            adaptiveRow {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(current != nil ? "Current sleep" : (isBedtime ? "Bedtime" : "Next nap")).bold()
                     Text(current.map { $0 == .nightSleep ? "Sleeping tonight" : "Sleeping now" } ?? time(targetTime))
-                        .font(.title2.bold())
-                        .foregroundStyle(CoachColor.ink)
+                        .homeFont(current == nil && targetTime != nil ? 46 : 25, weight: .bold, relativeTo: .title)
                         .monospacedDigit()
-                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier(current == nil ? "coach.nextSleep" : "coach.currentSleep")
+                    Text(windowText).font(.footnote).foregroundStyle(HomeColor.muted)
                 }
-
-                Spacer(minLength: 8)
-
-                if let confidence {
-                    VStack(spacing: 3) {
-                        Text("Confidence")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(CoachColor.muted)
-                        ZStack {
-                            Circle()
-                                .stroke(CoachColor.purple.opacity(0.15), lineWidth: 5)
-                            Circle()
-                                .trim(from: 0, to: CGFloat(confidence) / 100)
-                                .stroke(CoachColor.purpleDeep, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                            Text("\(confidence)%")
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
-                                .foregroundStyle(CoachColor.ink)
-                        }
-                        .frame(width: 40, height: 40)
-                    }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if current == nil, let confidence {
+                    ring("\(confidence)%", label: "Confidence", fraction: CGFloat(confidence) / 100)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 14)
-
-            Divider().overlay(CoachColor.stroke)
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    Text(source?.rawValue ?? "Planning")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(CoachColor.muted)
-                    Text(windowText)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(CoachColor.ink)
-
-                    Spacer()
-
-                    Image(systemName: "clock")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(CoachColor.purpleDeep.opacity(0.7))
-                    Text(lastUpdatedText)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(CoachColor.muted)
-
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(CoachColor.muted)
-                }
-                if current == nil, let limitation {
-                    Text(limitation.rawValue).font(.caption).foregroundStyle(CoachColor.muted)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            Divider()
+            adaptiveRow {
+                Text(source?.rawValue ?? "Planning").bold().foregroundStyle(HomeColor.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Label(lastUpdatedText, systemImage: "clock").foregroundStyle(HomeColor.muted)
+            }.font(.caption)
+            if current == nil, let limitation { notice(limitation.rawValue) }
         }
-        .background(premiumCardBackground(cornerRadius: 20))
-        .overlay(cardStroke(20))
     }
-    
-    
+
+    private func ring(_ value: String, label: String, fraction: CGFloat) -> some View {
+        VStack(spacing: 1) {
+            Text(value).font(.title3.bold())
+            Text(label).font(.caption2)
+        }
+        .padding(12)
+        .frame(minWidth: 94, minHeight: 94)
+        .aspectRatio(1, contentMode: .fit)
+        .background {
+            Circle().stroke(HomeColor.track, lineWidth: 6)
+            Circle().trim(from: 0, to: fraction)
+                .stroke(HomeColor.accent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .accessibilityElement(children: .combine)
+        .padding(4)
+    }
+
     private var lastUpdatedText: String {
         guard let generatedAt = orchestrator.snapshot?.generatedAt else { return "Updated just now" }
         let minutes = max(0, Int(Date().timeIntervalSince(generatedAt) / 60))
@@ -267,351 +211,99 @@ struct InsightsView: View {
         if minutes < 60 { return "Updated \(minutes) min ago" }
         return "Updated \(minutes / 60)h ago"
     }
-    
+
     private var takeActionCard: some View {
-        let accent = Color(red: 0.85, green: 0.45, blue: 0.10)
-
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                HStack(spacing: 5) {
-                    Image(systemName: "sun.max.fill")
-                        .font(.system(size: 10, weight: .bold))
-                    Text(actionCardTitle)
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(0.3)
-                }
-                .foregroundStyle(accent)
-
-                Spacer()
-
-                Text(minutesToGoText)
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule().fill(Color(red: 1.0, green: 0.6, blue: 0.2).opacity(0.16))
-                    )
+        card(actionCardTitle, HomeArt.plan.rawValue) {
+            Text(minutesToGoText).font(.caption.bold()).foregroundStyle(HomeColor.warm)
+                .padding(.horizontal, 10).padding(.vertical, 5).background(HomeColor.breakTile, in: Capsule())
+            ForEach(actionItems) { item in
+                if item.id != actionItems.first?.id { Divider() }
+                actionRow(item)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 11)
-            .padding(.bottom, 8)
-
-            VStack(spacing: 0) {
-                ForEach(Array(actionItems.enumerated()), id: \.element.id) { index, item in
-                    actionRow(item)
-                    if index < actionItems.count - 1 {
-                        Divider()
-                            .overlay(Color(red: 1.0, green: 0.6, blue: 0.2).opacity(0.14))
-                            .padding(.leading, 44)
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 9)
         }
-        .background(
-            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                .fill(Color(red: 1.0, green: 0.965, blue: 0.90))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                .stroke(Color(red: 1.0, green: 0.78, blue: 0.45).opacity(0.30), lineWidth: 1)
-        )
         .accessibilityIdentifier("coach.sleepPreparation")
     }
 
+    private func actionRow(_ item: PreSleepActionItem) -> some View {
+        let done = actionStatus(item) == .completed
+        return Button { toggleAction(item) } label: {
+            HStack(spacing: 11) {
+                Image(systemName: item.icon).foregroundStyle(item.iconColor)
+                    .frame(width: 35, height: 35).background(item.iconBackground, in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title).fontWeight(.semibold).strikethrough(done)
+                    Text(item.subtitle).font(.caption).foregroundStyle(HomeColor.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                    .font(.title2).foregroundStyle(done ? HomeColor.accent : HomeColor.muted)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(done ? "Completed" : "Not completed")
+    }
+
     private var watchForSignsCard: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Image(systemName: "eye.fill")
-                        .font(.system(size: 10.5, weight: .bold))
-                    Text("WATCH FOR THESE SIGNS")
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .tracking(0.3)
-                }
-                .foregroundStyle(CoachColor.purpleDeep)
-
-                Text("Take your baby to bed when you see 2 or more signs.")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(CoachColor.muted)
-            }
-
-            VStack(spacing: 8) {
-                signBand(
-                    statusIcon: "checkmark",
-                    statusIconContainer: "circle.fill",
-                    title: "Ready for\nsleep",
-                    titleColor: CoachColor.green,
-                    backgroundColor: CoachColor.green.opacity(0.075),
-                    accentColor: CoachColor.green,
-                    items: [
-                        SignItem(icon: "face.smiling", label: "Rubbing\neyes"),
-                        SignItem(icon: "face.dashed", label: "Yawning"),
-                        SignItem(icon: "figure.play", label: "Quiet play"),
-                        SignItem(icon: "tortoise.fill", label: "Slower\nmovements")
-                    ]
-                )
-
-                signBand(
-                    statusIcon: "exclamationmark",
-                    statusIconContainer: "triangle",
-                    title: "Getting\novertired",
-                    titleColor: CoachColor.red,
-                    backgroundColor: CoachColor.red.opacity(0.075),
-                    accentColor: CoachColor.red,
-                    items: [
-                        SignItem(icon: "figure.walk.motion", label: "Arching\nback"),
-                        SignItem(icon: "face.dashed.fill", label: "Fussiness\nincreasing"),
-                        SignItem(icon: "sparkles", label: "Hyperactive\nbursts"),
-                        SignItem(icon: "heart.slash.fill", label: "Harder to\nsettle")
-                    ]
-                )
-            }
+        card("WATCH FOR THESE SIGNS", "TodaySleepReadyBed") {
+            Text("Take your baby to bed when you see 2 or more signs.")
+            signBand("Ready for sleep", "Rubbing eyes · Yawning · Quiet play · Slower movements", ready: true)
+            signBand("Getting overtired", "Arching back · Fussiness increasing · Hyperactive bursts · Harder to settle", ready: false)
         }
-        .padding(14)
-        .background(premiumCardBackground(cornerRadius: 18))
-        .overlay(cardStroke(18))
     }
 
-    private func signBand(
-        statusIcon: String,
-        statusIconContainer: String,
-        title: String,
-        titleColor: Color,
-        backgroundColor: Color,
-        accentColor: Color,
-        items: [SignItem]
-    ) -> some View {
-        HStack(spacing: 7) {
-            statusMark(icon: statusIcon, container: statusIconContainer, color: accentColor)
-
-            Text(title)
-                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                .foregroundStyle(titleColor)
-                .lineLimit(2)
-                .frame(width: 56, alignment: .leading)
-
-            Image(systemName: "arrow.right")
-                .font(.system(size: 10.5, weight: .bold))
-                .foregroundStyle(accentColor.opacity(0.32))
-
-            HStack(spacing: 6) {
-                ForEach(items) { item in
-                    signItemView(item, color: accentColor)
-                }
+    private func signBand(_ title: String, _ signs: String, ready: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(ready ? Color.white : Color.black, ready ? Color.green : Color.yellow)
+                    .font(.title3).accessibilityHidden(true)
+                Text(title).bold().foregroundStyle(ready ? HomeColor.live : HomeColor.warm)
             }
-            .frame(maxWidth: .infinity)
+            Text(signs).font(.footnote).lineSpacing(3)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(backgroundColor)
-        )
-    }
-
-    private func statusMark(icon: String, container: String, color: Color) -> some View {
-        ZStack {
-            if container == "circle.fill" {
-                Circle()
-                    .fill(color.opacity(0.72))
-                    .frame(width: 28, height: 28)
-            } else {
-                Image(systemName: container)
-                    .font(.system(size: 27, weight: .medium))
-                    .foregroundStyle(color.opacity(0.88))
-            }
-
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .black))
-                .foregroundStyle(container == "circle.fill" ? .white : color)
-        }
-        .frame(width: 30, height: 30)
-    }
-
-    private func signItemView(_ item: SignItem, color: Color) -> some View {
-        VStack(spacing: 5) {
-            ZStack {
-                Circle()
-                    .fill(color.opacity(0.10))
-                    .frame(width: 32, height: 32)
-                Circle()
-                    .stroke(color.opacity(0.23), lineWidth: 1)
-                    .frame(width: 32, height: 32)
-                Image(systemName: item.icon)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(color.opacity(0.78))
-            }
-
-            Text(item.label)
-                .font(.system(size: 8.7, weight: .semibold))
-                .foregroundStyle(CoachColor.ink)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.78)
-                .frame(maxWidth: .infinity, minHeight: 22, alignment: .top)
-        }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .background(ready ? HomeColor.liveBackground : HomeColor.breakTile, in: RoundedRectangle(cornerRadius: 15))
     }
 
     private var aiCoachNoteCard: some View {
-        HStack(alignment: .center, spacing: 13) {
-            CoachBotArtwork()
-                .frame(width: 82, height: 88)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("AI COACH NOTE")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .tracking(0.35)
-                    .foregroundStyle(CoachColor.purpleDeep)
-
-                Text(coachTipText)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .lineSpacing(2)
-                    .foregroundStyle(CoachColor.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-
-            Button {
-                orchestrator.refreshLLM()
-            } label: {
-                Image(systemName: orchestrator.isLLMLoading ? "sparkles" : "heart")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(CoachColor.purpleDeep)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(CoachColor.purple.opacity(0.10)))
-            }
-            .buttonStyle(.plain)
+        card("AI COACH NOTE", HomeArt.coach.rawValue) {
+            Text(coachTipText).lineSpacing(3)
         }
-        .padding(16)
-        .background(premiumCardBackground(cornerRadius: 18))
-        .overlay(cardStroke(18))
+        .overlay(alignment: .topTrailing) {
+            Button { orchestrator.refreshLLM() } label: {
+                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+            }
+            .disabled(orchestrator.isLLMLoading)
+            .accessibilityLabel("Refresh coach note").padding(8)
+        }
     }
 
     private var learningProgressOverviewCard: some View {
         let tracked = min(trackedDays, 14)
-
-        return HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("RECORDING ACTIVITY")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .tracking(0.35)
-                    .foregroundStyle(CoachColor.green)
-
-                HStack(spacing: 15) {
-                    learningProgressRing(tracked: tracked)
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("Days with records")
-                            .font(.system(size: 12.5, weight: .bold))
-                            .foregroundStyle(CoachColor.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Text("Recording coverage is unconfirmed.")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .lineSpacing(2)
-                            .foregroundStyle(CoachColor.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+        return card("RECORDING ACTIVITY", "HomeSleepOverview") {
+            adaptiveRow {
+                ring("\(tracked)/14", label: "days", fraction: CGFloat(tracked) / 14)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Days with records").bold()
+                    learningBars(tracked: tracked)
+                    if let report = orchestrator.snapshot?.dataQualityReport { coverageNote(report) }
                 }
             }
-
-            Spacer(minLength: 0)
-
-            learningBars(tracked: tracked)
-                .frame(width: 78, height: 62)
         }
-        .padding(16)
-        .background(premiumCardBackground(cornerRadius: 18))
-        .overlay(cardStroke(18))
-    }
-
-    private func learningProgressRing(tracked: Int) -> some View {
-        ZStack {
-            Circle()
-                .trim(from: 0.10, to: 0.90)
-                .stroke(CoachColor.green.opacity(0.26), style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                .rotationEffect(.degrees(90))
-            Circle()
-                .trim(from: 0.10, to: 0.10 + (0.80 * CGFloat(tracked) / 14))
-                .stroke(CoachColor.green, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                .rotationEffect(.degrees(90))
-            VStack(spacing: 0) {
-                Text("\(tracked)")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundStyle(CoachColor.ink)
-                Text("/14")
-                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(CoachColor.muted)
-            }
-        }
-        .frame(width: 60, height: 60)
     }
 
     private func learningBars(tracked: Int) -> some View {
-        HStack(alignment: .bottom, spacing: 9) {
-            ForEach(0..<4, id: \.self) { index in
-                let threshold = (index + 1) * 3
-                let fillOpacity = tracked >= threshold ? 0.82 : 0.22
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(CoachColor.green.opacity(fillOpacity))
-                    .frame(width: 14, height: CGFloat(18 + index * 10))
+        HStack(spacing: 4) {
+            ForEach(0..<14, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(index < tracked ? HomeColor.ribbon : HomeColor.track)
+                    .frame(height: 12)
             }
-        }
+        }.accessibilityHidden(true)
     }
 
-    private func actionRow(_ item: PreSleepActionItem) -> some View {
-        let status = actionStatus(item)
-        let done = status == .completed
-        return Button {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                toggleAction(item)
-            }
-        } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(item.iconBackground)
-                        .frame(width: 30, height: 30)
-                    Image(systemName: item.icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(item.iconColor)
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title)
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(CoachColor.ink)
-                    Text(item.subtitle)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(CoachColor.muted)
-                }
-
-                Spacer()
-                
-                ZStack {
-                    Circle()
-                        .fill(done ? CoachColor.purpleDeep : Color.clear)
-                        .frame(width: 19, height: 19)
-                    Circle()
-                        .stroke(done ? Color.clear : CoachColor.muted.opacity(0.32), lineWidth: 1.3)
-                        .frame(width: 19, height: 19)
-                    if done {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                }
-            }
-            .padding(.vertical, 6.5)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
     private func actionStatus(
         _ item: PreSleepActionItem,
         now: Date = .now
@@ -629,14 +321,14 @@ struct InsightsView: View {
 
         return .upcoming
     }
-    
+
     private var minutesToGoText: String {
         guard let target = actionTargetTime else { return "Time unavailable" }
         let minutes = Int(target.timeIntervalSince(Date()) / 60)
         guard minutes > 0 else { return "Estimated time passed" }
         return "~\(minutes) min to go"
     }
-    
+
 
     private func toggleAction(_ item: PreSleepActionItem) {
 
@@ -644,7 +336,7 @@ struct InsightsView: View {
 
         manualActionOverrides[item.id] = !currentlyDone
     }
-    
+
     // MARK: - Action Item Model
 
     private struct PreSleepActionItem: Identifiable {
@@ -655,19 +347,6 @@ struct InsightsView: View {
         let title: String
         let subtitle: String
         let offsetMinutesBeforeTarget: Int
-    }
-
-    private struct DecisionStep: Identifiable {
-        let id: String
-        let time: String
-        let title: String
-        let icon: String
-        let color: Color
-    }
-    private struct SignItem: Identifiable {
-        let id = UUID()
-        let icon: String
-        let label: String
     }
 
     private var actionTargetTime: Date? {
@@ -699,21 +378,21 @@ struct InsightsView: View {
             ),
             PreSleepActionItem(
                 id: "quiet_play",
-                icon: "gamecontroller.fill", iconColor: CoachColor.green, iconBackground: CoachColor.green.opacity(0.15),
+                icon: "gamecontroller.fill", iconColor: HomeColor.live, iconBackground: HomeColor.live.opacity(0.15),
                 title: "Quiet play only",
                 subtitle: "Avoid stimulating activities",
                 offsetMinutesBeforeTarget: 30
             ),
             PreSleepActionItem(
                 id: "feed",
-                icon: "cup.and.saucer.fill", iconColor: CoachColor.purpleDeep, iconBackground: CoachColor.purple.opacity(0.15),
+                icon: "cup.and.saucer.fill", iconColor: HomeColor.accent, iconBackground: HomeColor.ribbon.opacity(0.15),
                 title: "Feed before bedtime",
                 subtitle: actionTargetTime.map { "Finish feeding by \(time($0.addingMinutes(-15)))" } ?? "Feed before the usual bedtime routine",
                 offsetMinutesBeforeTarget: 15
             ),
             PreSleepActionItem(
                 id: "prepare_env",
-                icon: "moon.zzz.fill", iconColor: CoachColor.purpleDeep, iconBackground: CoachColor.purple.opacity(0.10),
+                icon: "moon.zzz.fill", iconColor: HomeColor.accent, iconBackground: HomeColor.ribbon.opacity(0.10),
                 title: "Prepare sleep environment",
                 subtitle: "Dark, cool, and calm",
                 offsetMinutesBeforeTarget: 10
@@ -732,14 +411,14 @@ struct InsightsView: View {
         [
             PreSleepActionItem(
                 id: "sleepy_cues",
-                icon: "eye.fill", iconColor: CoachColor.purpleDeep, iconBackground: CoachColor.purple.opacity(0.12),
+                icon: "eye.fill", iconColor: HomeColor.accent, iconBackground: HomeColor.ribbon.opacity(0.12),
                 title: "Watch for sleepy cues",
                 subtitle: "Yawning, eye rubbing, fussiness",
                 offsetMinutesBeforeTarget: 20
             ),
             PreSleepActionItem(
                 id: "quiet_play",
-                icon: "gamecontroller.fill", iconColor: CoachColor.green, iconBackground: CoachColor.green.opacity(0.15),
+                icon: "gamecontroller.fill", iconColor: HomeColor.live, iconBackground: HomeColor.live.opacity(0.15),
                 title: "Quiet play only",
                 subtitle: "Avoid stimulating activities",
                 offsetMinutesBeforeTarget: 15
@@ -753,7 +432,7 @@ struct InsightsView: View {
             ),
             PreSleepActionItem(
                 id: "prepare_space",
-                icon: "moon.zzz.fill", iconColor: CoachColor.purpleDeep, iconBackground: CoachColor.purple.opacity(0.10),
+                icon: "moon.zzz.fill", iconColor: HomeColor.accent, iconBackground: HomeColor.ribbon.opacity(0.10),
                 title: "Prepare sleep space",
                 subtitle: "Dark, cool, and calm",
                 offsetMinutesBeforeTarget: 5
@@ -762,122 +441,81 @@ struct InsightsView: View {
                 id: "nap_routine",
                 icon: "book.fill", iconColor: .orange, iconBackground: Color.orange.opacity(0.15),
                 title: "Begin nap routine",
-                subtitle: "Swaddle, sound, cuddles",
+                subtitle: "Sound and cuddles",
                 offsetMinutesBeforeTarget: 0
             )
         ]
     }
-    
-    private var predictionLogicStack: some View {
-        VStack(spacing: 12) {
-            if let snapshot = orchestrator.snapshot {
-                medicalEvidenceCard(ageMonths: snapshot.ageMonths)
-                planningEvidenceCard(snapshot)
-                coverageDetailsCard(snapshot.dataQualityReport)
-                todayComparisonCard(snapshot)
-                decisionTimelineCard
+
+
+    // MARK: - Reasoning
+
+    @ViewBuilder private var predictionLogicStack: some View {
+        if let snapshot = orchestrator.snapshot {
+            let report = snapshot.dataQualityReport
+            let decision = CoachDecision(snapshot)
+            medicalEvidenceCard(ageMonths: snapshot.ageMonths)
+            card("PLANNING SOURCE", HomeArt.plan.rawValue) {
+                adaptiveRow {
+                    fact("Baby’s age", "\(snapshot.ageMonths) months")
+                    if let start = decision.start {
+                        fact(decision.label, time(start))
+                    } else {
+                        fact("Source", decision.source.rawValue)
+                    }
+                }
+                if let reason = decision.limitation { notice(reason.rawValue) }
             }
+            card("RECORDING COVERAGE", "HomeSleepOverview") {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(report.trackedDays) / 14").font(.title2.bold())
+                    Text("days with records").font(.footnote)
+                }
+                learningBars(tracked: report.trackedDays)
+                coverageNote(report)
+                if report.plausibilityAnomalyCount > 0 { notice("Some recorded entries need review.") }
+            }
+            todayComparisonCard(snapshot)
+            decisionCard(decision)
         }
     }
 
-    private func planningEvidenceCard(_ snapshot: OrchestratedSnapshot) -> some View {
-        let isBedtime = snapshot.nextSleepKind == .bedtime
-        let recorded = snapshot.sleepAssessment?.anchor
-        let source = snapshot.hasCurrentSleep ? .currentActivity : (isBedtime ? snapshot.night.source : snapshot.daytime.source)
-        let limitation = isBedtime ? snapshot.night.recommendation.limitation : snapshot.daytime.recommendation.limitation
+    private func fact(_ title: String, _ value: String) -> some View {
+        metric(title, value).padding(10).background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 15))
+    }
 
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("PLANNING SOURCE", icon: nil)
-            Text(source.rawValue).font(.subheadline.weight(.semibold))
-            if source == .recordedEstimate {
-                switch recorded {
-                case .wake(let date): Text("Observed wake at \(time(date))")
-                case .napEnd(_, let date): Text("Recorded nap ended at \(time(date))")
-                case nil: EmptyView()
-                }
-            }
-            if let limitation { Text(limitation.rawValue) }
-        }
-        .font(.footnote)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(15)
-        .background(premiumCardBackground())
-        .overlay(cardStroke(18))
+    private func coverageNote(_ report: DataQualityReport) -> some View {
+        notice(report.completeDays == 0 ? "Complete day coverage is unconfirmed."
+               : "\(report.completeDays) days have confirmed coverage.")
     }
 
     private func medicalEvidenceCard(ageMonths: Int) -> some View {
         let profile = DefaultAgeBasedSleepProfileProvider().profile(forAgeMonths: ageMonths)
-
-        return VStack(alignment: .leading, spacing: 13) {
-            HStack(spacing: 7) {
-                ZStack {
-                    Circle()
-                        .fill(CoachColor.purpleDeep.opacity(0.12))
-                        .frame(width: 19, height: 19)
-                    Text("1")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(CoachColor.purpleDeep)
-                }
-                sectionHeader("MEDICAL EVIDENCE", icon: nil)
+        return card("MEDICAL EVIDENCE", HomeArt.overview.rawValue) {
+            Text("For \(ageMonths)-month-old babies").bold()
+            evidence("Naps", napCountText(profile.expectedNapCount))
+            evidence("Wake window", hoursMinutesRangeText(profile.wakeWindowRange))
+            evidence("Total sleep", hoursMinutesRangeText(profile.totalSleep24hRange))
+            evidence("Recommended bedtime", bedtimeRangeText(profile.bedtimeHourRange))
+            Text("These guidelines provide the clinical baseline for safe and healthy sleep.")
+                .font(.footnote).foregroundStyle(HomeColor.muted)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("American Academy of Pediatrics").bold().foregroundStyle(HomeColor.accent)
+                Text("healthychildren.org")
             }
-
-            VStack(alignment: .leading, spacing: 9) {
-                Text("For \(ageMonths)-month-old babies")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(CoachColor.ink)
-
-                VStack(alignment: .leading, spacing: 7) {
-                    evidenceRow(napCountText(profile.expectedNapCount))
-                    evidenceRow("Wake window: \(hoursMinutesRangeText(profile.wakeWindowRange))")
-                    evidenceRow("Total sleep: \(hoursMinutesRangeText(profile.totalSleep24hRange))")
-                    evidenceRow("Recommended bedtime: \(bedtimeRangeText(profile.bedtimeHourRange))")
-                }
-            }
-
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "text.badge.checkmark")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(CoachColor.purpleDeep.opacity(0.85))
-                    .padding(.top, 1)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("These guidelines provide the clinical baseline for safe and healthy sleep.")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(CoachColor.ink.opacity(0.72))
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("Source: American Academy of Pediatrics · healthychildren.org")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(CoachColor.purpleDeep.opacity(0.75))
-                }
-            }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(CoachColor.purple.opacity(0.07))
-            )
+            .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12).background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 15))
         }
-        .padding(15)
-        .background(premiumCardBackground())
-        .overlay(cardStroke(18))
     }
 
-    private func coverageDetailsCard(_ report: DataQualityReport) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("RECORDING COVERAGE", icon: nil)
-            Text("\(report.trackedDays) of the last 14 days contain records.")
-            Text(report.completeDays == 0 ? "Complete day coverage is unconfirmed."
-                 : "\(report.completeDays) days have confirmed coverage.")
-            if report.plausibilityAnomalyCount > 0 {
-                Text("Some recorded entries need review.")
+    private func evidence(_ title: String, _ value: String) -> some View {
+        VStack(spacing: 10) {
+            adaptiveRow {
+                Text(title).frame(maxWidth: .infinity, alignment: .leading)
+                Text(value).bold()
             }
-        }
-        .font(.footnote)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(15)
-        .background(premiumCardBackground())
-        .overlay(cardStroke(18))
+            Divider()
+        }.font(.footnote)
     }
 
     @ViewBuilder private func todayComparisonCard(_ snapshot: OrchestratedSnapshot) -> some View {
@@ -886,84 +524,76 @@ struct InsightsView: View {
            let records = SleepRecordPersistence().load(),
            let previous = SleepAccounting(records: records, now: snapshot.generatedAt,
                                           calendar: snapshot.evaluationCalendar).completedSubtotal(on: previousDay).comparableMinutes {
-            VStack(alignment: .leading, spacing: 8) {
-                sectionHeader("TODAY VS YESTERDAY", icon: nil)
+            card("TODAY VS YESTERDAY", HomeArt.overview.rawValue) {
                 Text("Today \(TimeFormat.minutes(today)) · Yesterday \(TimeFormat.minutes(previous))")
-                    .font(.footnote)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(15)
-            .background(premiumCardBackground())
-            .overlay(cardStroke(18))
         }
     }
 
-    private var decisionTimelineCard: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            sectionHeader("DECISION FLOW", icon: nil)
-
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(Array(decisionSteps.enumerated()), id: \.element.id) { index, step in
-                    decisionStepView(step)
-                    if index < decisionSteps.count - 1 {
-                        VStack {
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(CoachColor.purple.opacity(0.52))
-                                .padding(.top, 15)
-                            Spacer(minLength: 0)
-                        }
-                        .frame(width: 20)
-                    }
+    private func decisionCard(_ decision: CoachDecision) -> some View {
+        card("DECISION FLOW", "TodaySleepLikelyNext") {
+            if let target = decision.target, let start = decision.start, let minutes = decision.minutes {
+                Text("Why \(time(target)) for \(decision.bedtime ? "bedtime" : "the next nap")?")
+                    .font(.title3.bold())
+                Text("\(decision.intro) \(time(start)). That’s when we start counting awake time.")
+                wakeScale(decision, minutes: minutes)
+                adaptiveRow {
+                    metric(decision.label, time(start))
+                    Image(systemName: "plus")
+                    metric("Time awake", hoursMinutesText(minutes))
+                    Image(systemName: "equal")
+                    metric(decision.bedtime ? "Bedtime starts" : "Next nap", time(target))
+                        .foregroundStyle(HomeColor.accent)
+                }
+                fact(decision.bedtime ? "Bedtime window" : "Estimated nap window",
+                     decision.bedtime ? bedtimeWindowText : napWindowText)
+                DisclosureGroup("Which records affected this estimate?") {
+                    Text(decision.detail).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6).accessibilityIdentifier("coach.reasoning.details")
+                }
+                .font(.footnote)
+            } else {
+                Text(decision.fallback).accessibilityIdentifier("coach.reasoning.context")
+                if let target = decision.target { fact(decision.source.rawValue, time(target)) }
+                else if decision.source == .ageGuidance {
+                    Text(decision.bedtime ? bedtimeWindowText : napWindowText).bold()
                 }
             }
         }
-        .padding(15)
-        .background(premiumCardBackground())
-        .overlay(cardStroke(18))
     }
 
-    private func decisionStepView(_ step: DecisionStep) -> some View {
-        VStack(spacing: 6) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(step.color.opacity(0.11))
-                    .frame(width: 34, height: 34)
-                Image(systemName: step.icon)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(step.color)
+    private func wakeScale(_ decision: CoachDecision, minutes: Int) -> some View {
+        let range = decision.range
+        let span = range.upperBound - range.lowerBound
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("\(decision.bedtime ? "Evening" : "Daytime") wake window · \(decision.age) months")
+                .bold().foregroundStyle(HomeColor.accent)
+            if range.contains(minutes), span > 0 {
+                GeometryReader { proxy in
+                    let position = CGFloat(minutes - range.lowerBound) / CGFloat(span)
+                    Capsule().fill(HomeColor.ribbon.gradient).frame(height: 7)
+                        .overlay(alignment: .leading) {
+                            Circle().fill(HomeColor.accent).frame(width: 16, height: 16)
+                                .overlay(Circle().stroke(HomeColor.card, lineWidth: 3))
+                                .offset(x: (proxy.size.width - 16) * position)
+                        }
+                }.frame(height: 7).padding(.vertical, 4).accessibilityHidden(true)
+                HStack {
+                    Text(hoursMinutesText(range.lowerBound))
+                    Spacer()
+                    Text(hoursMinutesText(range.lowerBound + span / 2))
+                    Spacer()
+                    Text(hoursMinutesText(range.upperBound))
+                }.font(.caption)
+            } else {
+                Text(hoursMinutesRangeText(range)).bold()
             }
-            Text(step.time)
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .foregroundStyle(CoachColor.ink)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(step.title)
-                .font(.system(size: 8.5, weight: .medium))
-                .foregroundStyle(CoachColor.muted)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-                .frame(height: 24, alignment: .top)
+            Text(decision.explanation).foregroundStyle(HomeColor.muted)
         }
-        .frame(maxWidth: .infinity)
+        .padding(13)
+        .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
     }
-    private func evidenceRow(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(CoachColor.purpleDeep.opacity(0.10))
-                    .frame(width: 16, height: 16)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(CoachColor.purpleDeep)
-            }
-            Text(text)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(CoachColor.ink.opacity(0.82))
-        }
-    }
+
     private func napCountText(_ range: ClosedRange<Int>) -> String {
         if range.lowerBound == range.upperBound {
             let n = range.lowerBound
@@ -971,7 +601,7 @@ struct InsightsView: View {
         }
         return "\(range.lowerBound) – \(range.upperBound) naps per day"
     }
-    
+
     private func hoursMinutesRangeText(_ range: ClosedRange<Int>) -> String {
         "\(hoursMinutesText(range.lowerBound)) – \(hoursMinutesText(range.upperBound))"
     }
@@ -979,104 +609,18 @@ struct InsightsView: View {
     private func hoursMinutesText(_ minutes: Int) -> String {
         let h = minutes / 60
         let m = minutes % 60
-        return m == 0 ? "\(h)h" : "\(h)h\(String(format: "%02d", m))"
-    }
-
-    private func hoursRangeText(_ range: ClosedRange<Int>) -> String {
-        "\(range.lowerBound / 60) – \(range.upperBound / 60) hours"
+        return m == 0 ? "\(h)h" : "\(h)h \(m)m"
     }
 
     private func bedtimeRangeText(_ range: ClosedRange<Int>) -> String {
-        func hour12(_ hour24: Int) -> (Int, String) {
-            let suffix = hour24 >= 12 ? "PM" : "AM"
-            let h = hour24 > 12 ? hour24 - 12 : (hour24 == 0 ? 12 : hour24)
-            return (h, suffix)
-        }
-        let (lowHour, lowSuffix) = hour12(range.lowerBound)
-        let (highHour, highSuffix) = hour12(range.upperBound)
-        return lowSuffix == highSuffix
-            ? "\(lowHour) – \(highHour) \(lowSuffix)"
-            : "\(lowHour) \(lowSuffix) – \(highHour) \(highSuffix)"
+        "\(range.lowerBound):00 – \(range.upperBound):00"
     }
-    
-    // MARK: - Components
 
     private enum ActionStatus {
         case upcoming
         case readyNow
         case completed
     }
-    
-    private func metricPill(title: String, value: String, icon: String, color: Color) -> some View {
-        HStack(spacing: 8) {
-            iconTile(icon, color: color, size: 32)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(CoachColor.muted)
-                Text(value)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(CoachColor.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.68)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(color.opacity(0.07))
-        )
-    }
-
-    private func sectionHeader(_ title: String, icon: String?) -> some View {
-        HStack(spacing: 6) {
-            if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .bold))
-            }
-            Text(title)
-                .font(.system(size: 10, weight: .bold))
-                .tracking(0.5)
-        }
-        .foregroundStyle(CoachColor.purpleDeep)
-    }
-
-    private func insightMiniRow(icon: String, title: String, text: String, color: Color) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            iconTile(icon, color: color, size: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(CoachColor.ink)
-                Text(text)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(CoachColor.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func iconTile(_ icon: String, color: Color, size: CGFloat) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                .fill(color.opacity(0.10))
-                .frame(width: size, height: size)
-            Image(systemName: icon)
-                .font(.system(size: size * 0.42, weight: .semibold))
-                .foregroundStyle(color)
-        }
-    }
-
-    private func premiumCardBackground(cornerRadius: CGFloat = 18) -> some View {
-        CoachCardBackground(cornerRadius: cornerRadius)
-    }
-
-    private func cardStroke(_ cornerRadius: CGFloat) -> some View {
-        CoachCardBorder(cornerRadius: cornerRadius)
-    }
-
-    // MARK: - Computed
 
     private var displayedBabyName: String {
         let trimmed = babyName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1087,30 +631,6 @@ struct InsightsView: View {
         guard let snapshot = orchestrator.snapshot else { return nil }
         let confidence = snapshot.nextSleepKind == .bedtime ? snapshot.night.confidence : snapshot.daytime.confidence
         return confidence.map { max(0, min(100, $0)) }
-    }
-
-    private var decisionSteps: [DecisionStep] {
-        guard let snapshot = orchestrator.snapshot else { return [] }
-        let isBedtime = snapshot.nextSleepKind == .bedtime
-        let source = snapshot.hasCurrentSleep ? .currentActivity : (isBedtime ? snapshot.night.source : snapshot.daytime.source)
-        let anchor: String
-        switch source {
-        case .recorded, .recordedEstimate:
-            if case .napEnd = snapshot.sleepAssessment?.anchor { anchor = "Recorded nap end" }
-            else { anchor = "Observed wake" }
-        case .routine: anchor = "Saved routine"
-        case .ageGuidance: anchor = "Age guidance"
-        case .currentActivity, .activityEstimate: anchor = "Current sleep"
-        }
-
-        return [
-            DecisionStep(id: "record", time: "Input", title: anchor, icon: "clock.badge.checkmark", color: CoachColor.purpleDeep),
-            DecisionStep(id: "window", time: "Window",
-                         title: snapshot.recordedDaytime.isIncomplete ? "Incomplete total" : "Recorded total",
-                         icon: "checkmark.seal.fill", color: CoachColor.purpleDeep),
-            DecisionStep(id: "final", time: time(actionTargetTime), title: isBedtime ? "Bedtime estimate" : "Nap estimate",
-                         icon: "moon", color: CoachColor.sun)
-        ]
     }
 
     private var trackedDays: Int {
@@ -1159,7 +679,7 @@ struct InsightsView: View {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = orchestrator.snapshot?.evaluationCalendar.timeZone ?? .current
-        formatter.dateFormat = "h:mm a"
+        formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
     }
 
@@ -1168,85 +688,78 @@ struct InsightsView: View {
     }
 }
 
-private struct CoachBotArtwork: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
+/// Presentation only. Never creates a new recommendation or promotes a routine to an observation.
+struct CoachDecision {
+    let source: SleepPlanningSource
+    let limitation: SleepPlanningUnavailable?
+    let bedtime: Bool
+    let age: Int
+    let range: ClosedRange<Int>
+    let target: Date?
+    let start: Date?
+    let label: String
+    let intro: String
+    let minutes: Int?
+    let detail: String
+    let explanation: String
 
-            ZStack {
-                Circle()
-                    .fill(CoachColor.purple.opacity(0.10))
-                    .frame(width: w * 0.90, height: w * 0.90)
-                    .position(x: w * 0.48, y: h * 0.45)
+    init(_ snapshot: OrchestratedSnapshot) {
+        let night = snapshot.nextSleepKind == .bedtime
+        let prediction = night ? snapshot.night.recommendation : snapshot.daytime.recommendation
+        let origin = snapshot.hasCurrentSleep ? SleepPlanningSource.currentActivity
+            : (night ? snapshot.night.source : snapshot.daytime.source)
+        let profile = DefaultAgeBasedSleepProfileProvider().profile(forAgeMonths: snapshot.ageMonths)
+        let bounds = night ? profile.eveningWakeWindow : profile.wakeWindowRange
+        let destination = snapshot.hasCurrentSleep ? nil : prediction.value
+        source = origin
+        limitation = snapshot.hasCurrentSleep ? nil : prediction.limitation
+        bedtime = night
+        age = snapshot.ageMonths
+        range = bounds
+        target = destination
 
-                Capsule()
-                    .fill(CoachColor.purple.opacity(0.20))
-                    .frame(width: w * 0.92, height: h * 0.42)
-                    .rotationEffect(.degrees(-8))
-                    .position(x: w * 0.45, y: h * 0.78)
-
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(.white)
-                    .frame(width: w * 0.68, height: h * 0.55)
-                    .shadow(color: CoachColor.purpleDeep.opacity(0.11), radius: 10, x: 0, y: 5)
-                    .position(x: w * 0.50, y: h * 0.44)
-
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(CoachColor.purpleDeep)
-                    .frame(width: w * 0.50, height: h * 0.29)
-                    .position(x: w * 0.50, y: h * 0.44)
-
-                HStack(spacing: w * 0.13) {
-                    Circle().fill(.white).frame(width: 5, height: 5)
-                    Circle().fill(.white).frame(width: 5, height: 5)
-                }
-                .position(x: w * 0.50, y: h * 0.43)
-
-                Capsule()
-                    .fill(.white.opacity(0.9))
-                    .frame(width: w * 0.18, height: 3)
-                    .position(x: w * 0.50, y: h * 0.52)
-
-                Capsule()
-                    .fill(CoachColor.purple.opacity(0.24))
-                    .frame(width: 5, height: h * 0.15)
-                    .position(x: w * 0.50, y: h * 0.12)
-
-                Circle()
-                    .fill(CoachColor.purple.opacity(0.35))
-                    .frame(width: 7, height: 7)
-                    .position(x: w * 0.50, y: h * 0.04)
+        let anchor = origin == .recordedEstimate || origin == .recorded ? snapshot.sleepAssessment?.anchor : nil
+        start = anchor?.date
+        if case .napEnd = anchor {
+            label = "Last nap ended"
+            intro = "You recorded the last nap ending at"
+        } else {
+            label = "Morning wake"
+            intro = "You recorded a morning wake at"
+        }
+        let elapsed = anchor.flatMap { observation in
+            destination.map { Int(($0.timeIntervalSince(observation.date) / 60).rounded()) }
+        }
+        minutes = elapsed.flatMap { $0 >= 0 ? $0 : nil }
+        if night {
+            let complete = snapshot.recordedDaytime.comparableMinutes != nil
+            detail = complete
+                ? "We used the last nap end and checked the recorded daytime total. Less daytime sleep can move the start of bedtime earlier."
+                : "We used the last nap end. The daytime total is incomplete, so it didn’t move bedtime earlier."
+            if elapsed == bounds.lowerBound {
+                explanation = "We use the start of the evening range to show when bedtime can begin."
+            } else if complete, let elapsed, elapsed < bounds.lowerBound {
+                explanation = "The bedtime window starts earlier than usual to account for less daytime sleep."
+            } else {
+                explanation = "The plan uses the evening window with a check that bedtime falls within a plausible time of day."
             }
+        } else {
+            detail = "The recorded time sets the starting point. The awake time comes from the age range, without averaging previous days."
+            explanation = "We use the middle of this age range as a starting point for the next nap."
         }
     }
-}
 
-private struct CoachMoonArtwork: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-
-            ZStack {
-                Circle()
-                    .fill(Color.white.opacity(0.95))
-                    .frame(width: w * 0.66, height: w * 0.66)
-                    .shadow(color: CoachColor.purple.opacity(0.16), radius: 12, x: 0, y: 5)
-                    .position(x: w * 0.54, y: h * 0.52)
-                Circle()
-                    .fill(CoachColor.background)
-                    .frame(width: w * 0.52, height: w * 0.52)
-                    .position(x: w * 0.68, y: h * 0.40)
-                Image(systemName: "sparkle")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(CoachColor.purple.opacity(0.62))
-                    .position(x: w * 0.16, y: h * 0.30)
-                Image(systemName: "star.fill")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(CoachColor.sun.opacity(0.9))
-                    .position(x: w * 0.86, y: h * 0.34)
-            }
+    var fallback: String {
+        switch source {
+        case .currentActivity, .activityEstimate:
+            return "Your baby is still sleeping. Record when this sleep ends so we can plan the next sleep."
+        case .routine:
+            return bedtime ? "We used your saved usual bedtime because there’s no confirmed last nap end."
+                : "We used your saved wake time and the middle of the age range because there’s no confirmed wake or nap end."
+        case .ageGuidance:
+            return "We only have general age guidance. Record a wake or sleep end to get a time based on your baby’s day."
+        case .recorded, .recordedEstimate:
+            return "The recorded sleep timing needs review before we can show the calculation."
         }
     }
 }
