@@ -35,3 +35,16 @@ Yalnızca yalıtılmış deneme kasasında `SecureDataStore(files: files, keys: 
 4. Bu kontrol yalnızca okur. Yerel kasayı açmaz ve cihaz kayıtlarını göndermez. Debug dışında ekran yoktur. Gerçek hesap akışı, kalıcı oturum yönetimi ve kasa aktarımı bu aşamada devre dışıdır.
 
 Paket dizininde `swift test` gerçek ağa çıkmadan sentetik HTTP yanıtlarıyla çalışır.
+
+## Kalıcı test oturumu
+
+Debug sürümünde aynı iki ortam değişkeniyle Ayarlar → Supabase · Kalıcı test oturumu bölümünü kullanın. İlk bağlantı testi ayrı kalır ve yalnızca kendi kısa süreli oturumunu kapatır.
+
+1. Anne hesabıyla “Oturumu bu cihazda aç” düğmesine dokunun. “Oturumu doğrula” ile profil sayısını kontrol edin. Mevcut test verisinde anne ve babanın birer, yabancı hesabın sıfır profili var.
+2. Uygulamayı tamamen kapatıp aynı Xcode şemasıyla yeniden çalıştırın. Ayarlar açıldığında Keychain denetlenir. Parola girmeden “Oturumu doğrula” ile sunucu kontrolünü tekrarlayın.
+3. İnterneti kapatıp tekrar deneyin. Bağlantı hatası oturumu silmez. Bağlantı dönünce tekrar doğrulayın.
+4. Çıkış yapıp uygulamayı yeniden açın. Giriş alanı görünmeli. Çevrimdışı çıkışta yerel kayıt silinir ancak sunucu oturumunun iptali garanti edilmez.
+
+Uygulama proje başına tek SupabaseSession kullanır. Keychain öğesi yalnızca kilidi açık bu cihazdan erişilebilir ve iCloud ile eşitlenmez. Hesap kimliği, geçerlilik süresi ve iki token birlikte güncellenir. Parola saklanmaz. Kayıtlı hesap tek başına erişim kanıtı değildir.
+
+Yenileme istek öncesinde son 60 saniyede veya ilk 401 yanıtında yapılır. Arka planda zamanlayıcı çalışmaz. Eşzamanlı çağrılar tek yenileme bekler. Sunucu geçersiz yenileme tokenını açıkça bildirdiğinde oturum temizlenir. Çıkış diğer cihazları etkilemez. Bu ekran yerel kasayı açmaz, kayıtları eşitlemez. Gerçek kullanıcı arayüzü ve hesap silme ayrıca ele alınacak.

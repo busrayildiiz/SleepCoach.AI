@@ -1,0 +1,142 @@
+import Foundation
+import XCTest
+@testable import OfflineSync
+
+private final class MemorySession: SessionStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes: Data?
+    func read() throws -> Data? { lock.withLock { bytes } }
+    func save(_ data: Data) throws { lock.withLock { bytes = data } }
+    func clear() throws { lock.withLock { bytes = nil } }
+}
+
+private actor Gate {
+    private var waiter: CheckedContinuation<Void, Never>?
+    func pause() async { await withCheckedContinuation { waiter = $0 } }
+    var waiting: Bool { waiter != nil }
+    func resume() { waiter?.resume(); waiter = nil }
+}
+
+final class SupabaseSessionTests: XCTestCase {
+    private let id = UUID()
+    private let store = MemorySession()
+    private func token(_ label: String, _ expiry: Int, user: UUID? = nil) -> (Int, String) {
+        (200, #"{"user":{"id":"\#(user ?? id)"},"access_token":"a-\#(label)","refresh_token":"r-\#(label)","expires_at":\#(expiry)}"#)
+    }
+    private func manager(_ stub: Stub, at seconds: TimeInterval = 100, gate: Gate? = nil) throws -> SupabaseSession {
+        try SupabaseSession(project: "abcdefghijklmnopqrst", key: "sb_publishable_test", store: store,
+            now: { Date(timeIntervalSince1970: seconds) }) { request in
+                let reply = try await stub.send(request)
+                if request.url?.query == "grant_type=refresh_token" { await gate?.pause() }
+                return reply
+            }
+    }
+
+    func testRestoreAndRotateOnceForParallelReads() async throws {
+        let stub = Stub([token("old", 200), token("new", 500), (200, "[]"), (200, "[]"), (204, "")])
+        try await manager(stub).signIn(email: "anne@example.com", password: "fixture")
+        let restored = try manager(stub, at: 160)
+        async let first = restored.profiles()
+        async let second = restored.profiles()
+        _ = try await (first, second)
+        let saved = try await restored.savedAccount()
+        XCTAssertEqual(saved, id)
+        let data = try XCTUnwrap(store.read())
+        let json = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(json.contains("r-new"))
+        XCTAssertFalse(json.contains("r-old") || json.contains("fixture"))
+        try await restored.signOut()
+        XCTAssertNil(try store.read())
+        let calls = await stub.requests
+        XCTAssertEqual(calls.filter { $0.url?.query == "grant_type=refresh_token" }.count, 1)
+        XCTAssertEqual(calls.count, 5)
+        for call in calls.dropFirst(2) {
+            XCTAssertEqual(call.value(forHTTPHeaderField: "Authorization"), "Bearer a-new")
+        }
+    }
+
+    func testUnauthorizedRetriesOnce() async throws {
+        let stub = Stub([token("old", 800), (401, ""), token("new", 900), (401, "")])
+        let session = try manager(stub)
+        try await session.signIn(email: "anne@example.com", password: "fixture")
+        do { _ = try await session.profiles(); XCTFail() } catch SupabaseTransport.SessionError.unauthorized {}
+        let calls = await stub.requests
+        XCTAssertEqual(calls.count, 4)
+        XCTAssertEqual(calls.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a-new")
+    }
+
+    func testTransientErrorsPreserveCredentialsButRevocationClearsThem() async throws {
+        let stub = Stub([token("old", 120), (503, ""), (400, "{}"), token("wrong", 400, user: UUID()),
+                         (400, #"{"code":"refresh_token_not_found"}"#)])
+        let session = try manager(stub)
+        try await session.signIn(email: "anne@example.com", password: "fixture")
+        let before = try store.read()
+        for expected in [SyncFailure.unavailable, .unavailable, .wrongScope] {
+            do { _ = try await session.profiles(); XCTFail() }
+            catch { XCTAssertEqual(error as? SyncFailure, expected) }
+            XCTAssertEqual(try store.read(), before)
+        }
+        do { _ = try await session.profiles(); XCTFail() } catch SessionFailure.signedOut {}
+        XCTAssertNil(try store.read())
+    }
+
+    func testOfflineSignOutAndScopeIsolation() async throws {
+        let stub = Stub([token("old", 120)])
+        let session = try manager(stub)
+        try await session.signIn(email: "anne@example.com", password: "fixture")
+        do { try await session.signIn(email: "baba@example.com", password: "fixture"); XCTFail() }
+        catch SessionFailure.alreadySignedIn {}
+        do { _ = try await session.snapshot(scope: Scope(account: UUID(), profile: UUID())); XCTFail() }
+        catch SyncFailure.wrongScope {}
+        let requests = await stub.requests
+        XCTAssertEqual(requests.count, 1)
+        do { _ = try await session.profiles(); XCTFail() } catch SyncFailure.unavailable {}
+        XCTAssertNotNil(try store.read())
+        do { try await session.signOut(); XCTFail() } catch SessionFailure.remoteLogout {}
+        XCTAssertNil(try store.read())
+    }
+
+    func testLogoutDuringRefreshDiscardsLateReply() async throws {
+        let gate = Gate()
+        let stub = Stub([token("old", 120), token("late", 500), (204, "")])
+        let session = try manager(stub, gate: gate)
+        try await session.signIn(email: "anne@example.com", password: "fixture")
+        let task = Task { try await session.profiles() }
+        for _ in 0..<200 {
+            if await gate.waiting { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        guard await gate.waiting else { task.cancel(); return XCTFail("Refresh did not start") }
+        try await session.signOut()
+        await gate.resume()
+        do { _ = try await task.value; XCTFail() } catch SessionFailure.signedOut {}
+        XCTAssertNil(try store.read())
+    }
+
+    func testInvalidCredentialsAndUnreadableStorage() async throws {
+        let stub = Stub([(400, #"{"code":"invalid_credentials"}"#)])
+        let session = try manager(stub)
+        do { try await session.signIn(email: "anne@example.com", password: "fixture"); XCTFail() }
+        catch SyncFailure.forbidden {}
+        XCTAssertNil(try store.read())
+        try store.save(Data([0]))
+        do { _ = try await session.profiles(); XCTFail() } catch SessionFailure.storage {}
+        XCTAssertEqual(try store.read(), Data([0]))
+        let calls = await stub.requests
+        XCTAssertEqual(calls.count, 1)
+    }
+
+    #if canImport(Security)
+    func testIsolatedKeychainItems() throws {
+        let first = SessionKeychain(project: UUID().uuidString)
+        let second = SessionKeychain(project: UUID().uuidString)
+        defer { try? first.clear() }
+        try first.save(Data([1]))
+        try first.save(Data([2]))
+        XCTAssertEqual(try first.read(), Data([2]))
+        XCTAssertNil(try second.read())
+        try first.clear()
+        XCTAssertNil(try first.read())
+    }
+    #endif
+}

@@ -117,6 +117,7 @@ struct SettingsView: View {
                 #if DEBUG
                 if ProcessInfo.processInfo.environment["SC_SUPABASE_REF"] != nil {
                     SupabaseTestSection()
+                    PersistentSessionSection()
                 }
                 #endif
             }
@@ -876,6 +877,100 @@ private struct SupabaseTestSection: View {
         password = ""
         message = ""
         running = false
+    }
+}
+#endif
+
+#if DEBUG
+@MainActor
+private struct PersistentSessionSection: View {
+    private static let session: SupabaseSession? = {
+        let env = ProcessInfo.processInfo.environment
+        return try? SupabaseSession(project: env["SC_SUPABASE_REF"] ?? "",
+                                    publishableKey: env["SC_SUPABASE_PUBLISHABLE_KEY"] ?? "")
+    }()
+
+    private enum Action { case login, check, logout }
+    @Environment(\.isTabActive) private var active
+    @Environment(\.scenePhase) private var phase
+    @State private var account = DevelopmentCheck.Account.mother
+    @State private var password = ""
+    @State private var saved = false
+    @State private var busy = false
+    @State private var message = ""
+
+    var body: some View {
+        GroupBox("Supabase · Kalıcı test oturumu") {
+            VStack(alignment: .leading, spacing: 12) {
+                if saved {
+                    Text("Bu cihazda kayıtlı bir test oturumu var.")
+                    Button("Oturumu doğrula") { run(.check) }
+                    Button("Çıkış yap", role: .destructive) { run(.logout) }
+                } else {
+                    Text("Yalnızca test hesapları. Oturum bu cihazın Keychain’inde tutulur.")
+                        .font(.footnote)
+                    Picker("Test hesabı", selection: $account) {
+                        ForEach(DevelopmentCheck.Account.allCases, id: \.self) { item in
+                            Text(verbatim: item.rawValue).tag(item)
+                        }
+                    }
+                    .onChange(of: account) { _ in password = "" }
+                    SecureField("Test parolası", text: $password)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Oturumu bu cihazda aç") { run(.login) }
+                        .disabled(password.isEmpty)
+                }
+                if busy { ProgressView() }
+                if !message.isEmpty { Text(message).font(.footnote) }
+            }
+            .disabled(busy)
+        }
+        .task(id: active && phase == .active) {
+            guard active, phase == .active else { password = ""; message = ""; return }
+            guard let session = Self.session else { message = "Supabase ayarlarını kontrol et."; return }
+            await restore(session)
+        }
+        .onDisappear { password = "" }
+    }
+
+    private func restore(_ session: SupabaseSession) async {
+        do { saved = try await session.savedAccount() != nil }
+        catch { message = "Keychain okunamadı. Cihaz kilidini kontrol et." }
+    }
+
+    private func run(_ action: Action) {
+        guard !busy, let session = Self.session else { return }
+        let secret = password
+        password = ""
+        busy = true
+        message = ""
+        Task { @MainActor in
+            do {
+                switch action {
+                case .login:
+                    try await session.signIn(email: account.rawValue, password: secret)
+                    message = "Oturum kaydedildi."
+                case .check:
+                    let profiles = try await session.profiles()
+                    message = "Oturum doğrulandı. Erişilebilir profil sayısı \(profiles.count)."
+                case .logout:
+                    try await session.signOut()
+                    message = "Çıkış yapıldı."
+                }
+            } catch SessionFailure.remoteLogout {
+                message = "Yerel oturum silindi. Sunucuda çıkış doğrulanamadı."
+            } catch SessionFailure.signedOut {
+                message = "Oturum sona erdi. Tekrar giriş yap."
+            } catch SessionFailure.storage {
+                message = "Keychain işlemi tamamlanamadı."
+            } catch SyncFailure.forbidden {
+                message = "Giriş veya erişim reddedildi."
+            } catch {
+                message = "İşlem tamamlanamadı. Bağlantıyı kontrol et."
+            }
+            await restore(session)
+            busy = false
+        }
     }
 }
 #endif

@@ -32,14 +32,18 @@ public final class SupabaseTransport: Transport, Sendable {
 
     public static func signIn(project: String, publishableKey: String, email: String,
                               password: String) async throws -> SupabaseTransport {
+        try await signIn(project: project, publishableKey: publishableKey, email: email,
+                         password: password, send: sender())
+    }
+
+    static func sender() -> Send {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 15
         let session = URLSession(configuration: config)
-        return try await signIn(project: project, publishableKey: publishableKey,
-                                email: email, password: password) { request in
+        return { request in
             let (data, response) = try await session.data(for: request, delegate: NoRedirect())
             guard let http = response as? HTTPURLResponse else { throw SyncFailure.unavailable }
             return (data, http.statusCode)
@@ -48,10 +52,8 @@ public final class SupabaseTransport: Transport, Sendable {
 
     static func signIn(project: String, publishableKey: String, email: String,
                        password: String, send: @escaping Send) async throws -> SupabaseTransport {
-        guard project.range(of: #"^[a-z0-9]{20}\z"#, options: .regularExpression) != nil,
-              publishableKey.range(of: #"^sb_publishable_[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil,
-              !password.isEmpty else { throw SyncFailure.invalidChange }
-        let api = API(host: "https://\(project).supabase.co", key: publishableKey, send: send)
+        guard !password.isEmpty else { throw SyncFailure.invalidChange }
+        let api = try API(project: project, key: publishableKey, send: send)
         struct Login: Decodable {
             struct User: Decodable { let id: UUID }
             let user: User
@@ -63,7 +65,7 @@ public final class SupabaseTransport: Transport, Sendable {
         return SupabaseTransport(account: login.user.id, api: api, token: login.access_token)
     }
 
-    private init(account: UUID, api: API, token: String) {
+    init(account: UUID, api: API, token: String) {
         self.account = account
         self.api = api
         self.token = token
@@ -123,7 +125,16 @@ public final class SupabaseTransport: Transport, Sendable {
         return versions
     }
 
-    private struct API: Sendable {
+    struct API: Sendable {
+        init(project: String, key: String, send: @escaping Send) throws {
+            guard project.range(of: #"^[a-z0-9]{20}\z"#, options: .regularExpression) != nil,
+                  key.range(of: #"^sb_publishable_[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil
+            else { throw SyncFailure.invalidChange }
+            self.host = "https://\(project).supabase.co"
+            self.key = key
+            self.send = send
+        }
+
         private struct ErrorCode: Decodable { let code: String }
         let host: String
         let key: String
@@ -158,7 +169,13 @@ public final class SupabaseTransport: Transport, Sendable {
             let code = (try? JSONDecoder().decode(ErrorCode.self, from: data))?.code
             switch status {
             case 403 where code == "42501": throw SyncFailure.forbidden
-            case 401, 403: throw SessionError.unauthorized
+            case 401: throw SessionError.unauthorized
+            case 403: throw SyncFailure.unavailable
+            case 400 where path.hasSuffix("grant_type=refresh_token"):
+                if let code, ["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "invalid_grant"].contains(code) {
+                    throw SyncFailure.forbidden
+                }
+                throw SyncFailure.unavailable
             case 400 where token == nil: throw SyncFailure.forbidden
             case 409 where code == "PT409": throw SyncFailure.conflict
             case 400 where code == "22023": throw SyncFailure.invalidChange

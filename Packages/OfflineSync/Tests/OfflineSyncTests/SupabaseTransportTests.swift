@@ -5,7 +5,7 @@ import FoundationNetworking
 #endif
 @testable import OfflineSync
 
-private actor Stub {
+actor Stub {
     var replies: [(Int, String)]
     var requests: [URLRequest] = []
     init(_ replies: [(Int, String)]) { self.replies = replies }
