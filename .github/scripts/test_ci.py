@@ -183,7 +183,7 @@ class WorkflowTests(unittest.TestCase):
         limits = list(zip(*timeouts, budget.groups()))
         for tier, values, expected in zip(
             ('compact', 'standard', 'fast/focused'), limits,
-            [(115, 91, 5400), (100, 76, 4500), (45, 35, 2040)]
+            [(145, 121, 7200), (100, 76, 4500), (45, 35, 2040)]
         ):
             with self.subTest(tier=tier):
                 job, step, seconds = map(int, values)

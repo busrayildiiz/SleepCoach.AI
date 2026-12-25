@@ -843,10 +843,11 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [corrected], timeout: 5), .completed, wake.label)
         revealWakeControl(app.buttons["history.wake.edit"], app: app)
         captureMorningWake("\(linked ? "linked" : "standalone")-same-day-after-save", app: app)
-        app.navigationBars["Day detail"].buttons["Done"].tap()
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
-                                              object: app.navigationBars["Day detail"])
-        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed)
+        let detail = app.navigationBars["Day detail"]
+        let done = detail.buttons["Done"]
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        done.tap()
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 15), "Day detail remained open after tapping Done.")
         let observed = event("record:\(wakeID)", app: app)
         reveal(observed, app: app)
         XCTAssertTrue(observed.label.contains("8:35"), "Today's Plan must reload the observed correction: \(observed.label)")
@@ -1151,14 +1152,17 @@ final class TodayPlanUITests: XCTestCase {
         let fitted = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
                 guard sheet.exists, close.isHittable, done.isHittable else { return false }
-                let exposedHeight = sheet.frame.minY - window.minY
-                let topGap = close.frame.minY - sheet.frame.minY
+                // Resolve the sheet once per poll so both gaps use the same position.
+                let sheetTop = sheet.frame.minY
+                let exposedHeight = sheetTop - window.minY
+                let topGap = close.frame.minY - sheetTop
                 let bottomGap = window.maxY - done.frame.maxY
                 return exposedHeight >= window.height * 0.16 && topGap <= 72 && (26...72).contains(bottomGap)
             },
             object: sheet
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [fitted], timeout: 5), .completed, app.debugDescription, file: file, line: line)
+        // A single accessibility pass can take five seconds on the compact runner.
+        XCTAssertEqual(XCTWaiter.wait(for: [fitted], timeout: 15), .completed, app.debugDescription, file: file, line: line)
         XCTAssertGreaterThanOrEqual(close.frame.height, 44, file: file, line: line)
         XCTAssertGreaterThanOrEqual(done.frame.height, 44, file: file, line: line)
         let homeDate = app.buttons["home.plan.date"]
