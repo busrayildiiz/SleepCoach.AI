@@ -153,11 +153,22 @@ final class SecureDataStore: PrivateDataStore {
 
     /// A profile/photo/consent update either reaches disk in full or reports failure.
     func write(_ updates: [String: Any], removing removedKeys: Set<String> = [],
-               ifGeneration expectedGeneration: UUID? = nil) throws {
+               ifGeneration expectedGeneration: UUID? = nil,
+               matching expected: (key: String, data: Data?)? = nil) throws {
         mutex.lock()
         if let expectedGeneration, expectedGeneration != currentGeneration {
             mutex.unlock()
             throw SecureStorageFailure.staleOperation
+        }
+        // Compare under the same lock as the encrypted replacement. A stale
+        // writer must not invalidate the newer writer's healthy vault.
+        if let expected {
+            let raw = values[expected.key]
+            guard (raw == nil && expected.data == nil) ||
+                  (raw is Data && raw as? Data == expected.data) else {
+                mutex.unlock()
+                throw SecureStorageFailure.staleOperation
+            }
         }
         do {
             guard failure == nil, let encryptionKey else {

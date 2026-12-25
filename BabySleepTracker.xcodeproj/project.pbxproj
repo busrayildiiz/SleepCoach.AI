@@ -7,11 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D85DA795C1A9495A8A2AE61A /* OfflineSync in Frameworks */ = {isa = PBXBuildFile; productRef = B7074BE0A1474FEDA7CFB598 /* OfflineSync */; };
 		49589A1EE7D57F81334A0323 /* SecureDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CF8BC51E27366D7A6A5BC5A; };
+		DFB996F5DC9E4A528F5615EC /* VaultSyncCheckpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD69F5EC773245B3A1EE36F7; };
 		CD93C024511D97FD9EF5AB32 /* SecureStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC439D86CDFC8AAAC2F57627; };
 		C746E9A5695B45EA89BA17BC /* CloudAIPrivacy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A44DCFD013E541D6B1D4EA; };
 		EE7F0BB60C1A9BAE9A194382 /* PrivateDataStoreTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C937CED919964A80A743D279; };
 		8AB381F274FFE7F8DFEE0485 /* SecureDataStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E032ADFC54602DE55ABF0E3C; };
+		5308BE449A104DFCB2231DBA /* VaultSyncCheckpointTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1493A409A1EE42E4890B8375; };
 		095832EC0E27118207B7F356 /* SecureDataStoreNativeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65DFD9E6A5E7958E3E5BC5F8; };
 		3A459B232E1FAAA144E5B6EA /* CloudAIPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37C806C243A40C737759465; };
 		63F6243DDDDB32A34A4A3E75 /* CloudAITransportPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4808BEA548CA5ADC770B011B; };
@@ -157,10 +160,12 @@
 
 /* Begin PBXFileReference section */
 		2CF8BC51E27366D7A6A5BC5A /* SecureDataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureDataStore.swift; sourceTree = "<group>"; };
+		AD69F5EC773245B3A1EE36F7 /* VaultSyncCheckpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSyncCheckpoint.swift; sourceTree = "<group>"; };
 		AC439D86CDFC8AAAC2F57627 /* SecureStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureStorage.swift; sourceTree = "<group>"; };
 		84A44DCFD013E541D6B1D4EA /* CloudAIPrivacy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAIPrivacy.swift; sourceTree = "<group>"; };
 		C937CED919964A80A743D279 /* PrivateDataStoreTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateDataStoreTestSupport.swift; sourceTree = "<group>"; };
 		E032ADFC54602DE55ABF0E3C /* SecureDataStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureDataStoreTests.swift; sourceTree = "<group>"; };
+		1493A409A1EE42E4890B8375 /* VaultSyncCheckpointTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSyncCheckpointTests.swift; sourceTree = "<group>"; };
 		65DFD9E6A5E7958E3E5BC5F8 /* SecureDataStoreNativeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureDataStoreNativeTests.swift; sourceTree = "<group>"; };
 		E37C806C243A40C737759465 /* CloudAIPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAIPrivacyTests.swift; sourceTree = "<group>"; };
 		4808BEA548CA5ADC770B011B /* CloudAITransportPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAITransportPrivacyTests.swift; sourceTree = "<group>"; };
@@ -308,6 +313,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D85DA795C1A9495A8A2AE61A /* OfflineSync in Frameworks */,
 				FAB4BAFF2FE1D59700702F49 /* GoogleGenerativeAI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -321,6 +327,7 @@
 			children = (
 				C937CED919964A80A743D279 /* PrivateDataStoreTestSupport.swift */,
 				E032ADFC54602DE55ABF0E3C /* SecureDataStoreTests.swift */,
+				1493A409A1EE42E4890B8375 /* VaultSyncCheckpointTests.swift */,
 				65DFD9E6A5E7958E3E5BC5F8 /* SecureDataStoreNativeTests.swift */,
 				E37C806C243A40C737759465 /* CloudAIPrivacyTests.swift */,
 				4808BEA548CA5ADC770B011B /* CloudAITransportPrivacyTests.swift */,
@@ -535,6 +542,7 @@
 			isa = PBXGroup;
 			children = (
 				2CF8BC51E27366D7A6A5BC5A /* SecureDataStore.swift */,
+				AD69F5EC773245B3A1EE36F7 /* VaultSyncCheckpoint.swift */,
 				AC439D86CDFC8AAAC2F57627 /* SecureStorage.swift */,
 				84A44DCFD013E541D6B1D4EA /* CloudAIPrivacy.swift */,
 				B10000000000000000000003 /* LearningEligibilityEvaluator.swift */,
@@ -602,6 +610,7 @@
 			);
 			name = BabySleepTracker;
 			packageProductDependencies = (
+				B7074BE0A1474FEDA7CFB598 /* OfflineSync */,
 				FAB4BAFE2FE1D59700702F49 /* GoogleGenerativeAI */,
 			);
 			productName = BabySleepTracker;
@@ -649,6 +658,7 @@
 			);
 			mainGroup = FAEF10372F4E207F00E76FD4;
 			packageReferences = (
+				856E7B14AABE4DDDAE293CCA /* XCLocalSwiftPackageReference "Packages/OfflineSync" */,
 				FAB4BAFD2FE1D59700702F49 /* XCRemoteSwiftPackageReference "generative-ai-swift" */,
 			);
 			productRefGroup = FAEF10412F4E207F00E76FD4 /* Products */;
@@ -691,6 +701,7 @@
 			files = (
 				EE7F0BB60C1A9BAE9A194382 /* PrivateDataStoreTestSupport.swift in Sources */,
 				8AB381F274FFE7F8DFEE0485 /* SecureDataStoreTests.swift in Sources */,
+				5308BE449A104DFCB2231DBA /* VaultSyncCheckpointTests.swift in Sources */,
 				095832EC0E27118207B7F356 /* SecureDataStoreNativeTests.swift in Sources */,
 				3A459B232E1FAAA144E5B6EA /* CloudAIPrivacyTests.swift in Sources */,
 				63F6243DDDDB32A34A4A3E75 /* CloudAITransportPrivacyTests.swift in Sources */,
@@ -741,6 +752,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				49589A1EE7D57F81334A0323 /* SecureDataStore.swift in Sources */,
+				DFB996F5DC9E4A528F5615EC /* VaultSyncCheckpoint.swift in Sources */,
 				CD93C024511D97FD9EF5AB32 /* SecureStorage.swift in Sources */,
 				C746E9A5695B45EA89BA17BC /* CloudAIPrivacy.swift in Sources */,
 				B10000000000000000000004 /* LearningEligibilityEvaluator.swift in Sources */,
@@ -1123,7 +1135,19 @@
 		};
 /* End XCRemoteSwiftPackageReference section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		856E7B14AABE4DDDAE293CCA /* XCLocalSwiftPackageReference "Packages/OfflineSync" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/OfflineSync;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
+		B7074BE0A1474FEDA7CFB598 /* OfflineSync */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 856E7B14AABE4DDDAE293CCA /* XCLocalSwiftPackageReference "Packages/OfflineSync" */;
+			productName = OfflineSync;
+		};
 		FAB4BAFE2FE1D59700702F49 /* GoogleGenerativeAI */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = FAB4BAFD2FE1D59700702F49 /* XCRemoteSwiftPackageReference "generative-ai-swift" */;

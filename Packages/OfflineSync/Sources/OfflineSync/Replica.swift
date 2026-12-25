@@ -1,0 +1,156 @@
+import Foundation
+
+public struct Scope: Codable, Equatable, Sendable {
+    public let account: UUID
+    public let profile: UUID
+
+    public init(account: UUID, profile: UUID) {
+        self.account = account
+        self.profile = profile
+    }
+}
+
+public struct Observation: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case nap, morningWake }
+    public let kind: Kind
+    public let time: Date
+
+    public init(kind: Kind, time: Date) {
+        self.kind = kind
+        self.time = time
+    }
+}
+
+public struct Mutation: Codable, Equatable, Sendable {
+    public let operationID: UUID
+    public let recordID: UUID
+    public let baseRevision: Int
+    public let value: Observation? // nil is a deletion
+}
+
+public struct Version: Codable, Equatable, Sendable {
+    public let revision: Int
+    public let value: Observation?
+
+    public init(revision: Int, value: Observation?) {
+        self.revision = revision
+        self.value = value
+    }
+}
+
+public enum SyncFailure: Error, Equatable {
+    case wrongScope, invalidChange, conflict, unavailable, forbidden
+}
+
+/// Implementations must authenticate the session, check membership on each call,
+/// and deduplicate operation IDs before checking the expected revision.
+public protocol Transport: Sendable {
+    func apply(_ mutation: Mutation, scope: Scope) async throws
+    func snapshot(scope: Scope) async throws -> [UUID: Version]
+}
+
+/// Store one atomic checkpoint per account/profile. Production requires an encrypted store.
+public protocol Checkpoint {
+    func read() throws -> Data?
+    func replace(with data: Data, expecting previous: Data?) throws
+}
+
+public struct Replica {
+    private struct State: Codable {
+        let scope: Scope
+        var remote: [UUID: Version] = [:]
+        var pending: [Mutation] = []
+        var conflicts: Set<UUID> = []
+    }
+    private var persisted: Data?
+    private var state: State
+    private let storage: any Checkpoint
+
+    public init(scope: Scope, storage: any Checkpoint) throws {
+        self.storage = storage
+        persisted = try storage.read()
+        if let bytes = persisted {
+            state = try JSONDecoder().decode(State.self, from: bytes)
+            guard scope == state.scope else { throw SyncFailure.wrongScope }
+        } else {
+            state = State(scope: scope)
+        }
+    }
+
+    public var pendingCount: Int { state.pending.count }
+    public var conflicts: Set<UUID> { state.conflicts }
+    public var serverVersions: [UUID: Version] { state.remote }
+
+    // Pending edits overlay the server view, including unresolved conflicts.
+    public var records: [UUID: Observation] {
+        var result = state.remote.compactMapValues(\.value)
+        for op in state.pending { result[op.recordID] = op.value }
+        return result
+    }
+
+    private mutating func commit(_ next: State) throws {
+        let bytes = try JSONEncoder().encode(next)
+        try storage.replace(with: bytes, expecting: persisted)
+        persisted = bytes
+        state = next
+    }
+
+    public mutating func write(_ value: Observation?, id: UUID) throws {
+        guard !state.conflicts.contains(id) else { throw SyncFailure.conflict }
+        let previous = state.pending.last { $0.recordID == id }
+        let revision = previous.map { $0.baseRevision + 1 } ?? state.remote[id]?.revision ?? 0
+        guard records[id] != nil || (revision == 0 && value != nil) else {
+            throw SyncFailure.invalidChange
+        }
+        var next = state
+        next.pending.append(Mutation(operationID: UUID(), recordID: id,
+                                     baseRevision: revision, value: value))
+        try commit(next)
+    }
+
+    private func validateCheckpoint() throws {
+        guard try storage.read() == persisted else { throw SyncFailure.conflict }
+        try Task.checkCancellation()
+    }
+
+    public mutating func sync(using transport: any Transport) async throws {
+        var next = state
+        var remaining: [Mutation] = []
+        for op in state.pending {
+            if next.conflicts.contains(op.recordID) {
+                remaining.append(op)
+                continue
+            }
+            try validateCheckpoint()
+            do {
+                try await transport.apply(op, scope: state.scope)
+            } catch SyncFailure.conflict {
+                next.conflicts.insert(op.recordID)
+                remaining.append(op)
+            }
+        }
+        // An interrupted request or failed disk write leaves the original queue intact.
+        try validateCheckpoint()
+        next.remote = try await transport.snapshot(scope: state.scope)
+        try Task.checkCancellation()
+        next.pending = remaining
+        try commit(next)
+    }
+
+    public enum Choice { case server, local }
+
+    public mutating func resolve(_ id: UUID, keeping choice: Choice) throws {
+        guard state.conflicts.contains(id), let server = state.remote[id] else {
+            throw SyncFailure.invalidChange
+        }
+        var next = state
+        next.pending.removeAll { $0.recordID == id }
+        next.conflicts.remove(id)
+        if choice == .local {
+            guard server.value != nil else { throw SyncFailure.invalidChange }
+            next.pending.append(Mutation(operationID: UUID(), recordID: id,
+                                         baseRevision: server.revision, value: records[id]))
+        }
+        try commit(next)
+    }
+}
