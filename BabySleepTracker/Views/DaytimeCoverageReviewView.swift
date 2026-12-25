@@ -109,7 +109,8 @@ struct DaytimeCoverageReviewView: View {
             switch editor {
             case .nap(let record, let day):
                 AddRecordView(defaultDate: day, editingRecord: record, vm: AddRecordViewModel(),
-                              endingOngoing: record?.isOngoing == true, napOnly: true, onSave: onRecordSaved)
+                              endingOngoing: record?.isOngoing == true, napOnly: true,
+                              recordingCalendar: record == nil ? calendar : nil, onSave: onRecordSaved)
             case .wake(let day, let calendar):
                 HistoricalWakeEditor(day: day, calendar: calendar, fixedDay: true) { _, _ in }
             }

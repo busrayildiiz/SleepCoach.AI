@@ -32,7 +32,7 @@ struct ContentView: View {
             ZStack {
                 tabContent(SleepListView(sleepConfirmation: $sleepConfirmation, update: $homePlanUpdate,
                                          refreshRequest: refreshRequest), for: .home)
-                tabContent(HistoryView(), for: .history)
+                tabContent(HistoryView(confirmation: sleepConfirmation), for: .history)
                 tabContent(InsightsView(sleepConfirmation: $sleepConfirmation), for: .insights)
                 tabContent(SettingsView(), for: .settings)
             }

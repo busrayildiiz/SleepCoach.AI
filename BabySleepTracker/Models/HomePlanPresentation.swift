@@ -20,9 +20,17 @@ struct HomePlanForecast: Equatable {
 struct HomePlanPresentation {
     enum Kind { case wake, nap, night }
     enum State: Equatable { case recorded, active, review, expected, missing }
-    enum Selection: Equatable { case summary, now, event(String) }
+    enum Selection: Equatable {
+        case summary, now, event(String), awake(NapRecordingWindow)
+
+        var isAwakeWindow: Bool {
+            if case .awake = self { return true }
+            return false
+        }
+    }
     enum Action: Equatable {
-        case addNap, addHistoricalSleep, recordNight, finishNap(UUID), addBreak(UUID), endNight(UUID, review: Bool)
+        case addNap, addNapInWindow(NapRecordingWindow), addHistoricalSleep, recordNight
+        case finishNap(UUID), addBreak(UUID), endNight(UUID, review: Bool)
         case editNap(UUID), editWake(UUID), confirmWake, recordWake, stillAwake, details(Date)
     }
 
@@ -53,6 +61,7 @@ struct HomePlanPresentation {
     let bedtime: Event
     let naps: [Event]
     let otherNights: [Event]
+    let awakeWindows: [NapRecordingWindow]
     let nextNap: Event?
     let defaultSelection: Selection
     let liveNapNumber: Int?
@@ -169,6 +178,10 @@ struct HomePlanPresentation {
         let night = recordedNights.first ?? Event(id: "bedtime", kind: .night,
             state: bedtimeEstimate == nil ? .missing : .expected, start: bedtimeEstimate?.time, estimate: bedtimeEstimate)
         bedtime = night
+        awakeWindows = readable && !hasWakeConflict && recordedNights.count <= 1
+            ? Self.windows(wake: wake, naps: recordedNaps, night: recordedNights.first,
+                           day: day, accounting: accounting, assessment: state)
+            : []
         otherNights = Array(recordedNights.dropFirst())
         if recordedNights.isEmpty, let estimate = dayForecast.nextNap,
            bedtimeEstimate.map({ estimate.time < $0.time }) ?? true {
@@ -210,7 +223,32 @@ struct HomePlanPresentation {
         }
     }
 
+    /// Forecasts never establish the end of an observed awake interval.
+    private static func windows(wake: Event, naps: [Event], night: Event?, day: Date,
+                                accounting: SleepAccounting, assessment: SleepStateAssessment) -> [NapRecordingWindow] {
+        let now = accounting.now
+        let calendar = DaytimeReviewWindow.capture(accounting.calendar)
+        let today = calendar.isDate(day, inSameDayAs: now)
+        if today, case .conflicting = assessment.state { return [] }
+        let boundaries = [wake] + naps
+        var result: [NapRecordingWindow] = []
+        for (index, previous) in boundaries.enumerated() {
+            let next = index < naps.count ? naps[index] : night
+            guard let start = previous.kind == .wake ? previous.start : previous.end,
+                  calendar.isDate(start, inSameDayAs: day) else { continue }
+            if next == nil {
+                guard today, assessment.anchor?.date == start else { continue }
+            }
+            let end = next?.start ?? now
+            guard let minutes = accounting.recordedAwakeMinutes(from: start, until: end), minutes >= 1 else { continue }
+            result.append(NapRecordingWindow(calendar: calendar, start: start, nextSleep: next?.start,
+                                             afterID: previous.id, beforeID: next?.id))
+        }
+        return result
+    }
+
     func selection(_ requested: Selection?) -> Selection {
+        if let requested, case .awake(let window) = requested, awakeWindows.contains(window) { return requested }
         if let requested, case .event(let id) = requested, event(id: id) != nil { return requested }
         return defaultSelection
     }
@@ -249,6 +287,8 @@ struct HomePlanPresentation {
         if isEmptyHistoricalDay { return [.recordWake, .addHistoricalSleep] }
         if isMissingNightContext(selection) { return [.recordNight, .stillAwake] }
         switch selection {
+        case .awake(let window):
+            return awakeWindows.contains(window) ? [.addNapInWindow(window)] : []
         case .summary:
             if !isPastCalendarDay, wake.start == nil, !hasWakeConflict, assessment.active == nil {
                 return [.recordWake, details]
@@ -287,6 +327,30 @@ struct HomePlanPresentation {
                   assessment.dayBoundary != .morningWake, !hasWakeConflict else { return [details] }
             return [.recordNight]
         }
+    }
+}
+
+extension NapRecordingWindow {
+    /// The gap may have been split or its wake corrected while the sheet was open.
+    /// Revalidate the same neighbors under the recording lock before creating a nap.
+    func saveNap(_ record: SleepRecord, using persistence: SleepRecordPersistence, evaluation: SleepEvaluation) -> Bool {
+        ObservationStorage.lock.lock()
+        defer { ObservationStorage.lock.unlock() }
+        guard record.kind == .dayNap, record.recordingDraft, record.recordingBaseline == nil else { return false }
+        if record.isOngoing {
+            guard allowsLiveStart(record.date, now: evaluation.now) else { return false }
+        } else {
+            guard let end = record.completedEnd(at: evaluation.now),
+                  contains(start: record.date, end: end, now: evaluation.now) else { return false }
+        }
+        let latest = TrustedObservationAdapter(defaults: persistence.defaults).snapshot(includeDaytime: false, calendar: calendar)
+        guard latest.storageIsReadable else { return false }
+        // A retry after a partial write still belongs to the original creation intent.
+        if !latest.sleeps.contains(where: { $0.record.id == record.id }) {
+            let plan = HomePlanPresentation(evidence: latest, evaluation: evaluation, selectedDay: start)
+            guard plan.awakeWindows.contains(self) else { return false }
+        }
+        return persistence.saveRecording(record, now: evaluation.now)
     }
 }
 
@@ -330,12 +394,25 @@ struct HomePlanArcLayout {
                 return Marker(event: event, center: center, segment: segment)
             }
 
-            let step = 0.88 / Double(events.count)
-            let center = 0.06 + step * (Double(index) + 0.5)
-            let halfWidth = min(0.055, 0.20 / Double(events.count))
-            let segment = interval.map { _ in (center - halfWidth)...(center + halfWidth) }
-            return Marker(event: event, center: center, segment: segment)
+            let position = Self.orderedPosition(index: index, count: events.count)
+            return Marker(event: event, center: position.center, segment: interval.map { _ in position.segment })
         }
+    }
+
+    static func orderedPosition(index: Int, count: Int) -> (center: Double, segment: ClosedRange<Double>) {
+        let step = 0.88 / Double(count)
+        let center = 0.06 + step * (Double(index) + 0.5)
+        let halfWidth = min(0.055, 0.20 / Double(count))
+        return (center, (center - halfWidth)...(center + halfWidth))
+    }
+
+    // Use the visible ribbons, including their not-to-scale positions when bedtime is unknown.
+    func awakeRange(_ window: NapRecordingWindow) -> ClosedRange<Double>? {
+        let left = markers.first { $0.event.id == window.afterID }?.segment?.upperBound ?? 0
+        let next = markers.first { $0.event.id == window.beforeID }
+        let right = next?.segment?.lowerBound ?? next?.center ?? 1
+        guard left < right, left >= 0, right <= 1 else { return nil }
+        return left...right
     }
 
     func fraction(at date: Date) -> Double? { domain.map { Self.fraction(date, in: $0) } }

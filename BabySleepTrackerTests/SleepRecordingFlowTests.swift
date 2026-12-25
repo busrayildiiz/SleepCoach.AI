@@ -35,6 +35,102 @@ final class SleepRecordingFlowTests: XCTestCase {
         XCTAssertFalse(SleepListView.ActiveSheet.wakeTime().isRecording)
     }
 
+    func testNewEntryUsesDisplayedMinutesWithoutAttestingPrefilledTimes() throws {
+        let clock = try XCTUnwrap(napCalendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 23, hour: 14, minute: 14, second: 37)))
+        var draft = SleepRecordingDraft.newEntry(defaultDate: clock, now: clock, calendar: napCalendar)
+        XCTAssertEqual(draft.start, clock.addingTimeInterval(-3637))
+        XCTAssertEqual(draft.end, clock.addingTimeInterval(-37))
+        var submission = RecordingSubmission()
+        submission.submit(draft: draft, kind: .dayNap, now: clock, save: { record in
+            XCTAssertEqual(record.duration, 60)
+            XCTAssertNil(record.observationCapture)
+            return true
+        }, dismiss: {})
+        XCTAssertTrue(submission.isSubmitted)
+
+        let selected = try XCTUnwrap(napCalendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 23, hour: 14, minute: 35, second: 12)))
+        draft.end = RecordingEndpointSelection.minute(selected, calendar: napCalendar)
+        XCTAssertEqual(draft.validationMessage(now: clock), "End must not be in the future.")
+        XCTAssertNil(draft.record(kind: .dayNap, now: clock))
+        XCTAssertNil(draft.record(kind: .dayNap, now: draft.end.addingTimeInterval(-1)))
+        XCTAssertEqual(draft.record(kind: .dayNap, now: draft.end)?.duration, 81)
+        draft.isOngoing = true
+        let open = try XCTUnwrap(draft.record(kind: .dayNap, now: clock))
+        XCTAssertTrue(open.isOngoing)
+        XCTAssertNil(open.endDate)
+        XCTAssertEqual(open.date, draft.start)
+    }
+
+    func testNewEntryAllowsOneDisplayedMinuteAndLeavesSavedSecondsIntact() throws {
+        let clock = try XCTUnwrap(napCalendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 23, hour: 0, minute: 0, second: 59)))
+        var draft = SleepRecordingDraft.newEntry(defaultDate: clock, now: clock, calendar: napCalendar)
+        draft.start = RecordingEndpointSelection.minute(clock.addingTimeInterval(-60), calendar: napCalendar)
+        XCTAssertEqual(draft.record(kind: .dayNap, now: clock)?.duration, 1)
+        draft.end = draft.start
+        XCTAssertNil(draft.record(kind: .dayNap, now: clock))
+        let saved = SleepRecord(date: clock.addingTimeInterval(-1800), duration: 30, endDate: clock)
+        let edit = SleepRecordingDraft(defaultDate: clock, editing: saved, now: clock)
+        XCTAssertEqual(edit.start, saved.date)
+        XCTAssertEqual(edit.end, clock)
+    }
+
+    func testAddOngoingNapUsesSelectedStartAndFinishesTheSameRecord() throws {
+        let store = TestPrivateDataStore()
+        let persistence = SleepRecordPersistence(defaults: store)
+        var draft = SleepRecordingDraft(defaultDate: now, now: now)
+        XCTAssertFalse(draft.isOngoing)
+        draft.start = now.addingTimeInterval(-20 * 60)
+        let originalEnd = draft.end
+        draft.isOngoing = true
+        draft.isOngoing = false
+        XCTAssertEqual(draft.record(kind: .dayNap, now: now)?.observedEnd, originalEnd)
+        draft.isOngoing = true
+
+        var submission = RecordingSubmission()
+        submission.submit(draft: draft, kind: .dayNap, now: now, save: {
+            persistence.saveRecording($0, now: self.now)
+        }, dismiss: {})
+        XCTAssertTrue(submission.isSubmitted)
+        let records = try XCTUnwrap(persistence.load())
+        let nap = try XCTUnwrap(records.first)
+        XCTAssertEqual(nap.kind, .dayNap)
+        XCTAssertEqual(nap.date, draft.start)
+        XCTAssertTrue(nap.isOngoing)
+        XCTAssertEqual(nap.duration, 0)
+        XCTAssertNil(nap.endDate)
+        XCTAssertNil(nap.observedEnd)
+
+        let plan = HomePlanPresentation(evidence: TrustedObservationAdapter(defaults: store).snapshot(),
+                                        evaluation: SleepEvaluation(now: now, calendar: napCalendar), selectedDay: nil)
+        XCTAssertEqual(plan.assessment.active?.elapsed, 20)
+        XCTAssertTrue(plan.actions(for: plan.defaultSelection).contains(.finishNap(nap.id)))
+
+        let wake = now.addingTimeInterval(10 * 60)
+        var finish = NapCompletionDraft(parent: nap, now: wake, calendar: napCalendar)
+        XCTAssertTrue(finish.submit(records: records, now: wake, save: {
+            persistence.saveRecording($0, now: wake)
+        }, dismiss: {}))
+        let completed = try XCTUnwrap(persistence.load())
+        XCTAssertEqual(completed.map(\.id), [nap.id])
+        XCTAssertEqual(completed.first?.date, draft.start)
+        XCTAssertEqual(completed.first?.observedEnd, wake)
+        XCTAssertEqual(completed.first?.duration, 30)
+        XCTAssertEqual(completed.first?.isOngoing, false)
+    }
+
+    func testOngoingNapIgnoresHiddenEndButRejectsFutureStart() {
+        var draft = SleepRecordingDraft(defaultDate: now, now: now)
+        draft.start = now
+        draft.end = now.addingTimeInterval(-60)
+        draft.isOngoing = true
+        XCTAssertNotNil(draft.record(kind: .dayNap, now: now))
+        draft.start = now.addingTimeInterval(60)
+        XCTAssertNil(draft.record(kind: .dayNap, now: now))
+    }
+
     func testOngoingNightDoesNotRequireEndAndPreservesIdentityOnEdit() throws {
         let night = SleepRecord(date: start, duration: 0, kind: .nightSleep, isOngoing: true, createdAt: start)
         var draft = SleepRecordingDraft(defaultDate: start, editing: night, now: now)
