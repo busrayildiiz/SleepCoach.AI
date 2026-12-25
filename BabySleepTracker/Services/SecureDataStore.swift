@@ -98,12 +98,15 @@ final class SecureDataStore: PrivateDataStore {
     private let files: any PrivateVaultFiles
     private let keys: any PrivateVaultKeys
     private let legacyDefaults: UserDefaults?
+    private let observationQueue: VaultObservationQueue?
     private var values: [String: Any] = [:]
     private var encryptionKey: SymmetricKey?
     private var failure: SecureStorageFailure? = .unavailable
     private var currentGeneration = UUID()
 
-    init(files: any PrivateVaultFiles, keys: any PrivateVaultKeys, legacyDefaults: UserDefaults? = nil) {
+    init(files: any PrivateVaultFiles, keys: any PrivateVaultKeys, legacyDefaults: UserDefaults? = nil,
+         observationQueue: VaultObservationQueue? = nil) {
+        self.observationQueue = observationQueue
         self.files = files
         self.keys = keys
         self.legacyDefaults = legacyDefaults
@@ -170,13 +173,24 @@ final class SecureDataStore: PrivateDataStore {
                 throw SecureStorageFailure.staleOperation
             }
         }
-        do {
-            guard failure == nil, let encryptionKey else {
-                throw failure ?? SecureStorageFailure.unavailable
+        guard failure == nil, let encryptionKey else {
+            let reason = failure ?? SecureStorageFailure.unavailable
+            mutex.unlock()
+            throw reason
+        }
+        var proposed = values
+        for key in removedKeys { proposed.removeValue(forKey: key) }
+        for (key, value) in updates { proposed[key] = value }
+        if let observationQueue,
+           !Set(updates.keys).union(removedKeys).isDisjoint(with: ["sleepRecords", "dailyWakeRecords_v1"]) {
+            // Reject an invalid relationship or stale scope without locking a healthy vault.
+            do { try observationQueue.stage(previous: values, proposed: &proposed) }
+            catch {
+                mutex.unlock()
+                throw error
             }
-            var proposed = values
-            for key in removedKeys { proposed.removeValue(forKey: key) }
-            for (key, value) in updates { proposed[key] = value }
+        }
+        do {
             let ciphertext = try Self.seal(proposed, using: encryptionKey)
             do { try files.replace(with: ciphertext) }
             catch { throw SecureStorageFailure.writeFailed }

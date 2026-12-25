@@ -18,6 +18,7 @@ private actor SyntheticTransport: Transport {
     init(beforeReply: @escaping () -> Void = {}) { self.beforeReply = beforeReply }
     var online = false
     var requests = 0
+    private(set) var appliedIDs: [UUID] = []
     private var receipts: [UUID: Mutation] = [:]
     private var forcedReply: [UUID: Version]?
     func overrideSnapshot(_ reply: [UUID: Version]?) { forcedReply = reply }
@@ -33,6 +34,7 @@ private actor SyntheticTransport: Transport {
         guard (versions[change.recordID]?.revision ?? 0) == change.baseRevision else {
             throw SyncFailure.conflict
         }
+        appliedIDs.append(change.recordID)
         receipts[change.operationID] = change
         versions[change.recordID] = Version(revision: change.baseRevision + 1, value: change.value)
     }
@@ -54,6 +56,109 @@ final class VaultSyncCheckpointTests: XCTestCase {
         if FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.removeItem(at: directory)
         }
+    }
+
+    func testObservationSavesQueueLinkedEventsAndEditsAcrossRestart() async throws {
+        let store = SecureDataStore(files: files, keys: keys, observationQueue: .init(scope: scope))
+        let sleeps = SleepRecordPersistence(defaults: store)
+        let wakes = DailyWakeRecordPersistence(defaults: store)
+        let start = nap.time
+        let end = start.addingTimeInterval(3600)
+        let night = SleepRecord(date: start, duration: 60, kind: .nightSleep, createdAt: start, endDate: end)
+        let pause = SleepRecord(date: start.addingTimeInterval(600), duration: 5, kind: .break,
+                                parentNapID: night.id, createdAt: start)
+        let wake = DailyWakeRecord(day: start, wakeTime: end)
+        XCTAssertTrue(sleeps.save([pause, night]))
+        XCTAssertTrue(wakes.save([wake]))
+        XCTAssertTrue(sleeps.save([night, pause]))
+        store.reload()
+        var replica = try store.offlineReplica(for: scope)
+        XCTAssertEqual(replica.pendingCount, 3)
+        XCTAssertEqual(replica.records[night.id]?.kind, .nightSleep)
+        XCTAssertEqual(replica.records[night.id]?.endDate, end)
+        XCTAssertEqual(replica.records[night.id]?.createdAt, start)
+        XCTAssertEqual(replica.records[pause.id]?.kind, .awakeBreak)
+        XCTAssertEqual(replica.records[pause.id]?.parentNapID, night.id)
+        XCTAssertEqual(replica.records[pause.id]?.duration, 5)
+        XCTAssertEqual(replica.records[wake.id]?.kind, .morningWake)
+        XCTAssertEqual(replica.records[wake.id]?.day, start)
+        XCTAssertEqual(replica.records[wake.id]?.time, end)
+        let server = SyntheticTransport()
+        await server.connect()
+        try await replica.sync(using: server)
+        let moved = DailyWakeRecord(id: wake.id, day: start, wakeTime: end.addingTimeInterval(60))
+        XCTAssertTrue(wakes.save([moved]))
+        XCTAssertTrue(sleeps.save([]))
+        var edited = try store.offlineReplica(for: scope)
+        XCTAssertEqual(edited.pendingCount, 3)
+        try await edited.sync(using: server)
+        let order = await server.appliedIDs
+        XCTAssertEqual(order, [night.id, pause.id, wake.id, wake.id, pause.id, night.id])
+        XCTAssertEqual(edited.records.count, 1)
+        XCTAssertEqual(edited.records[wake.id]?.time, moved.wakeTime)
+        XCTAssertTrue(wakes.save([]))
+        XCTAssertEqual(try store.offlineReplica(for: scope).pendingCount, 1)
+    }
+
+    func testQueueDisabledByDefaultAndExistingHistoryIsNotImported() throws {
+        let local = SecureDataStore(files: files, keys: keys)
+        let old = SleepRecord(date: nap.time, duration: 10, createdAt: nap.time)
+        XCTAssertTrue(SleepRecordPersistence(defaults: local).save([old]))
+        XCTAssertEqual(try local.offlineReplica(for: scope).pendingCount, 0)
+        local.lock()
+        let store = SecureDataStore(files: files, keys: keys, observationQueue: .init(scope: scope))
+        let ongoing = SleepRecord(date: nap.time, duration: 0, isOngoing: true, createdAt: nap.time)
+        XCTAssertTrue(SleepRecordPersistence(defaults: store).save([old, ongoing]))
+        let replica = try store.offlineReplica(for: scope)
+        XCTAssertEqual(replica.pendingCount, 1)
+        XCTAssertNil(replica.records[old.id])
+        XCTAssertEqual(replica.records[ongoing.id]?.kind, .nap)
+        XCTAssertEqual(replica.records[ongoing.id]?.isOngoing, true)
+        XCTAssertNil(replica.records[ongoing.id]?.endDate)
+    }
+
+    func testOrphanBreakAndWrongScopeCannotReplaceHistory() throws {
+        let store = SecureDataStore(files: files, keys: keys, observationQueue: .init(scope: scope))
+        let sleep = SleepRecord(date: nap.time, duration: 20, createdAt: nap.time)
+        let pause = SleepRecord(date: nap.time, duration: 2, kind: .break,
+                                parentNapID: sleep.id, createdAt: nap.time)
+        try store.write(["sleepRecords": JSONEncoder().encode([sleep, pause])])
+        let before = try files.read()
+        XCTAssertThrowsError(try store.write(["sleepRecords": JSONEncoder().encode([pause])]))
+        XCTAssertTrue(store.isAvailable)
+        XCTAssertTrue(try files.read() == before)
+        store.lock()
+        let other = Scope(account: UUID(), profile: scope.profile)
+        let reopened = SecureDataStore(files: files, keys: keys, observationQueue: .init(scope: other))
+        XCTAssertThrowsError(try reopened.write(["sleepRecords": JSONEncoder().encode([sleep])]))
+        XCTAssertTrue(try files.read() == before)
+        XCTAssertEqual(try reopened.offlineReplica(for: other).pendingCount, 0)
+    }
+
+    func testCombinedWriteRollsBackBothCollectionsAndQueue() throws {
+        var fail = false
+        let disk = ProtectedVaultFile(directory: directory) { bytes, url, options in
+            if fail { throw SecureStorageFailure.writeFailed }
+            try bytes.write(to: url, options: options)
+        }
+        let store = SecureDataStore(files: disk, keys: keys, observationQueue: .init(scope: scope))
+        let sleep = SleepRecord(date: nap.time, duration: 20, createdAt: nap.time)
+        let wake = DailyWakeRecord(day: nap.time, wakeTime: nap.time)
+        let update = ["sleepRecords": try JSONEncoder().encode([sleep]),
+                      "dailyWakeRecords_v1": try JSONEncoder().encode([wake])]
+        fail = true
+        XCTAssertThrowsError(try store.write(update))
+        fail = false
+        store.reload()
+        XCTAssertNil(store.data(forKey: "sleepRecords"))
+        XCTAssertNil(store.data(forKey: "dailyWakeRecords_v1"))
+        XCTAssertEqual(try store.offlineReplica(for: scope).pendingCount, 0)
+        try store.write(update)
+        XCTAssertEqual(try store.offlineReplica(for: scope).pendingCount, 2)
+        try store.write([ObservationCompletionPending.key: Data()])
+        XCTAssertThrowsError(try store.offlineReplica(for: scope))
+        try store.write([:], removing: [ObservationCompletionPending.key])
+        XCTAssertEqual(try store.offlineReplica(for: scope).pendingCount, 2)
     }
 
     func testEncryptedQueueSurvivesOfflineRestartAndAcknowledgement() async throws {

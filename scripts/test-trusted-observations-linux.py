@@ -27,13 +27,13 @@ for folder in [sources, tests]:
 import PackageDescription
 let package = Package(name: "TrustedObservationsPortable",
     products: [.library(name: "BabySleepTracker", targets: ["BabySleepTracker"])],
-    dependencies: [.package(url: "https://github.com/apple/swift-crypto.git", exact: "3.10.0")],
-    targets: [.target(name: "BabySleepTracker", dependencies: [.product(name: "Crypto", package: "swift-crypto")]),
-              .testTarget(name: "BabySleepTrackerTests", dependencies: ["BabySleepTracker"])],
+    dependencies: [.package(path: "../../Packages/OfflineSync"), .package(url: "https://github.com/apple/swift-crypto.git", exact: "3.10.0")],
+    targets: [.target(name: "BabySleepTracker", dependencies: ["OfflineSync", .product(name: "Crypto", package: "swift-crypto")]),
+              .testTarget(name: "BabySleepTrackerTests", dependencies: ["BabySleepTracker", "OfflineSync"])],
     swiftLanguageModes: [.v5])
 ''')
 files = [
-    'Services/SecureDataStore.swift', 'Services/CloudAIPrivacy.swift', 'Config/APIConfig.swift',
+    'Services/SecureDataStore.swift', 'Services/VaultSyncCheckpoint.swift', 'Services/CloudAIPrivacy.swift', 'Config/APIConfig.swift',
     'Utils/Date+Extensions.swift', 'Utils/TimeFormat.swift',
     'Models/SleepRecord.swift', 'Models/DailyWakeRecord.swift', 'Models/LearningEligibility.swift',
     'Services/ObservationProvenance.swift', 'Services/SleepRecordPersistence.swift',
@@ -52,12 +52,19 @@ files = [
 for file in files:
     shutil.copyfile(root / 'BabySleepTracker' / file, sources / Path(file).name)
 for file in ['Views/Components/TodaySleepHeroModel.swift', 'Models/TodayPlanPresentation.swift',
-             'Models/HomePlanPresentation.swift', 'Services/ScopedSleepGuidance.swift']:
+             'Models/HomePlanPresentation.swift', 'Services/ScopedSleepGuidance.swift',
+             'Views/HistoryPresentation.swift', 'Services/DailySleepCheckIn.swift']:
     content = (root / 'BabySleepTracker' / file).read_text()
     # Linux Foundation lacks Apple's localized String initializer. Only wording
     # uses this fallback; observation/projection logic remains unchanged.
     content = content.replace('String(localized: ', 'String(')
     (sources / Path(file).name).write_text(content)
+sheet = (root / 'BabySleepTracker/Views/Components/HomeCoachSheet.swift').read_text()
+(sources / 'HomeCoachSheetMetrics.swift').write_text('import Foundation\n' + sheet[
+    sheet.index('struct HomeCoachSheetMetrics {'):sheet.index('private struct CoachSheetHeightPreference:')])
+detail = (root / 'BabySleepTracker/Views/DayDetailView.swift').read_text()
+(sources / 'DayDetailObservationProjection.swift').write_text('import Foundation\n' + detail[
+    detail.index('struct DayDetailObservationProjection {'):detail.index('private struct DaySleepMetrics:')])
 card = (root / 'BabySleepTracker/Views/Components/CurrentSleepSessionCard.swift').read_text()
 (sources / 'HomeCardProjections.swift').write_text(card[:card.index('private enum HomeCardColor')]
     .replace('import SwiftUI', 'import Foundation'))
@@ -95,7 +102,7 @@ selected_methods = set()
 shutil.copyfile(root / 'BabySleepTrackerTests/PrivateDataStoreTestSupport.swift',
                 tests / 'PrivateDataStoreTestSupport.swift')
 for name in [
-    'SecureDataStoreTests', 'CloudAIPrivacyTests',
+    'VaultSyncCheckpointTests', 'SecureDataStoreTests', 'CloudAIPrivacyTests',
     'TrustedObservationCorrectionTests', 'TrustedObservationTests', 'LearningEligibilityEvaluatorTests', 'SleepRecordPersistenceTests',
     'DailyWakeRecordPersistenceTests', 'SleepWakeTimeWorkflowTests', 'SleepRecordTests',
     'DailyWakeRecordTests', 'SleepOverviewCalculatorTests',
@@ -104,6 +111,11 @@ for name in [
     'SleepStateCalculatorTests', 'SleepStoreTests', 'SleepRecordingFlowTests',
 ]:
     content = (root / 'BabySleepTrackerTests' / (name + '.swift')).read_text()
+    # SwiftPM's Linux discovery calls synchronous tests outside MainActor.
+    # Keep actor isolation and the original test body via its async entry point.
+    if name == 'SecureDataStoreTests':
+        content = re.sub(r'(?m)^    @MainActor func (test\w+\(\)) throws',
+                         r'    @MainActor\n    func \1 async throws', content)
     original = methods(content)
     source_methods.update(original)
     if name == 'SleepRecordingFlowTests':

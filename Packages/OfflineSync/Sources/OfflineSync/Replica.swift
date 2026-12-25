@@ -11,11 +11,26 @@ public struct Scope: Codable, Equatable, Sendable {
 }
 
 public struct Observation: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case nap, morningWake }
+    public enum Kind: String, Codable, Sendable { case nap, nightSleep, awakeBreak, morningWake }
     public let kind: Kind
     public let time: Date
 
-    public init(kind: Kind, time: Date) {
+    public let duration: Int?
+    public let endDate: Date?
+    public let createdAt: Date?
+    public let isOngoing: Bool?
+    public let parentNapID: UUID?
+    public let day: Date?
+
+    public init(kind: Kind, time: Date, duration: Int? = nil, endDate: Date? = nil,
+                createdAt: Date? = nil, isOngoing: Bool? = nil, parentNapID: UUID? = nil,
+                day: Date? = nil) {
+        self.duration = duration
+        self.endDate = endDate
+        self.createdAt = createdAt
+        self.isOngoing = isOngoing
+        self.parentNapID = parentNapID
+        self.day = day
         self.kind = kind
         self.time = time
     }
@@ -98,17 +113,35 @@ public struct Replica {
     }
 
     public mutating func write(_ value: Observation?, id: UUID) throws {
-        guard !state.conflicts.contains(id) else { throw SyncFailure.conflict }
-        let previous = state.pending.last { $0.recordID == id }
-        guard previous?.baseRevision != Int.max else { throw SyncFailure.invalidChange }
-        let revision = previous.map { $0.baseRevision + 1 } ?? state.remote[id]?.revision ?? 0
-        guard revision < Int.max - 1 else { throw SyncFailure.invalidChange }
-        guard records[id] != nil || (revision == 0 && value != nil) else {
-            throw SyncFailure.invalidChange
-        }
+        try enqueue([(id, value)])
+    }
+
+    /// Preserve dependency order and encode the entire batch only once.
+    public mutating func enqueue(_ changes: [(UUID, Observation?)]) throws {
+        guard !changes.isEmpty else { return }
         var next = state
-        next.pending.append(Mutation(operationID: UUID(), recordID: id,
-                                     baseRevision: revision, value: value))
+        var latest: [UUID: Mutation] = [:]
+        for op in state.pending { latest[op.recordID] = op }
+        for (id, value) in changes {
+            guard !state.conflicts.contains(id) else { throw SyncFailure.conflict }
+            let revision: Int
+            if let previous = latest[id] {
+                guard previous.value != nil, previous.baseRevision < Int.max else {
+                    throw SyncFailure.invalidChange
+                }
+                revision = previous.baseRevision + 1
+            } else if let version = state.remote[id] {
+                guard version.value != nil else { throw SyncFailure.invalidChange }
+                revision = version.revision
+            } else {
+                guard value != nil else { throw SyncFailure.invalidChange }
+                revision = 0
+            }
+            guard revision < Int.max - 1 else { throw SyncFailure.invalidChange }
+            let op = Mutation(operationID: UUID(), recordID: id, baseRevision: revision, value: value)
+            next.pending.append(op)
+            latest[id] = op
+        }
         try commit(next)
     }
 
