@@ -28,7 +28,6 @@ For detailed extraction contracts, reuse the [existing refactor guide](architect
 
 | Component | Verified distinction |
 | --- | --- |
-| `Memory/SleepMemoryStore.swift` | Included in the app target with no references in the inspected active UI/orchestrator path; it does not centralize all persistence despite its comment. |
 | `Models/SegmentKind.swift` | Alternative `SleepSession`/`SleepSegment` representation; active tracking persists `[SleepRecord]`. |
 | `BabySleepTracker.xcdatamodeld` | Included in the project, but current app entry/persistence paths do not configure a Core Data stack. |
 
