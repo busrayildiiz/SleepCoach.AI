@@ -41,7 +41,7 @@ files = [
     'Services/SleepWakeTimeWorkflow.swift', 'Services/LearningEligibilityEvaluator.swift',
     'ViewModels/DaytimeCoverageReviewModel.swift',
     'Services/SleepOverviewCalculator.swift', 'Services/SleepTimelineCalculator.swift',
-    'Services/SleepStateCalculator.swift', 'Services/SleepStore.swift',
+    'Services/SleepStateCalculator.swift',
     'Agents/Implements/PatternAgent.swift', 'Agents/Protocols/PatternAgentProtocol.swift',
     'Agents/Implements/DaytimePredictionAgent.swift', 'Agents/Protocols/AgeBasedSleepProfile.swift',
     'Agents/Implements/OvertiredCalculator.swift',
@@ -101,7 +101,7 @@ for name in [
     'DailyWakeRecordTests', 'SleepOverviewCalculatorTests',
     'TodaySleepHeroModelTests', 'HomeDashboardCardTests', 'SleepTimelineCalculatorTests',
     'HomePlanPresentationTests', 'DaytimePredictionAgentTests', 'NightPredictionAgentTests',
-    'SleepStateCalculatorTests', 'SleepStoreTests', 'SleepRecordingFlowTests',
+    'SleepStateCalculatorTests', 'SleepRecordingFlowTests',
 ]:
     content = (root / 'BabySleepTrackerTests' / (name + '.swift')).read_text()
     original = methods(content)

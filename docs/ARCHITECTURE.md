@@ -18,7 +18,7 @@ unless stated otherwise. This maps current code, not planned features.
 | Orchestration | `Services/SleepCoachOrchestrator.swift` is a shared, main-actor ObservableObject with injectable agents. It loads records/profile, builds predictions/quality reports, publishes `OrchestratedSnapshot`, and manages LLM requests/cache. On this main baseline, generation also auto-closes stale ongoing records. |
 | Deterministic agents | `Agents/Implements/`: phase, pattern, daytime, night, nap transition, overtired calculation, age calculation, and `DefaultInsightAgent`. Interfaces/profile data are in `Agents/Protocols/`; age profiles cover 4–24 months. |
 | LLM | `Services/SleepCoachLLMAgent.swift` calls Gemini for coaching over deterministic outputs. The orchestrator owns request tokens/cancellation and cached responses; `Config/APIConfig.swift` reads the configured key. |
-| Forms/history | `Views/AddRecordView.swift` uses `AddRecordViewModel` but constructs saved records in the view. `Views/HistoryView.swift`, `Views/DayDetailView.swift`, and `Views/InsightView.swift` retain their own derived logic. |
+| Forms/history | `Views/AddRecordView.swift` uses `AddRecordViewModel` but constructs saved records in the view. `Views/DayDetailView.swift` uses `SleepAccounting` for daily subtotals and net sleep minutes and `TimeFormat.minutes` for display. `Views/HistoryView.swift` and `Views/InsightView.swift` retain their own derived logic. |
 
 This is MVVM-inspired, not a strict view → view-model → repository architecture.
 The deterministic agents are ordinary Swift services, not autonomous LLM agents.
@@ -28,9 +28,6 @@ For detailed extraction contracts, reuse the [existing refactor guide](architect
 
 | Component | Verified distinction |
 | --- | --- |
-| `Services/InsightAgent.swift` | Old duplicate types/incompatible API; not the active app target implementation. The Xcode source entry resolves to `Agents/Implements/InsightAgent.swift` (`DefaultInsightAgent`). Do not compile both indiscriminately. |
-| `ViewModels/SleepListViewModel.swift` | Included in the app target with dedicated test source files, but not used by the main dashboard. Defaults to `MockSleepAPI`; its `SleepStore` writes `sleep_records_v1`, a separate key. |
-| `ViewModels/DayDetailViewModel.swift` | Included in the app target with dedicated test source files; not the current `DayDetailView` state owner. |
 | `Memory/SleepMemoryStore.swift` | Included in the app target with no references in the inspected active UI/orchestrator path; it does not centralize all persistence despite its comment. |
 | `Models/SegmentKind.swift` | Alternative `SleepSession`/`SleepSegment` representation; active tracking persists `[SleepRecord]`. |
 | `BabySleepTracker.xcdatamodeld` | Included in the project, but current app entry/persistence paths do not configure a Core Data stack. |

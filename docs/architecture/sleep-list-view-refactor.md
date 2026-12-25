@@ -33,7 +33,7 @@ Wake-time normalization and ongoing-night closure were extracted into a determin
 ## Persistence Compatibility
 
 - `"sleepRecords"` remains the key used by `SleepListView` and `SleepCoachOrchestrator`.
-- `"sleep_records_v1"` remains used by `SleepStore`.
+- `SecureDataStore.legacySensitiveKeys` retains `"sleep_records_v1"` so cleanup can remove old records from UserDefaults.
 - No persistence-key migration has been performed.
 - `"dailyWakeRecords_v1"` remains unchanged.
 - This separation is intentional for now to avoid accidental data loss or compatibility problems.

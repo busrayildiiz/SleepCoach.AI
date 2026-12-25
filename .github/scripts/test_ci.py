@@ -62,7 +62,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(classifier.classify(['BabySleepTracker/Views/AddRecordView.swift']), ['RecordingNavigationTests'])
 
     def test_unknown_and_shared_changes_broaden_selection(self):
-        for path in ['new-file.swift', '.github/workflows/ios-ci.yml', 'BabySleepTracker/Services/SleepStore.swift', 'BabySleepTracker/Views/SleepListView.swift', 'BabySleepTrackerUITests/NewTests.swift']:
+        for path in ['new-file.swift', '.github/workflows/ios-ci.yml', 'BabySleepTracker/Services/SleepRecordPersistence.swift', 'BabySleepTracker/Views/SleepListView.swift', 'BabySleepTrackerUITests/NewTests.swift']:
             with self.subTest(path=path):
                 self.assertEqual(classifier.classify([path]), ['ALL'])
 
