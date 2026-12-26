@@ -188,6 +188,11 @@ extension SupabaseSession {
         case remove(UUID)
     }
 
+    public func accessibleTestProfiles(account: UUID) async throws -> Set<UUID> {
+        let rows = try await perform(account) { try await $0.profiles() }
+        return Set(rows.map(\.id)).intersection(TestProfile.allCases.map(\.id))
+    }
+
     public func family() async throws -> Family {
         guard let account = try savedAccount() else { throw SessionFailure.signedOut }
         let profiles = try await perform(account) { try await $0.profiles() }

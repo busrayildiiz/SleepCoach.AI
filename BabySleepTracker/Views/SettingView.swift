@@ -936,6 +936,16 @@ final class DevelopmentSyncModel: ObservableObject {
         pathMonitor.start(queue: DispatchQueue(label: "SleepCoach.test-vault.network"))
     }
 
+    func accessChanged(_ failure: DevelopmentVaultRunner.CleanupFailure) {
+        sync.cancel()
+        switch failure {
+        case .revoked: event = .revoked
+        case .pending:
+            event = .cleanupPending
+            sync.request()
+        }
+    }
+
     func showReview(_ review: DevelopmentVault.Review) {
         event = .review(review)
     }
@@ -1119,7 +1129,7 @@ private struct PersistentSessionSection: View {
                             .font(.footnote.weight(.semibold))
                             .accessibilityIdentifier("supabase.automaticResult")
                     }
-                    if automatic.event != .denied {
+                    if automatic.event != .denied && automatic.event != .revoked && automatic.event != .cleanupPending {
                         vaultControls
                     }
                     Divider()
@@ -1209,6 +1219,8 @@ private struct PersistentSessionSection: View {
             return "Süreler farklı. Bu cihazda \(review.local) dk, sunucuda \(review.server) dk (sürüm \(review.revision)). Hangi süre korunsun?"
         case .waiting(let seconds): return "Eşitleme bekliyor · \(seconds) saniye sonra yeniden denenecek."
         case .conflict: return "Sunucudaki farklı kaydın üzerine yazılmadı."
+        case .revoked: return "Bu profile erişim yok. Yerel test kasası ve bekleyen işlemler temizlendi."
+        case .cleanupPending: return "Kasa kilitlendi. Temizlik yeniden denenecek."
         case .denied: return "Erişim reddedildi. Otomatik eşitleme durdu."
         case .signedOut: return "Tekrar giriş yap."
         case .failed: return "Otomatik eşitleme durdu. Kasa ve oturumu kontrol et."
@@ -1266,6 +1278,9 @@ private struct PersistentSessionSection: View {
                     try await session.signOut()
                     message = "Çıkış yapıldı."
                 }
+            } catch let failure as DevelopmentVaultRunner.CleanupFailure {
+                guard !Task.isCancelled else { return }
+                automatic.accessChanged(failure)
             } catch SessionFailure.remoteLogout {
                 message = "Yerel oturum silindi. Sunucuda çıkış doğrulanamadı."
             } catch SessionFailure.signedOut {

@@ -10,7 +10,11 @@ private final class SyntheticKeys: PrivateVaultKeys {
         key = proposed
         return proposed
     }
-    func delete() throws { key = nil }
+    var failDelete = false
+    func delete() throws {
+        if failDelete { throw SecureStorageFailure.keyUnavailable }
+        key = nil
+    }
 }
 
 private actor SyntheticTransport: Transport {
@@ -383,6 +387,62 @@ extension VaultSyncCheckpointTests {
         XCTAssertEqual(ids.count, 1)
     }
 
+    func testRevocationPurgesOnlyMissingProfileAndRegrantStartsEmpty() async throws {
+        let project = "abcdefghijklmnopqrst"
+        let other = UUID()
+        let originalKeys = SyntheticKeys()
+        let otherKeys = SyntheticKeys()
+        func open(_ account: UUID, _ profile: TestProfile, _ key: SyntheticKeys) throws -> DevelopmentVault {
+            try DevelopmentVault(account: account, project: project, profile: profile, root: directory, testKeys: key)
+        }
+        _ = try open(scope.account, .original, originalKeys).enqueue()
+        _ = try open(other, .sharing, otherKeys).enqueue()
+        let second = try open(scope.account, .sharing, keys)
+        let server = SyntheticTransport()
+        await server.connect()
+        _ = try second.enqueue()
+        _ = try await second.synchronize(using: server)
+        _ = try second.repeatFixture(minutes: 60)
+        let storage = try DevelopmentVault.Storage(account: scope.account, project: project, profile: .sharing,
+                                                    root: directory, testKeys: keys)
+        XCTAssertNotNil(try storage.files.read())
+        XCTAssertNotNil(try keys.read())
+        try storage.reconcile(allowed: false)
+        try storage.reconcile(allowed: false)
+        XCTAssertNil(try storage.files.read())
+        XCTAssertNil(try keys.read())
+        XCTAssertThrowsError(try open(scope.account, .sharing, keys)) {
+            XCTAssertEqual($0 as? SyncFailure, .forbidden)
+        }
+        XCTAssertEqual(try open(scope.account, .original, originalKeys).status(), .queued(minutes: 30))
+        XCTAssertEqual(try open(other, .sharing, otherKeys).status(), .queued(minutes: 30))
+        try storage.reconcile(allowed: true)
+        let restored = try open(scope.account, .sharing, keys)
+        XCTAssertEqual(try restored.status(), .empty)
+        let result = try await restored.synchronize(using: server)
+        XCTAssertEqual(result, .confirmed(revision: 1, minutes: 30))
+    }
+
+    func testInterruptedRevocationBlocksReopenUntilCleanupCompletes() throws {
+        let project = "abcdefghijklmnopqrst"
+        let storage = try DevelopmentVault.Storage(account: scope.account, project: project, profile: .original,
+                                                    root: directory, testKeys: keys)
+        func open() throws -> DevelopmentVault {
+            try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        }
+        _ = try open().enqueue()
+        try storage.reconcile(allowed: true)
+        XCTAssertEqual(try open().status(), .queued(minutes: 30))
+        keys.failDelete = true
+        XCTAssertThrowsError(try storage.reconcile(allowed: false))
+        XCTAssertThrowsError(try open())
+        XCTAssertThrowsError(try storage.reconcile(allowed: true))
+        keys.failDelete = false
+        try storage.reconcile(allowed: true)
+        XCTAssertNil(try keys.read())
+        XCTAssertEqual(try open().status(), .empty)
+    }
+
     func testDevelopmentVaultDenialDoesNotRetryOrDiscard() async throws {
         struct Denied: Transport {
             func apply(_ mutation: Mutation, scope: Scope) async throws { throw SyncFailure.forbidden }
@@ -530,6 +590,31 @@ extension VaultSyncCheckpointTests {
         XCTAssertEqual(writes, 2)
         let reopened = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
         XCTAssertEqual(try reopened.status(), .confirmed(revision: 2))
+    }
+
+    @MainActor
+    func testConflictPollingRetriesInterruptedCleanupAndStopsAfterRevocation() async {
+        let done = expectation(description: "Revoked after retry")
+        var attempts = 0
+        var events: [VaultAutoSync.Event] = []
+        var delays: [UInt64] = []
+        let auto = VaultAutoSync(attempt: {
+            attempts += 1
+            if attempts == 1 { return .conflict }
+            if attempts == 2 { throw DevelopmentVaultRunner.CleanupFailure.pending }
+            throw DevelopmentVaultRunner.CleanupFailure.revoked
+        }, report: { event in
+            events.append(event)
+            if event == .revoked { done.fulfill() }
+        }, pollSeconds: 15, sleep: { delay in
+            delays.append(delay)
+            if delays.count > 2 { throw CancellationError() }
+        })
+        auto.setActive(true)
+        await fulfillment(of: [done], timeout: 2)
+        auto.cancel()
+        XCTAssertEqual(events, [.conflict, .cleanupPending, .revoked])
+        XCTAssertEqual(delays, [15_000_000_000, 2_000_000_000])
     }
 
     @MainActor

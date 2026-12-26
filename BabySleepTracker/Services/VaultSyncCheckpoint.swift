@@ -159,18 +159,52 @@ struct DevelopmentVault {
     private let scope: Scope
     private let store: SecureDataStore
 
+    // Resolve the same isolated resources even if the encrypted queue cannot be opened.
+    struct Storage {
+        let files: ProtectedVaultFile
+        let keys: any PrivateVaultKeys
+        private let marker: ProtectedVaultFile
+
+        init(account: UUID, project: String, profile: TestProfile, root: URL? = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask).first,
+             testKeys: (any PrivateVaultKeys)? = nil) throws {
+            guard let root, project.range(of: #"^[a-z0-9]{20}\z"#, options: .regularExpression) != nil else {
+                throw SecureStorageFailure.unavailable
+            }
+            let name = "SupabaseTest-v1.\(project).\(account.uuidString).\(profile.id.uuidString)"
+            let service = (Bundle.main.bundleIdentifier ?? "SleepCoachAI") + "." + name
+            let directory = root.appendingPathComponent(name, isDirectory: true)
+            files = ProtectedVaultFile(directory: directory)
+            keys = testKeys ?? KeychainVaultKey(service: service)
+            marker = ProtectedVaultFile(directory: directory.appendingPathComponent("revoked", isDirectory: true))
+        }
+
+        var blocked: Bool { get throws { try marker.read() != nil } }
+
+        // A crash between deletes must not resurrect an old queue, even after a new invitation.
+        func reconcile(allowed: Bool) throws {
+            let state = try marker.read()
+            if state == nil {
+                guard !allowed else { return }
+                try marker.replace(with: Data([0]))
+            }
+            if state != Data([1]) {
+                try keys.delete()
+                try files.delete()
+                try marker.replace(with: Data([1]))
+            }
+            if allowed { try marker.delete() }
+        }
+    }
+
     init(account: UUID, project: String, profile: TestProfile = .original, root: URL? = FileManager.default.urls(
         for: .applicationSupportDirectory, in: .userDomainMask).first,
          testKeys: (any PrivateVaultKeys)? = nil) throws {
-        guard let root, project.range(of: #"^[a-z0-9]{20}\z"#, options: .regularExpression) != nil else {
-            throw SecureStorageFailure.unavailable
-        }
+        let storage = try Storage(account: account, project: project, profile: profile, root: root, testKeys: testKeys)
+        guard try !storage.blocked else { throw SyncFailure.forbidden }
         let scope = Scope(account: account, profile: profile.id)
         self.scope = scope
-        let name = "SupabaseTest-v1.\(project).\(account.uuidString).\(profile.id.uuidString)"
-        let service = (Bundle.main.bundleIdentifier ?? "SleepCoachAI") + "." + name
-        let files = ProtectedVaultFile(directory: root.appendingPathComponent(name, isDirectory: true))
-        store = SecureDataStore(files: files, keys: testKeys ?? KeychainVaultKey(service: service),
+        store = SecureDataStore(files: storage.files, keys: storage.keys,
                                 observationQueue: .init(scope: scope), notifications: NotificationCenter())
         guard store.isAvailable else { throw SecureStorageFailure.unavailable }
     }
@@ -262,14 +296,29 @@ actor DevelopmentVaultRunner {
     }
     private var busy = false
 
-    private func vault(account: UUID, project: String, selection: Scope?) throws -> DevelopmentVault {
-        guard let selection else { return try DevelopmentVault(account: account, project: project) }
-        guard selection.account == account,
-              let profile = TestProfile.allCases.first(where: { $0.id == selection.profile }) else {
+    // Only a successful, account-bound membership response authorizes removal.
+    // The runner holds its busy flag across the request and every subsequent disk operation.
+    private func vault(account: UUID, project: String, selection: Scope?,
+                       checking session: SupabaseSession?) async throws -> DevelopmentVault {
+        let scope = selection ?? Scope(account: account, profile: TestProfile.original.id)
+        guard scope.account == account,
+              let profile = TestProfile.allCases.first(where: { $0.id == scope.profile }) else {
             throw SyncFailure.wrongScope
+        }
+        if let session {
+            let ids = try await session.accessibleTestProfiles(account: account)
+            try Task.checkCancellation()
+            for item in TestProfile.allCases {
+                let storage = try DevelopmentVault.Storage(account: account, project: project, profile: item)
+                do { try storage.reconcile(allowed: ids.contains(item.id)) }
+                catch { throw CleanupFailure.pending }
+            }
+            guard ids.contains(scope.profile) else { throw CleanupFailure.revoked }
         }
         return try DevelopmentVault(account: account, project: project, profile: profile)
     }
+
+    enum CleanupFailure: Error { case pending, revoked }
 
     func refresh(session: SupabaseSession, project: String, selection: Scope?) async throws -> DevelopmentVault.Status? {
         guard !busy else { throw SecureStorageFailure.staleOperation }
@@ -277,8 +326,8 @@ actor DevelopmentVaultRunner {
         defer { busy = false }
         guard let account = try await session.savedAccount() else { return nil }
         try Task.checkCancellation()
-        let vault = try vault(account: account, project: project, selection: selection)
-        return try await vault.synchronize(using: session)
+        return try await execute(.synchronize, account: account, project: project, selection: selection,
+                                 session: session, automatic: true)
     }
 
     func run(_ action: Action, session: SupabaseSession, project: String, selection: Scope?) async throws -> DevelopmentVault.Status {
@@ -287,15 +336,34 @@ actor DevelopmentVaultRunner {
         defer { busy = false }
         guard let account = try await session.savedAccount() else { throw SessionFailure.signedOut }
         try Task.checkCancellation()
-        let vault = try vault(account: account, project: project, selection: selection)
+        return try await execute(action, account: account, project: project, selection: selection,
+                                 session: session, automatic: false)
+    }
+
+    private func execute(_ action: Action, account: UUID, project: String, selection: Scope?,
+                         session: SupabaseSession, automatic: Bool) async throws -> DevelopmentVault.Status {
+        let check: SupabaseSession?
         switch action {
-        case .inspect: return try vault.status()
-        case .enqueue: return try vault.enqueue()
-        case .repeatFixture: return try vault.repeatFixture()
-        case .edit(let minutes): return try vault.repeatFixture(minutes: minutes)
-        case .resolve(let review, let choice):
-            return try await vault.resolve(review, keeping: choice, using: session)
-        case .synchronize: return try await vault.synchronizeWithRetry(using: session)
+        case .resolve, .synchronize: check = session
+        default: check = nil // Offline reads and edits still respect the durable revocation marker.
+        }
+        let current = try await vault(account: account, project: project, selection: selection, checking: check)
+        do {
+            switch action {
+            case .inspect: return try current.status()
+            case .enqueue: return try current.enqueue()
+            case .repeatFixture: return try current.repeatFixture()
+            case .edit(let minutes): return try current.repeatFixture(minutes: minutes)
+            case .resolve(let review, let choice):
+                return try await current.resolve(review, keeping: choice, using: session)
+            case .synchronize:
+                if automatic { return try await current.synchronize(using: session) }
+                return try await current.synchronizeWithRetry(using: session)
+            }
+        } catch SyncFailure.forbidden {
+            // Membership may have changed after the preflight. Never purge on a bare 403.
+            _ = try await vault(account: account, project: project, selection: selection, checking: session)
+            throw SyncFailure.forbidden
         }
     }
 }
@@ -319,7 +387,7 @@ extension DevelopmentVault {
 /// failures while active, even if the system never reports another path change.
 @MainActor
 final class VaultAutoSync {
-    enum Event: Equatable { case empty, waiting(seconds: UInt64), confirmed(revision: Int, minutes: Int = 30), review(DevelopmentVault.Review), conflict, denied, failed, signedOut }
+    enum Event: Equatable { case empty, waiting(seconds: UInt64), confirmed(revision: Int, minutes: Int = 30), review(DevelopmentVault.Review), conflict, denied, revoked, cleanupPending, failed, signedOut }
     typealias Attempt = @MainActor () async throws -> DevelopmentVault.Status?
     private let attempt: Attempt
     private let report: @MainActor (Event) -> Void
@@ -382,8 +450,8 @@ final class VaultAutoSync {
                 guard generation == epoch else { return }
                 switch status {
                 case .confirmed(let revision, let minutes): report(.confirmed(revision: revision, minutes: minutes))
-                case .review(let review): report(.review(review)); return
-                case .conflict: report(.conflict); return
+                case .review(let review): report(.review(review))
+                case .conflict: report(.conflict)
                 case .empty: report(.empty)
                 case nil, .queued: continue
                 }
@@ -397,7 +465,8 @@ final class VaultAutoSync {
             } catch {
                 guard generation == epoch, !Task.isCancelled else { return }
                 switch error {
-                case SyncFailure.unavailable, SecureStorageFailure.staleOperation:
+                case SyncFailure.unavailable, SecureStorageFailure.staleOperation, DevelopmentVaultRunner.CleanupFailure.pending:
+                    if error is DevelopmentVaultRunner.CleanupFailure { report(.cleanupPending) }
                     backingOff = true
                     if error as? SyncFailure == .unavailable { report(.waiting(seconds: seconds)) }
                     do { try await sleep(seconds * 1_000_000_000) } catch { return }
@@ -405,6 +474,7 @@ final class VaultAutoSync {
                     backingOff = false
                     seconds = min(60, seconds * 2)
                     requested = true
+                case DevelopmentVaultRunner.CleanupFailure.revoked: report(.revoked); return
                 case SyncFailure.forbidden: report(.denied); return
                 case SessionFailure.signedOut: report(.signedOut); return
                 default: report(.failed); return

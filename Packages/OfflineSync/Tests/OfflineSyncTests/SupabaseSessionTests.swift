@@ -143,6 +143,21 @@ final class SupabaseSessionTests: XCTestCase {
 
 #if DEBUG
 extension SupabaseSessionTests {
+    func testMembershipCheckRequiresMatchingSessionAndSuccessfulList() async throws {
+        let profile = TestProfile.original.id
+        let stub = Stub([token("parent", 900), (503, ""), (403, #"{"code":"42501"}"#),
+            (200, #"[{"profile_id":"\#(profile)","is_owner":false}]"#), (200, "[]")])
+        let session = try manager(stub)
+        try await session.signIn(email: "baba@example.com", password: "fixture")
+        do { _ = try await session.accessibleTestProfiles(account: UUID()); XCTFail() } catch SyncFailure.wrongScope {}
+        do { _ = try await session.accessibleTestProfiles(account: id); XCTFail() } catch SyncFailure.unavailable {}
+        do { _ = try await session.accessibleTestProfiles(account: id); XCTFail() } catch SyncFailure.forbidden {}
+        let before = try await session.accessibleTestProfiles(account: id)
+        XCTAssertEqual(before, [profile])
+        let after = try await session.accessibleTestProfiles(account: id)
+        XCTAssertTrue(after.isEmpty)
+    }
+
     func testOwnerFamilyRPCsBindProfileAndRecipient() async throws {
         let profile = TestProfile.sharing.id
         let other = UUID(), invite = UUID()
