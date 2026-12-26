@@ -15,8 +15,11 @@ struct HomePlanArc: View {
 
     var body: some View {
         let layout = HomePlanArcLayout(plan: plan)
-        let prediction = (plan.nextNap?.start).flatMap { layout.fraction(at: $0) }
-            .flatMap { (0.08...0.92).contains($0) ? $0 : nil }
+        let hasWindow = layout.markers.contains { $0.event.state == .expected }
+        let prediction = plan.nextNap.flatMap { event -> Double? in
+            guard event.estimate?.window == nil, let start = event.start else { return nil }
+            return layout.fraction(at: start)
+        }.flatMap { (0.08...0.92).contains($0) ? $0 : nil }
         Group {
             if dynamicType.isAccessibilitySize && !plan.isEmptyDay {
                 accessibleEvents(layout, prediction: prediction)
@@ -37,7 +40,7 @@ struct HomePlanArc: View {
                             .multilineTextAlignment(.center)
                             .padding(.top, 6)
                     }
-                    if let next = plan.nextNap, prediction == nil { flowEvent(next) }
+                    if let next = plan.nextNap, prediction == nil, !hasWindow { flowEvent(next) }
                     if layout.usesEventOrder {
                         orderCaption
                     } else if layout.domain == nil && !plan.isEmptyDay {
@@ -106,8 +109,17 @@ struct HomePlanArc: View {
                 .stroke(HomeColor.track, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: solid ? [] : [3, 5]))
             ForEach(layout.markers, id: \.event.id) { marker in
                 if let segment = marker.segment {
-                    curve.path(from: segment.lowerBound, to: segment.upperBound)
-                        .stroke(HomeColor.ribbon, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    let path = curve.path(from: segment.lowerBound, to: segment.upperBound)
+                    if marker.event.state == .expected {
+                        path.stroke(HomeColor.accent.opacity(0.18), style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                        path.stroke(HomeColor.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [3, 4]))
+                        ForEach([segment.lowerBound, segment.upperBound], id: \.self) { edge in
+                            Circle().fill(HomeColor.accent).frame(width: 6, height: 6)
+                                .position(curve.point(at: edge))
+                        }
+                    } else {
+                        path.stroke(HomeColor.ribbon, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    }
                 }
             }
             if !plan.isHistorical, plan.assessment.active == nil, plan.assessment.anchor != nil,
@@ -201,6 +213,9 @@ struct HomePlanArc: View {
         return Button { onSelect(event.id) } label: {
             VStack(spacing: 3) {
                 HStack(spacing: 3) {
+                    if event.state == .expected {
+                        Image(systemName: "moon.fill").foregroundStyle(HomeColor.accent)
+                    }
                     Text(copy.title(event))
                     if event.verified && event.state == .recorded {
                         Image(systemName: "checkmark")
@@ -224,7 +239,7 @@ struct HomePlanArc: View {
             .padding(.vertical, 3)
             .frame(minHeight: 44)
             .frame(maxWidth: .infinity)
-            .background(selected ? HomeColor.inset : .clear, in: RoundedRectangle(cornerRadius: 12))
+            .background(selected || event.state == .expected ? HomeColor.inset : .clear, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

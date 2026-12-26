@@ -317,9 +317,19 @@ struct HomePlanArcLayout {
             intervals.compactMap { $0 }.allSatisfy { bounds.contains($0.lowerBound) && bounds.contains($0.upperBound) }
                 ? bounds : nil
         }
+        // Use the suggested start window only for display, never as a recorded sleep duration.
+        let forecast = plan.nextNap.flatMap { event -> Marker? in
+            guard let window = event.estimate?.window else { return nil }
+            if let scale {
+                guard scale.contains(window.lowerBound), scale.contains(window.upperBound) else { return nil }
+                let segment = Self.fraction(window.lowerBound, in: scale)...Self.fraction(window.upperBound, in: scale)
+                return Marker(event: event, center: (segment.lowerBound + segment.upperBound) / 2, segment: segment)
+            }
+            return Self.orderedMarker(event, index: events.count, count: events.count + 1, hasSegment: true)
+        }
         domain = scale
-        usesEventOrder = scale == nil && (!events.isEmpty || plan.needsNightRecord)
-        markers = zip(events, intervals).enumerated().map { index, item in
+        usesEventOrder = scale == nil && (!events.isEmpty || forecast != nil || plan.needsNightRecord)
+        let recorded: [Marker] = zip(events, intervals).enumerated().map { index, item in
             let (event, interval) = item
             if let scale {
                 let segment = interval.map { Self.fraction($0.lowerBound, in: scale)...Self.fraction($0.upperBound, in: scale) }
@@ -330,12 +340,19 @@ struct HomePlanArcLayout {
                 return Marker(event: event, center: center, segment: segment)
             }
 
-            let step = 0.88 / Double(events.count)
-            let center = 0.06 + step * (Double(index) + 0.5)
-            let halfWidth = min(0.055, 0.20 / Double(events.count))
-            let segment = interval.map { _ in (center - halfWidth)...(center + halfWidth) }
-            return Marker(event: event, center: center, segment: segment)
+            return Self.orderedMarker(event, index: index, count: events.count + (forecast == nil ? 0 : 1),
+                                      hasSegment: interval != nil)
         }
+        markers = recorded + [forecast].compactMap { $0 }
+    }
+
+    private static func orderedMarker(_ event: HomePlanPresentation.Event, index: Int, count: Int,
+                                      hasSegment: Bool) -> Marker {
+        let step = 0.88 / Double(count)
+        let center = 0.06 + step * (Double(index) + 0.5)
+        let halfWidth = min(0.055, 0.20 / Double(count))
+        let segment = hasSegment ? (center - halfWidth)...(center + halfWidth) : nil
+        return Marker(event: event, center: center, segment: segment)
     }
 
     func fraction(at date: Date) -> Double? { domain.map { Self.fraction(date, in: $0) } }

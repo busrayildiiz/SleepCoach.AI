@@ -333,11 +333,16 @@ struct HomePlanFocus: View {
         .accessibilityIdentifier("home.plan.focus")
     }
 
+    private var showsNapWindow: Bool {
+        guard let event = copy.plan.event(for: selection) else { return false }
+        return event.kind == .nap && event.estimate?.window != nil
+    }
+
     @ViewBuilder private func value(_ value: HomePlanCopy.FocusValue) -> some View {
         switch value {
         case .time(let time):
             Text(time)
-                .homeFont(28, weight: .medium, relativeTo: .title)
+                .homeFont(showsNapWindow ? 22 : 28, weight: .medium, relativeTo: .title)
                 .monospacedDigit()
                 .foregroundStyle(HomeColor.value)
         case .duration(let minutes):
@@ -459,7 +464,12 @@ struct HomePlanCopy {
         }
     }
 
+    private func windowText(_ window: ClosedRange<Date>) -> String {
+        "\(format.time(window.lowerBound))–\(format.end(window.upperBound, after: window.lowerBound))"
+    }
+
     func startTime(_ event: Event) -> String {
+        if event.kind == .nap, let window = event.estimate?.window { return windowText(window) }
         if plan.isEmptyToday && event.kind == .night && event.state == .missing { return String(localized: "Pending") }
         guard let start = event.start else { return String(localized: "Not recorded") }
         return (event.state == .expected ? "~" : "") + format.time(start)
@@ -498,6 +508,9 @@ struct HomePlanCopy {
             if let anchor = plan.assessment.anchor {
                 let minutes = Int(plan.now.timeIntervalSince(anchor.date) / 60)
                 let detail = plan.nextNap.flatMap(\.estimate).map {
+                    if let window = $0.window {
+                        return [String(localized: "Next nap"), windowText(window)].joined(separator: " · ")
+                    }
                     let remaining = TimeFormat.minutes(max(1, Int(ceil($0.time.timeIntervalSince(plan.now) / 60))))
                     return String(localized: "Next nap \(format.time($0.time)) · In \(remaining)")
                 } ?? String(localized: "Next nap estimate pending")
@@ -508,9 +521,7 @@ struct HomePlanCopy {
         }
 
         if let estimate = event.estimate {
-            let window = estimate.window.map {
-                "\(format.time($0.lowerBound))–\(format.end($0.upperBound, after: $0.lowerBound))"
-            }
+            let window = event.kind == .nap ? nil : estimate.window.map(windowText)
             let detail = [window, estimate.source.homeLabel].compactMap { $0 }.joined(separator: " · ")
             return (title(event), .time(startTime(event)), detail)
         }

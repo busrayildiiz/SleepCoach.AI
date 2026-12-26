@@ -22,6 +22,45 @@ final class HomePlanPresentationTests: XCTestCase {
               selectedDay: day, forecast: forecast)
     }
 
+    func testNextNapWindowWithoutBedtimeAppearsInOrderAndInFocus() throws {
+        let nap = HomePlanForecast.Estimate(time: at(8, 12), window: at(8, 11, 40)...at(8, 12, 20),
+                                            source: .recordedEstimate)
+        let today = plan(at: at(8, 11, 11), records: [], wakes: [wake(on: 8)], forecast: .init(nextNap: nap))
+        let layout = HomePlanArcLayout(plan: today)
+        XCTAssertNil(layout.domain)
+        XCTAssertTrue(layout.usesEventOrder)
+        let marker = try XCTUnwrap(layout.markers.first)
+        XCTAssertEqual(marker.event.id, today.nextNap?.id)
+        XCTAssertNotNil(marker.segment)
+        XCTAssertTrue(today.naps.isEmpty)
+
+        let copy = HomePlanCopy(plan: today, format: .init(calendar: calendar, locale: Locale(identifier: "en_US")))
+        XCTAssertEqual(copy.interval(marker.event), "11:40–12:20")
+        XCTAssertTrue(copy.focus(.now).detail.contains("11:40–12:20"))
+        guard case .time(let time) = copy.focus(.event(marker.event.id)).value else {
+            return XCTFail("Expected a selected nap window")
+        }
+        XCTAssertEqual(time, "11:40–12:20")
+    }
+
+    func testNextNapBandUsesBothWindowBoundsOnTimeScale() throws {
+        let nap = HomePlanForecast.Estimate(time: at(8, 12), window: at(8, 11, 40)...at(8, 12, 20),
+                                            source: .recordedEstimate)
+        let forecast = HomePlanForecast(nextNap: nap, bedtime: .init(time: at(8, 19), source: .ageGuidance))
+        let today = plan(at: at(8, 11), records: [], wakes: [wake(on: 8)], forecast: forecast)
+        let segment = try XCTUnwrap(HomePlanArcLayout(plan: today).markers.first?.segment)
+        XCTAssertEqual(segment.lowerBound, 280.0 / 720, accuracy: 0.0001)
+        XCTAssertEqual(segment.upperBound, 320.0 / 720, accuracy: 0.0001)
+    }
+
+    func testPointEstimateDoesNotInventANapWindow() throws {
+        let forecast = HomePlanForecast(nextNap: .init(time: at(8, 12), source: .ageGuidance))
+        let today = plan(at: at(8, 11), records: [], wakes: [wake(on: 8)], forecast: forecast)
+        XCTAssertTrue(HomePlanArcLayout(plan: today).markers.isEmpty)
+        let copy = HomePlanCopy(plan: today, format: .init(calendar: calendar, locale: Locale(identifier: "en_US")))
+        XCTAssertEqual(copy.interval(try XCTUnwrap(today.nextNap)), "~12:00")
+    }
+
     func testRecordUpdateComparesNightStartAndElapsedSleepAtOneInstant() {
         let day = at(8, 0)
         let now = at(9, 4, 18)
