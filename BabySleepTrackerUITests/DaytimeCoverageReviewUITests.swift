@@ -376,6 +376,10 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         reveal(saveWake, in: app)
         XCTAssertTrue(saveWake.isEnabled)
         saveWake.tap()
+        dismissSavedPlanUpdate(in: app) {
+            let row = app.descendants(matching: .any)["home.update.change"].firstMatch
+            XCTAssertTrue(row.label.contains("Morning wake") && row.label.contains("7:15"), row.label)
+        }
         waitForReview(after: editor, app: app)
 
         expectStatus("Needs review again", app: app)

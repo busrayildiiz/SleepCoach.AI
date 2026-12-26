@@ -14,6 +14,7 @@ struct DaytimeCoverageReviewView: View {
     @State private var date: Date
     @State private var latestPastDate: Date
     @State private var appeared = false
+    @State private var wakeUpdate: HomePlanUpdate?
     @State private var editor: Editor?
     @State private var showWithdrawal = false
     @State private var isWriting = false
@@ -90,6 +91,7 @@ struct DaytimeCoverageReviewView: View {
                 .accessibilityIdentifier("daytimeReview.later")
             }
         }
+        .homePlanUpdate(editor == nil ? wakeUpdate : nil, onDismiss: { wakeUpdate = nil }, onRetry: {})
         .tint(RecordingColor.accent)
         .environment(\.calendar, calendar)
         .environment(\.timeZone, calendar.timeZone)
@@ -112,7 +114,11 @@ struct DaytimeCoverageReviewView: View {
                               endingOngoing: record?.isOngoing == true, napOnly: true,
                               recordingCalendar: record == nil ? calendar : nil, onSave: onRecordSaved)
             case .wake(let day, let calendar):
-                HistoricalWakeEditor(day: day, calendar: calendar, fixedDay: true) { _, _ in }
+                HistoricalWakeEditor(day: day, calendar: calendar, fixedDay: true, onAcceptedSave: { before, savedDay in
+                    let after = TrustedObservationAdapter(defaults: SecureDataStore.shared).snapshot(calendar: calendar)
+                    wakeUpdate = .savedWake(on: savedDay, surface: .daytimeReview, before: before, after: after,
+                                            evaluation: .init(now: Date(), calendar: calendar))
+                }) { _, _ in }
             }
         }
     }

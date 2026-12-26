@@ -418,6 +418,7 @@ private struct HomePlanUpdatePanel: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @SecureStorage("babyName") private var babyName: String = ""
+    @State private var detailsExpanded = false
     @AccessibilityFocusState private var headerFocused: Bool
 
     private var format: HomeDateFormat { .init(calendar: update.calendar, locale: locale) }
@@ -488,7 +489,7 @@ private struct HomePlanUpdatePanel: View {
                         .homeFont(14)
                         .foregroundStyle(HomeColor.muted)
                 } else {
-                    changeList(changes)
+                    changeSummary(changes)
                 }
                 if guidanceNeedsRefresh {
                     notice("Coach guidance needs a refresh.", detail: savedMessage)
@@ -581,14 +582,39 @@ private struct HomePlanUpdatePanel: View {
             .frame(maxWidth: .infinity)
     }
 
-    private func changeList(_ changes: [HomePlanChange]) -> some View {
+    @ViewBuilder private func changeSummary(_ changes: [HomePlanChange]) -> some View {
+        if let index = update.primaryIndex(in: changes) {
+            let related = changes.enumerated().compactMap { $0.offset == index ? nil : $0.element }
+            changeRow(changes[index], featured: true)
+                .padding(16)
+                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
+            if !related.isEmpty {
+                // Keep the toggle's accessibility identifier separate from the change rows.
+                Button {
+                    detailsExpanded.toggle()
+                } label: {
+                    HStack {
+                        Text("Other changes").homeFont(14, weight: .medium)
+                        Spacer(minLength: 8)
+                        Image(systemName: detailsExpanded ? "chevron.down" : "chevron.forward")
+                            .foregroundStyle(HomeColor.accent)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(detailsExpanded ? Text("Expanded") : Text("Collapsed"))
+                .accessibilityIdentifier("home.update.related")
+                if detailsExpanded {
+                    changeRows(related)
+                }
+            }
+        }
+    }
+
+    private func changeRows(_ changes: [HomePlanChange]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("What changed")
-                .textCase(.uppercase)
-                .tracking(1)
-                .homeFont(11, weight: .medium, relativeTo: .caption)
-                .foregroundStyle(HomeColor.muted)
-                .accessibilityAddTraits(.isHeader)
             ForEach(Array(changes.enumerated()), id: \.offset) { index, change in
                 if index > 0 { Rectangle().fill(HomeColor.line).frame(height: 1).accessibilityHidden(true) }
                 changeRow(change)
@@ -596,22 +622,30 @@ private struct HomePlanUpdatePanel: View {
         }
     }
 
-    private func changeRow(_ change: HomePlanChange) -> some View {
+    private func changeRow(_ change: HomePlanChange, featured: Bool = false) -> some View {
         let current = description(change.after, on: change.day)
+        let value = change.before.map { "\(description($0, on: change.day)) → \(current)" } ?? current
         return HStack(alignment: .top, spacing: 10) {
-            Image(systemName: change.field.symbol)
-                .homeFont(15)
-                .foregroundStyle(HomeColor.accent)
-                .frame(width: 18)
-                .accessibilityHidden(true)
+            if featured {
+                switch change.field {
+                case .morningWake, .followingWake: HomeArt.morningWake.image(size: 38)
+                case .nightStart, .nightEnd: HomeArt.bedtime.image(size: 38)
+                case .napStart, .napEnd: HomeArt.nap.image(size: 38)
+                default: HomeArt.overview.image(size: 38)
+                }
+            } else {
+                Image(systemName: change.field.symbol)
+                    .homeFont(15)
+                    .foregroundStyle(HomeColor.accent)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 5) {
                 Text("\(change.field.title) · \(format.day(change.day))").homeFont(14)
-                if let previous = change.before {
-                    Text("\(description(previous, on: change.day)) → \(current)")
-                        .homeFont(14).monospacedDigit().foregroundStyle(HomeColor.value)
-                } else {
-                    Text(current).homeFont(14).monospacedDigit().foregroundStyle(HomeColor.value)
-                }
+                Text(value)
+                    .homeFont(featured ? 20 : 14, weight: featured ? .semibold : .regular)
+                    .monospacedDigit()
+                    .foregroundStyle(HomeColor.value)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

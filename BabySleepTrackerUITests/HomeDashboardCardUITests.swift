@@ -109,7 +109,12 @@ final class HomeDashboardCardUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Confirm and Save"].exists,
                        "An explicitly edited wake time must not use the untouched-time confirmation.")
         disappears(app.navigationBars["Today's Wake-up"])
-        dismissSavedPlanUpdate(in: app)
+        dismissSavedPlanUpdate(in: app) {
+            let rows = app.descendants(matching: .any).matching(identifier: "home.update.change")
+            XCTAssertEqual(rows.count, 1)
+            XCTAssertTrue(rows.firstMatch.label.contains("Morning wake"))
+            XCTAssertFalse(rows.firstMatch.label.contains("→"))
+        }
         disappears(app.buttons["home.wake.open"])
         screenshot("wake-hidden-after-save", app: app)
         app.terminate()

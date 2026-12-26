@@ -486,7 +486,7 @@ struct HomeSleepOverview: Equatable {
 }
 
 struct HomePlanUpdate: Identifiable {
-    enum Surface: Equatable { case home, dayDetail }
+    enum Surface: Equatable { case home, dayDetail, history, daytimeReview }
     enum Subject: Equatable { case sleep(SleepKind), morningWake, deletion }
     enum Result {
         case complete([HomePlanChange], guidanceNeedsRefresh: Bool)
@@ -499,6 +499,70 @@ struct HomePlanUpdate: Identifiable {
     let days: [Date]
     let calendar: Calendar
     var result: Result? = nil
+
+    func primaryIndex(in changes: [HomePlanChange]) -> Int? {
+        let preferred: [HomePlanChange.Field]
+        switch subject {
+        case .morningWake: preferred = [.morningWake, .followingWake, .nightEnd]
+        case .sleep(.nightSleep): preferred = [.nightEnd, .nightStart, .morningWake]
+        case .sleep(.dayNap): preferred = [.napEnd, .napStart]
+        case .sleep(.break), .deletion: preferred = [.recordedSleep]
+        }
+        for field in preferred {
+            if let index = changes.firstIndex(where: { $0.field == field }) { return index }
+        }
+        return changes.indices.first
+    }
+
+    // Editors outside Home have local observations but no active Home forecast.
+    static func savedWake(on day: Date, surface: Surface, before: LearningEvidenceSnapshot,
+                          after: LearningEvidenceSnapshot, evaluation: SleepEvaluation) -> Self {
+        let calendar = evaluation.calendar
+        let readable = before.storageIsReadable && after.storageIsReadable
+        let affected = readable ? changedDays(before: before, after: after, calendar: calendar) : []
+        let days = affected.isEmpty ? [calendar.startOfDay(for: day)] : affected
+        var update = Self(id: UUID(), surface: surface, subject: .morningWake, days: days, calendar: calendar)
+        guard readable else {
+            update.result = .unavailable(canRetry: false)
+            return update
+        }
+        let changes = days.flatMap { date in
+            HomePlanChange.changes(
+                from: HomePlanPresentation(evidence: before, evaluation: evaluation, selectedDay: date),
+                to: HomePlanPresentation(evidence: after, evaluation: evaluation, selectedDay: date))
+        }
+        update.result = .complete(changes, guidanceNeedsRefresh: !affected.isEmpty)
+        return update
+    }
+
+    static func changedDays(before: LearningEvidenceSnapshot, after: LearningEvidenceSnapshot, calendar: Calendar) -> [Date] {
+        struct Observation: Hashable {
+            let value: String
+            let day: Date
+            var wake = false
+        }
+        func observations(_ snapshot: LearningEvidenceSnapshot) -> Set<Observation> {
+            let parents = Dictionary(snapshot.sleeps.map { ($0.record.id, $0.record.date) },
+                                     uniquingKeysWith: { first, _ in first })
+            let sleep = snapshot.sleeps.map { entry in
+                let date = entry.record.parentNapID.flatMap { parents[$0] } ?? entry.record.date
+                return Observation(value: LearningEvidenceIdentity.sleep(entry), day: calendar.startOfDay(for: date))
+            }
+            let wake = snapshot.wakes.map { entry in
+                Observation(value: LearningEvidenceIdentity.wake(entry),
+                            day: calendar.startOfDay(for: entry.record.day), wake: true)
+            }
+            return Set(sleep + wake)
+        }
+        let priorRecords = observations(before)
+        let currentRecords = observations(after)
+        let changes = priorRecords.symmetricDifference(currentRecords)
+        let observedDays = Set(priorRecords.union(currentRecords).map(\.day))
+        let precedingDays = changes.filter(\.wake).compactMap { change in
+            calendar.date(byAdding: .day, value: -1, to: change.day).flatMap { observedDays.contains($0) ? $0 : nil }
+        }
+        return Set(changes.map(\.day) + precedingDays).sorted()
+    }
 }
 
 /// Differences between the actual Home projections at a shared evaluation time.
