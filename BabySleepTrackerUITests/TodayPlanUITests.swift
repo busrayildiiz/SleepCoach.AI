@@ -591,14 +591,23 @@ final class TodayPlanUITests: XCTestCase {
         }
 
         let switchControl = confirmation.switches.firstMatch
-        for _ in 0..<4 where !switchControl.exists || !switchControl.isHittable { app.swipeUp() }
-        XCTAssertTrue(switchControl.exists && switchControl.isHittable,
+        // At AX XXXL the row is much taller than the nested switch. A partially
+        // visible switch can be hittable while its center is still clipped.
+        let screen = app.frame
+        let contentTop = app.navigationBars["Historical Morning Wake"].frame.maxY
+        func switchIsVisible() -> Bool {
+            guard switchControl.exists, switchControl.isHittable else { return false }
+            let frame = switchControl.frame
+            return frame.minY >= contentTop && screen.contains(frame)
+        }
+        for _ in 0..<4 where !switchIsVisible() { app.swipeUp() }
+        XCTAssertTrue(switchIsVisible(),
                       failureDetails("The nested confirmation switch could not be reached."))
         XCTAssertTrue(confirmation.isEnabled && switchControl.isEnabled,
                       failureDetails("The confirmation switch was disabled."))
         XCTAssertEqual(confirmation.value as? String, "0", failureDetails("A reopened editor must start unconfirmed."))
-        // At AX XXXL, the labelled switch spans the row. Tap the nested control's center.
-        switchControl.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // Let XCTest resolve the control's current hit point after scrolling.
+        switchControl.tap()
         let confirmed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: confirmation)
         XCTAssertEqual(XCTWaiter.wait(for: [confirmed], timeout: 5), .completed,
                        failureDetails("The confirmation switch did not turn on."))
