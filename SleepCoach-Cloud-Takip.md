@@ -1,6 +1,6 @@
 # SleepCoach.AI • Cloud çalışma listesi
 
-Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepCoach.AI) · 10 geliştirme aşaması tamamlandı. Main'e aktarım ayrıca takip ediliyor. “Tamamlandı” ilgili geliştirme kapsamını belirtir. Gerçek kullanıcı verilerinin buluta taşınması henüz açılmadı.
+Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepCoach.AI) · 10 geliştirme aşaması tamamlandı. 11. aşamada iOS doğrulaması bekleniyor. Main'e aktarım ayrıca takip ediliyor. “Tamamlandı” ilgili geliştirme kapsamını belirtir. Gerçek kullanıcı verilerinin buluta taşınması henüz açılmadı.
 
 ## Hangi branch neyi içeriyor?
 
@@ -16,6 +16,7 @@ Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepC
 | C | supabase-family-sync | 928b35a | Ön planda ikinci cihazdaki güncellemeleri alma |
 | C | supabase-conflict-resolution | 3124578 | İki farklı süre arasında seçim ve yeniden doğrulama. Önceki altı C branch'ini içeriyor. |
 | C | supabase-profile-management | 92052e9 | İkinci sentetik profil, aktif profil seçimi ve ebeveyn erişimi. Önceki yedi C branch’ini içeriyor. |
+| C | supabase-access-revocation | 834dbd4 | Erişim kaybında ilgili test kasasını, kuyruğu ve anahtarı temizleme |
 
 ## Main'e geçiş için önerilen kontrol listesi
 
@@ -27,6 +28,14 @@ Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepC
 - [ ] PR, CI ve merge zamanlamasını kullanıcı yönetir. Main'e alınan kapsamı sonradan doğrula.
 - [x] Profil yönetimi için 819 taşınabilir uygulama testi ve 23 OfflineSync testi geçti. SwiftUI sözdizimi kontrol edildi.
 - [x] İki iOS simülatöründe sentetik hesaplarla 13 profil yönetimi testi geçti. Erişim kaldırılınca babada ikinci profil kayboldu, ilk profil korundu. Annede ikinci profil sürüm 2 ve 45 dk olarak kaldı.
+
+## Erişim kaldırma · 11. aşama
+
+- [x] Linux üzerinde 34 kasa testi dahil 822 taşınabilir uygulama testi ve 24 OfflineSync testi geçti. SwiftUI sözdizimi kontrol edildi.
+- [ ] Xcode'da iki simülatörle babayı ikinci profile yeniden davet et. Kabulden sonra kaydı eşitle. Anne erişimi kaldırınca babada temizlik mesajını ve ilk profilin korunduğunu doğrula.
+- [ ] İkinci profil seçili değilken de testi tekrarla. Erişim kaybı doğrulandıktan sonra yeniden davet edildiğinde eski çevrimdışı değişiklikler sunucuya gönderilmemeli.
+
+DEBUG sürümünde her eşitleme öncesinde sc_profiles ile iki sentetik profil kontrol edilir. Çevrimdışı cihaz erişim kaybını ilk başarılı kontrolde öğrenir. Kontroller arasında kaldırılıp geri verilen yetkiyi ayırt etmek için ileride sunucuda üyelik sürümü gerekir. Gerçek veri geçişinden önce bu durum, yedekler ve çevrimdışı erişim süresi ele alınmalı.
 
 ## Yapılacaklar
 
@@ -45,4 +54,4 @@ Yalnızca geliştirme projesindeki sentetik hesaplarla çalışın. Mevcut Supab
 4. Baba cihazında listeyi yenileyin. Gönderen kimliğini doğrulayıp daveti kabul edin. İkinci profili seçin. Anne ikinci profile 30 dakika eklediğinde babanın aynı kaydı aldığını, ilk profilin değişmediğini doğrulayın.
 5. Anne cihazında listeyi yenileyip ikinci profile verilen erişimi kaldırın. Baba cihazında otomatik eşitlemenin reddedildiğini ve yenilenen listede ikinci profilin kaybolduğunu kontrol edin.
 
-Profil seçimi uygulama açıkken geçerlidir. Yeniden başlatmada ilk test profili açılır. Yalnızca seçili profil eşitlenir. Yetki kaldırıldığında sunucu erişimi kesilir, daha önce indirilen şifreli yerel dosyalar otomatik silinmez. Gerçek kullanıcılar için çevrimdışı erişim ve silme politikası ayrıca ele alınmalıdır.
+Profil seçimi uygulama açıkken geçerlidir. Yeniden başlatmada ilk test profili açılır. Yalnızca seçili profil eşitlenir. 11. aşamada erişim kontrolü seçili olmayan test profilini de kapsar.
