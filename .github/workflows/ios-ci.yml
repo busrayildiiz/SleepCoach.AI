@@ -9,11 +9,6 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
-    inputs:
-      compact_wake_only:
-        type: boolean
-        default: false
-        description: Run only the historical wake confirmation UI test on Compact
 
 permissions:
   contents: read
@@ -24,7 +19,6 @@ concurrency:
 
 jobs:
   classify:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.compact_wake_only == true) }}
     runs-on: ubuntu-latest
     outputs:
       full: ${{ steps.select.outputs.full }}
@@ -76,7 +70,7 @@ jobs:
       simulator: ${{ matrix.simulator }}
 
   merge-validation:
-    if: always() && !(github.event_name == 'workflow_dispatch' && inputs.compact_wake_only == true)
+    if: always()
     needs: [classify, full-validation]
     runs-on: ubuntu-latest
     steps:
@@ -94,7 +88,7 @@ jobs:
   # and merge-validation has been verified. Draft checks cannot turn these green.
   legacy-merge-safeguards:
     name: ${{ matrix.check }}
-    if: always() && !(github.event_name == 'workflow_dispatch' && inputs.compact_wake_only == true)
+    if: always()
     needs: merge-validation
     runs-on: ubuntu-latest
     strategy:
@@ -104,95 +98,3 @@ jobs:
       - env:
           GATE_RESULT: ${{ needs.merge-validation.result }}
         run: test "$GATE_RESULT" = success
-
-  compact-wake-only:
-    if: github.event_name == 'workflow_dispatch' && inputs.compact_wake_only == true
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    concurrency:
-      group: sleepcoach-macos-compact
-      queue: max
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-      TIER: focused
-      SIMULATOR_CLASS: compact
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-          ref: 8b268312d70e1a821af6a2bd9399d890be03bca0
-      - name: Select pinned toolchain and simulator
-        id: simulator
-        run: |
-          mkdir -p "$RUNNER_TEMP/CIArtifacts"
-          git rev-parse HEAD | tee "$RUNNER_TEMP/CIArtifacts/revision.txt"
-          echo "$TIER / $SIMULATOR_CLASS revision: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-          xcodebuild -version | tee "$RUNNER_TEMP/CIArtifacts/toolchain.log"
-          xcrun simctl list devices available --json > "$RUNNER_TEMP/CIArtifacts/devices.json"
-          python3 - <<'PY'
-          import json, os
-          runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-18-5'
-          models = {'standard': 'iPhone 16 Pro', 'compact': 'iPhone SE (3rd generation)'}
-          model = models[os.environ['SIMULATOR_CLASS']]
-          with open(os.environ['RUNNER_TEMP'] + '/CIArtifacts/devices.json') as f:
-              devices = json.load(f)['devices'].get(runtime, [])
-          matches = [d for d in devices if d.get('isAvailable') and d['name'] == model]
-          if len(matches) != 1:
-              raise SystemExit(f'Required unique {model} on {runtime}; found {len(matches)}')
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
-              f.write('udid=' + matches[0]['udid'] + '\n')
-          print(model, runtime, matches[0]['udid'])
-          PY
-      - name: Boot selected simulator
-        timeout-minutes: 5
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          set -o pipefail
-          # bootstatus boots a shutdown destination and waits until it is usable.
-          xcrun simctl bootstatus "$SIMULATOR_UDID" -b \
-            2>&1 | tee "$RUNNER_TEMP/CIArtifacts/simulator-boot.log"
-      - name: Cache pinned Swift packages
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/SourcePackages
-          key: spm-${{ runner.os }}-${{ runner.arch }}-xcode-16.4-16F6-${{ hashFiles('BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - name: Resolve pinned packages
-        run: |
-          set -o pipefail
-          test -s BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          started=$SECONDS
-          xcodebuild -resolvePackageDependencies \
-            -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -onlyUsePackageVersionsFromResolvedFile \
-            2>&1 | tee "$RUNNER_TEMP/CIArtifacts/packages.log"
-          echo "Package resolution: $((SECONDS-started)) seconds" | tee -a "$GITHUB_STEP_SUMMARY"
-          git diff --exit-code -- BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-      - name: Historical wake confirmation only
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          xcodebuild test -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
-            -configuration Debug -sdk iphonesimulator \
-            -parallel-testing-enabled NO \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
-            -enableCodeCoverage NO \
-            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
-            -only-testing:BabySleepTrackerUITests/TodayPlanUITests/testHistoricalWakeEditorGatesSaveAndReturnsToSavedDayAtAccessibilitySize \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: compact-wake-result
-          path: ${{ runner.temp }}/TestResults.xcresult
-          retention-days: 3
