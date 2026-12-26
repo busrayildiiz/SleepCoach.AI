@@ -898,11 +898,28 @@ final class DevelopmentSyncModel: ObservableObject {
     let project: String
     private var monitor: NWPathMonitor?
     private var monitorID = UUID()
+    @Published private(set) var restored: DevelopmentVaultRunner.RestoreSummary?
+
+    func restoreProfiles() async throws {
+        guard let session else { throw SessionFailure.signedOut }
+        let summary = try await DevelopmentVaultRunner.shared.restore(session: session, project: project)
+        try Task.checkCancellation()
+        if selection == nil { selection = summary.defaultScope }
+        restored = summary
+    }
+
     private lazy var sync = VaultAutoSync(attempt: { [weak self] in
         guard let self, let session = self.session else { return nil }
+        if self.restored == nil {
+            guard try await session.savedAccount() != nil else { return nil }
+            try await self.restoreProfiles()
+        }
         return try await DevelopmentVaultRunner.shared.refresh(session: session, project: self.project, selection: self.selection)
     }, report: { [weak self] event in
         if event == .signedOut { self?.selection = nil }
+        if event == .signedOut || event == .revoked || event == .cleanupPending {
+            self?.restored = nil
+        }
         if self?.event != event { self?.event = event }
     }, pollSeconds: 15)
 
@@ -937,6 +954,7 @@ final class DevelopmentSyncModel: ObservableObject {
     }
 
     func accessChanged(_ failure: DevelopmentVaultRunner.CleanupFailure) {
+        restored = nil
         sync.cancel()
         switch failure {
         case .revoked: event = .revoked
@@ -956,6 +974,7 @@ final class DevelopmentSyncModel: ObservableObject {
     }
 
     func reset() {
+        restored = nil
         sync.cancel()
         selection = nil
         event = nil
@@ -1099,7 +1118,7 @@ private struct TestFamilySheet: View {
 private struct PersistentSessionSection: View {
     @ObservedObject private var automatic = DevelopmentSyncModel.shared
 
-    private enum Action { case login, check, logout, vault(DevelopmentVaultRunner.Action) }
+    private enum Action { case login, check, logout, restoreProfiles, vault(DevelopmentVaultRunner.Action) }
     @State private var operation: Task<Void, Never>?
     @Environment(\.isTabActive) private var active
     @Environment(\.scenePhase) private var phase
@@ -1117,6 +1136,13 @@ private struct PersistentSessionSection: View {
                 if saved {
                     Text("Bu cihazda kayıtlı bir test oturumu var.")
                     Button("Oturumu doğrula") { run(.check) }
+                    Button("Yetkili test profillerini geri yükle") { run(.restoreProfiles) }
+                    if let summary = automatic.restored {
+                        Text("Son geri yükleme · \(summary.profiles) profil · \(summary.records) kayıt · Yerel işlem bekleyen \(summary.skipped) profil atlandı.")
+                            .font(.footnote)
+                    }
+                    Text("Eski cihazdan buluta gönderilmemiş kayıtlar geri yüklenemez.")
+                        .font(.footnote)
                     Divider()
                     Button("Test profilleri ve ebeveynler") { showFamily = true }
                     Text(automatic.selection?.profile == TestProfile.sharing.id
@@ -1212,7 +1238,7 @@ private struct PersistentSessionSection: View {
 
     private func automaticResult(_ event: VaultAutoSync.Event) -> String {
         switch event {
-        case .empty: return "Sunucuda henüz test kaydı yok."
+        case .empty: return "Sunucuda örnek uyku yok."
         case .confirmed(let revision, let duration):
             return "Otomatik eşitleme tamamlandı · Sürüm \(revision) · \(duration) dk"
         case .review(let review):
@@ -1255,7 +1281,7 @@ private struct PersistentSessionSection: View {
                         automatic.checkQueue()
                     }
                     switch status {
-                    case .empty: message = "Bu hesapta test kaydı yok."
+                    case .empty: message = "Bu profilde örnek uyku yok."
                     case .queued(let duration): message = "\(duration) dakika · Gönderilmeyi bekliyor."
                     case .review(let review): automatic.showReview(review)
                     case .confirmed(let revision, let duration):
@@ -1266,7 +1292,11 @@ private struct PersistentSessionSection: View {
                         }
                     case .conflict: message = "Test kaydı farklı veya silinmiş. Üzerine yazılmadı."
                     }
+                case .restoreProfiles:
+                    try await automatic.restoreProfiles()
+                    message = "Test kasaları kontrol edildi."
                 case .login:
+                    automatic.reset()
                     try await session.signIn(email: account.rawValue, password: secret)
                     message = "Oturum kaydedildi."
                     automatic.checkQueue()

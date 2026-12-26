@@ -39,10 +39,20 @@ DEBUG sürümünde her eşitleme öncesinde sc_profiles ile iki sentetik profil 
 
 ## Yapılacaklar
 
-- [ ] Cihaz değişikliğinde geri yükleme (`supabase-device-restore`, planlandı). Sentetik testler için acil değil. Gerçek kullanıcı verilerini buluta taşımadan önce doğrulanmalı.
+- [ ] Cihaz değişikliğinde geri yükleme (`supabase-device-restore`, DEBUG uygulaması hazır, doğrulama bekliyor). Sentetik testler için acil değil. Gerçek kullanıcı verilerini buluta taşımadan önce doğrulanmalı.
   - Yeni cihazda oturum açıldığında yalnızca erişim izni olan profiller için şifreli kasaları yeniden oluştur.
   - Buluta eşitlenmiş uyku, uyanık ara ve sabah uyanış kayıtlarını geri yükle.
   - Sentetik verilerle bağlantı kesilip geri geldiğinde ve işlem tekrarlandığında eksik veya mükerrer kayıt oluşmadığını doğrula.
+
+## Cihaz değişikliği · BUS-69
+
+Girişte veya uygulama kayıtlı oturumla açıldığında erişilebilir sentetik profiller kontrol edilir. Ayarlar’daki “Yetkili test profillerini geri yükle” düğmesi aynı işlemi tekrarlar. Kayıtlar profil başına şifreli OfflineSync kasasında saklanır. Ana ekranın gerçek verilerine aktarılmaz. Düzenli eşitleme yalnız seçili profilde devam eder.
+
+Talimat sonrası doğrulanacak adımlar
+
+1. Yeni cihazda yalnızca erişilebilir profillerin geldiğini ve uyku, bağlı uyanık ara ve sabah uyanışı sürümlerinin sunucuyla eşleştiğini kontrol et.
+2. İndirme sırasında bağlantıyı kesip yeniden bağlan. Tekrar denemede kayıt sayısının değişmediğini ve silinmiş kayıtların dönmediğini doğrula.
+3. Eski cihazdan gönderilmemiş işlemleri toplamın dışında tut. Yeni cihazın yerel kuyruğunda işlem varsa geri yüklemenin o profili atladığını doğrula.
 
 ## Profil yönetimi · Tekrar test adımları
 

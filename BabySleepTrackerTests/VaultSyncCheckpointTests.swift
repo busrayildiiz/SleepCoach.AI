@@ -339,6 +339,77 @@ final class VaultSyncCheckpointTests: XCTestCase {
 
 #if DEBUG
 extension VaultSyncCheckpointTests {
+    func testRestorePersistsFullProfileAndRejectsIncompleteOrOlderRetries() async throws {
+        let project = "abcdefghijklmnopqrst"
+        func open() throws -> DevelopmentVault {
+            try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        }
+        let server = SyntheticTransport()
+        let start = nap.time
+        let night = UUID(), pause = UUID(), wake = UUID(), removed = UUID()
+        let snapshot: [UUID: Version] = [
+            id: Version(revision: 1, value: nap),
+            night: Version(revision: 3, value: .init(kind: .nightSleep, time: start, duration: 480)),
+            pause: Version(revision: 2, value: .init(kind: .awakeBreak, time: start.addingTimeInterval(600),
+                                                     duration: 5, parentNapID: night)),
+            wake: Version(revision: 4, value: .init(kind: .morningWake, time: start.addingTimeInterval(28800),
+                                                    day: start)),
+            removed: Version(revision: 5, value: nil)
+        ]
+        await server.overrideSnapshot(snapshot)
+        let count = try await open().restore(using: server)
+        XCTAssertEqual(count, 4)
+        let storage = try DevelopmentVault.Storage(account: scope.account, project: project, profile: .original,
+                                                   root: directory, testKeys: keys)
+        let before = try XCTUnwrap(storage.files.read())
+        let reopened = try open()
+        let repeated = try await reopened.restore(using: server)
+        XCTAssertEqual(repeated, count)
+        _ = try await reopened.synchronize(using: server)
+        var stale = snapshot
+        stale[wake] = Version(revision: 3, value: snapshot[wake]?.value)
+        for reply in [stale, snapshot.filter { $0.key != removed }, snapshot.filter { $0.key != night }] {
+            await server.overrideSnapshot(reply)
+            do { _ = try await reopened.restore(using: server); XCTFail("Invalid restore accepted") }
+            catch SyncFailure.unavailable {}
+        }
+        XCTAssertEqual(try storage.files.read(), before)
+        let store = SecureDataStore(files: storage.files, keys: keys)
+        let profile = Scope(account: scope.account, profile: TestProfile.original.id)
+        XCTAssertEqual(try store.offlineReplica(for: profile).serverVersions, snapshot)
+        let requests = await server.requests
+        XCTAssertEqual(requests, 0)
+    }
+
+    func testDeviceRestoreSkipsPendingQueueWithoutContactingServer() async throws {
+        let vault = try DevelopmentVault(account: scope.account, project: "abcdefghijklmnopqrst",
+                                         root: directory, testKeys: keys)
+        _ = try vault.enqueue()
+        let server = SyntheticTransport { XCTFail("Unexpected snapshot") }
+        let count = try await vault.restore(using: server)
+        XCTAssertNil(count)
+        XCTAssertEqual(try vault.status(), .queued(minutes: 30))
+        let requests = await server.requests
+        XCTAssertEqual(requests, 0)
+    }
+
+    func testInterruptedDeviceRestoreCanResumeOnReopen() async throws {
+        struct Offline: Transport {
+            func apply(_ mutation: Mutation, scope: Scope) async throws { XCTFail("Unexpected upload") }
+            func snapshot(scope: Scope) async throws -> [UUID: Version] { throw SyncFailure.unavailable }
+        }
+        func open() throws -> DevelopmentVault {
+            try DevelopmentVault(account: scope.account, project: "abcdefghijklmnopqrst",
+                                 root: directory, testKeys: keys)
+        }
+        do { _ = try await open().restore(using: Offline()); XCTFail() }
+        catch SyncFailure.unavailable {}
+        let server = SyntheticTransport()
+        await server.overrideSnapshot([id: Version(revision: 2, value: nap)])
+        let count = try await open().restore(using: server)
+        XCTAssertEqual(count, 1)
+    }
+
     func testDevelopmentVaultQueuesOfflineAndSharesAcrossSeparateAccounts() async throws {
         let project = "abcdefghijklmnopqrst"
         let father = UUID()

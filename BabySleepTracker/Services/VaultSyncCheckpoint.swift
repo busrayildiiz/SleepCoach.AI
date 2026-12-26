@@ -270,6 +270,14 @@ struct DevelopmentVault {
         return try status()
     }
 
+    // Restore only committed server data. Never replay a local queue as part of recovery.
+    func restore(using transport: any Transport) async throws -> Int? {
+        var replica = try store.offlineReplica(for: scope)
+        guard replica.pendingCount == 0, replica.conflicts.isEmpty else { return nil }
+        try await replica.sync(using: FixtureTransport(base: transport, expected: scope))
+        return replica.records.count
+    }
+
     private struct FixtureTransport: Transport {
         let base: any Transport
         let expected: Scope
@@ -282,7 +290,20 @@ struct DevelopmentVault {
 
         func snapshot(scope: Scope) async throws -> [UUID: Version] {
             guard scope == expected else { throw SyncFailure.wrongScope }
-            return try await base.snapshot(scope: scope).filter { $0.key == record }
+            // The write allowlist remains fixture-only. Keep all versions, including
+            // tombstones, so subsequent polling cannot drop restored observations.
+            let versions = try await base.snapshot(scope: scope)
+            for version in versions.values {
+                guard let value = version.value else { continue }
+                if value.kind == .awakeBreak {
+                    guard let parent = value.parentNapID, let sleep = versions[parent]?.value,
+                          sleep.kind == .nap || sleep.kind == .nightSleep else {
+                        throw SyncFailure.unavailable
+                    }
+                }
+                if value.kind == .morningWake && value.day == nil { throw SyncFailure.unavailable }
+            }
+            return versions
         }
     }
 }
@@ -306,16 +327,59 @@ actor DevelopmentVaultRunner {
             throw SyncFailure.wrongScope
         }
         if let session {
-            let ids = try await session.accessibleTestProfiles(account: account)
-            try Task.checkCancellation()
-            for item in TestProfile.allCases {
-                let storage = try DevelopmentVault.Storage(account: account, project: project, profile: item)
-                do { try storage.reconcile(allowed: ids.contains(item.id)) }
-                catch { throw CleanupFailure.pending }
-            }
+            let ids = try await reconcile(session: session, account: account, project: project)
             guard ids.contains(scope.profile) else { throw CleanupFailure.revoked }
         }
         return try DevelopmentVault(account: account, project: project, profile: profile)
+    }
+
+    private func reconcile(session: SupabaseSession, account: UUID, project: String) async throws -> Set<UUID> {
+        let ids = try await session.accessibleTestProfiles(account: account)
+        try Task.checkCancellation()
+        for item in TestProfile.allCases {
+            let storage = try DevelopmentVault.Storage(account: account, project: project, profile: item)
+            do { try storage.reconcile(allowed: ids.contains(item.id)) }
+            catch { throw CleanupFailure.pending }
+        }
+        return ids
+    }
+
+    struct RestoreSummary: Equatable, Sendable {
+        var defaultScope: Scope?
+        var profiles = 0
+        var records = 0
+        var skipped = 0
+    }
+
+    // Commit each profile independently. A retry reuses the last good encrypted
+    // checkpoint and Replica rejects older revisions and incomplete snapshots.
+    func restore(session: SupabaseSession, project: String) async throws -> RestoreSummary {
+        guard !busy else { throw SecureStorageFailure.staleOperation }
+        busy = true
+        defer { busy = false }
+        guard let account = try await session.savedAccount() else { throw SessionFailure.signedOut }
+        let ids = try await reconcile(session: session, account: account, project: project)
+        var summary = RestoreSummary()
+        for profile in TestProfile.allCases where ids.contains(profile.id) {
+            try Task.checkCancellation()
+            if summary.defaultScope == nil {
+                summary.defaultScope = Scope(account: account, profile: profile.id)
+            }
+            let current = try DevelopmentVault(account: account, project: project, profile: profile)
+            do {
+                if let count = try await current.restore(using: session) {
+                    summary.profiles += 1
+                    summary.records += count
+                } else {
+                    summary.skipped += 1
+                }
+            } catch SyncFailure.forbidden {
+                let allowed = try await reconcile(session: session, account: account, project: project)
+                guard allowed.contains(profile.id) else { throw CleanupFailure.revoked }
+                throw SyncFailure.forbidden
+            }
+        }
+        return summary
     }
 
     enum CleanupFailure: Error { case pending, revoked }
