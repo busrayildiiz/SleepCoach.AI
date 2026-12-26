@@ -266,6 +266,48 @@ sys.exit(74)
         self.assertEqual(self.status()["validation_exit_code"], 1)
         self.assertIn("log capture exited with 74", result.stdout)
 
+    def test_compact_prebuild_preserves_failure_and_log(self):
+        result = self.run_build('import sys; print("compile error"); sys.exit(65)', phase="prebuild")
+        self.assertEqual(result.returncode, 65)
+        self.assertIn("compile error", (self.artifacts / "prebuild/xcodebuild.log").read_text())
+
+    def test_ax_before_suite_reboots_once_and_preserves_first_failure(self):
+        self.env["SIMULATOR_UDID"] = "selected"
+        self.fake_command("xcrun", """
+import os, sys
+from pathlib import Path
+with (Path(os.environ["RUNNER_TEMP"]) / "commands").open("a") as output:
+    print(*sys.argv[1:], file=output)
+""")
+        code = """
+import os, sys
+from pathlib import Path
+root = Path(os.environ["RUNNER_TEMP"])
+(root / "startup/TestResults.xcresult").mkdir()
+if (root / "commands").exists():
+    sys.exit(0)
+print('Failed to initialize for UI testing: Error Domain=XCTDaemonErrorDomain Code=18 "Timed out waiting for AX loaded notification"')
+sys.exit(65)
+"""
+        result = self.run_build(code, phase="startup")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.runner_temp / "commands").read_text().splitlines(),
+                         ["simctl shutdown selected", "simctl bootstatus selected -b"])
+        previous = self.artifacts / "startup/ax-failure"
+        self.assertTrue((previous / "TestResults.xcresult").is_dir())
+        self.assertIn("Code=18", (previous / "xcodebuild.log").read_text())
+        self.assertEqual(json.loads((previous / "validation-status.json").read_text())["validation_exit_code"], 65)
+
+    def test_ax_after_test_starts_does_not_retry(self):
+        result = self.run_build("""
+import sys
+print("Test Case 'testLaunchShowsHome' started.")
+print('Failed to initialize for UI testing: Error Domain=XCTDaemonErrorDomain Code=18 "Timed out waiting for AX loaded notification"')
+sys.exit(65)
+""", phase="startup")
+        self.assertEqual(result.returncode, 65)
+        self.assertFalse((self.artifacts / "startup/ax-failure").exists())
+
     def test_startup_failure_keeps_evidence_without_creating_full_results(self):
         result = self.run_build('import sys; print("app launch failed"); sys.exit(65)', phase="startup")
         self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
