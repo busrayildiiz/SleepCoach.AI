@@ -143,9 +143,19 @@ class WorkflowTests(unittest.TestCase):
             recorder.chmod(0o755)
             recorded = temporary / 'command.json'
             env = dict(os.environ, RUNNER_TEMP=tmp, SIMULATOR_UDID='pinned-simulator',
-                       TIER='full', SUITES='["PrivacyUITests"]', BUILD_TEST_SECONDS='4500',
+                       TIER='full', SIMULATOR_CLASS='compact', SUITES='["PrivacyUITests"]', BUILD_TEST_SECONDS='4500',
                        RECORDED_COMMAND=str(recorded), FAKE_VALIDATION_EXIT='65',
                        PATH=f'{tmp}{os.pathsep}{os.environ["PATH"]}')
+            prebuild = step('Build compact test products')
+            self.assertIn("if: inputs.tier == 'full' && inputs.simulator == 'compact'", prebuild)
+            self.assertLess(workflow.index('name: Build compact test products'),
+                            workflow.index('name: Verify application startup'))
+            result = subprocess.run(['bash', '-eu', '-c', textwrap.dedent(prebuild.split('        run: |\n', 1)[1])],
+                                    cwd=REPO, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
+            build = json.loads(recorded.read_text())
+            self.assertIn('build-for-testing', build)
+            self.assertEqual(build[build.index('--timeout-seconds') + 1], '900')
             result = subprocess.run(['bash', '-eu', '-c', textwrap.dedent(startup.split('        run: |\n', 1)[1])],
                                     cwd=REPO, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
@@ -153,12 +163,19 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(arguments[arguments.index('--phase') + 1], 'startup')
             self.assertEqual(arguments[arguments.index('--timeout-seconds') + 1], '600')
             self.assertEqual(arguments[arguments.index('-enableCodeCoverage') + 1], 'YES')
+            self.assertIn('test-without-building', arguments)
+            for flag in ['-destination', '-scheme', '-derivedDataPath', '-enableCodeCoverage', '-configuration']:
+                self.assertEqual(build[build.index(flag) + 1], arguments[arguments.index(flag) + 1])
             startup_filters = [a for a in arguments if a.startswith('-only-testing:')]
             self.assertEqual(startup_filters, ['-only-testing:BabySleepTrackerUITests/PrivacyUITests/testLaunchShowsHome'])
             self.assertIn('func testLaunchShowsHome()', (REPO / 'BabySleepTrackerUITests/PrivacyUITests.swift').read_text())
             startup_bundle = arguments[arguments.index('-resultBundlePath') + 1]
 
             env['FAKE_VALIDATION_EXIT'] = '0'
+            env['SIMULATOR_CLASS'] = 'standard'
+            subprocess.run(['bash', '-eu', '-c', textwrap.dedent(startup.split('        run: |\n', 1)[1])],
+                           cwd=REPO, env=env, check=True)
+            self.assertIn('test', json.loads(recorded.read_text()))
             for tier, expected_filters in [('full', []), ('fast', ['-only-testing:BabySleepTrackerTests']),
                                            ('focused', ['-only-testing:BabySleepTrackerUITests/PrivacyUITests'])]:
                 with self.subTest(tier=tier):
@@ -183,7 +200,7 @@ class WorkflowTests(unittest.TestCase):
         limits = list(zip(*timeouts, budget.groups()))
         for tier, values, expected in zip(
             ('compact', 'standard', 'fast/focused'), limits,
-            [(145, 121, 7200), (100, 76, 4500), (45, 35, 2040)]
+            [(177, 121, 7200), (100, 76, 4500), (45, 35, 2040)]
         ):
             with self.subTest(tier=tier):
                 job, step, seconds = map(int, values)

@@ -26,8 +26,8 @@ jobs:
     concurrency:
       group: sleepcoach-macos-${{ inputs.simulator }}
       queue: max
-    # Full validation reserves 24 minutes outside build/test for setup and evidence.
-    timeout-minutes: ${{ inputs.tier == 'full' && (inputs.simulator == 'compact' && 145 || 100) || 45 }}
+    # Compact full also reserves 16 minutes for a cold build and 16 for AX recovery.
+    timeout-minutes: ${{ inputs.tier == 'full' && (inputs.simulator == 'compact' && 177 || 100) || 45 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       TIER: ${{ inputs.tier }}
@@ -90,10 +90,30 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/CIArtifacts/packages.log"
           echo "Package resolution: $((SECONDS-started)) seconds" | tee -a "$GITHUB_STEP_SUMMARY"
           git diff --exit-code -- BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: Build compact test products
+        if: inputs.tier == 'full' && inputs.simulator == 'compact'
+        timeout-minutes: 16
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          # The Intel cold build previously consumed almost the entire launch check.
+          exec python3 .github/scripts/ios-validation.py run --phase prebuild \
+            --timeout-seconds 900 --grace-seconds 20 -- \
+            xcodebuild build-for-testing -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+            -configuration Debug -sdk iphonesimulator \
+            -parallel-testing-enabled NO \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
+            -enableCodeCoverage YES \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
       - name: Verify application startup
         id: startup
         if: inputs.tier != 'fast'
-        timeout-minutes: 11
+        timeout-minutes: ${{ inputs.tier == 'full' && inputs.simulator == 'compact' && 27 || 11 }}
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
@@ -101,9 +121,11 @@ jobs:
           # The full/focused selection below still has to pass after this preflight.
           coverage=NO
           if [[ "$TIER" == full ]]; then coverage=YES; fi
+          action=test
+          if [[ "$TIER" == full && "$SIMULATOR_CLASS" == compact ]]; then action=test-without-building; fi
           exec python3 .github/scripts/ios-validation.py run --phase startup \
             --timeout-seconds 600 --grace-seconds 20 -- \
-            xcodebuild test -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+            xcodebuild "$action" -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
             -configuration Debug -sdk iphonesimulator \
             -parallel-testing-enabled NO \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
