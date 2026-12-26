@@ -1,6 +1,6 @@
 # SleepCoach.AI • Cloud çalışma listesi
 
-Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepCoach.AI) · 10 geliştirme aşaması tamamlandı. 11. aşamada iOS doğrulaması bekleniyor. Main'e aktarım ayrıca takip ediliyor. “Tamamlandı” ilgili geliştirme kapsamını belirtir. Gerçek kullanıcı verilerinin buluta taşınması henüz açılmadı.
+Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepCoach.AI) · 11 geliştirme aşamasının sentetik test kapsamı tamamlandı. Main'e aktarım ayrıca takip ediliyor. “Tamamlandı” ilgili geliştirme kapsamını belirtir. Gerçek kullanıcı verilerinin buluta taşınması henüz açılmadı.
 
 ## Hangi branch neyi içeriyor?
 
@@ -32,8 +32,8 @@ Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepC
 ## Erişim kaldırma · 11. aşama
 
 - [x] Linux üzerinde 34 kasa testi dahil 822 taşınabilir uygulama testi ve 24 OfflineSync testi geçti. SwiftUI sözdizimi kontrol edildi.
-- [ ] Xcode'da iki simülatörle babayı ikinci profile yeniden davet et. Kabulden sonra kaydı eşitle. Anne erişimi kaldırınca babada temizlik mesajını ve ilk profilin korunduğunu doğrula.
-- [ ] İkinci profil seçili değilken de testi tekrarla. Erişim kaybı doğrulandıktan sonra yeniden davet edildiğinde eski çevrimdışı değişiklikler sunucuya gönderilmemeli.
+- [x] [BUS-55](https://linear.app/busrakalay/issue/BUS-55) iki iOS simülatöründe 7/7 geçti. Aktif profilde temizlik mesajı görüldü. Seçili olmayan profile erişim kaldırıldığında ilk profil sürüm 13, 60 dk kaldı.
+- [x] Test 7 — Baba çevrimdışıyken 30 dk kuyruğa alındı. Uygulama erişim iptalini gördükten sonra yeniden davet kabul edildi. İki cihazda ikinci profil sürüm 3, 60 dk ve kuyruk boş kaldı.
 
 DEBUG sürümünde her eşitleme öncesinde sc_profiles ile iki sentetik profil kontrol edilir. Çevrimdışı cihaz erişim kaybını ilk başarılı kontrolde öğrenir. Kontroller arasında kaldırılıp geri verilen yetkiyi ayırt etmek için ileride sunucuda üyelik sürümü gerekir. Gerçek veri geçişinden önce bu durum, yedekler ve çevrimdışı erişim süresi ele alınmalı.
 
