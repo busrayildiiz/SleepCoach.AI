@@ -381,6 +381,50 @@ extension VaultSyncCheckpointTests {
         XCTAssertEqual(requests, 0)
     }
 
+    func testDeviceRestoreReopensVaultAndRemovesKeyOnRevocation() async throws {
+        // The simulator uses the app's Keychain under a unique account per test.
+        // The portable Linux suite exercises the same flow with in-memory keys.
+        #if targetEnvironment(simulator)
+        let keyOverride: (any PrivateVaultKeys)? = nil
+        #else
+        let keyOverride: (any PrivateVaultKeys)? = keys
+        #endif
+        let project = "abcdefghijklmnopqrst"
+        let profile = Scope(account: scope.account, profile: TestProfile.original.id)
+        func storage() throws -> DevelopmentVault.Storage {
+            try DevelopmentVault.Storage(account: profile.account, project: project, profile: .original,
+                                         root: directory, testKeys: keyOverride)
+        }
+        func open() throws -> DevelopmentVault {
+            try DevelopmentVault(account: profile.account, project: project, root: directory, testKeys: keyOverride)
+        }
+        let initial = try storage()
+        guard try initial.keys.read() == nil else { return XCTFail("Expected an unused test account") }
+        defer { try? initial.keys.delete() }
+
+        let server = SyntheticTransport()
+        let snapshot = [id: Version(revision: 3, value: nap)]
+        await server.overrideSnapshot(snapshot)
+        let count = try await open().restore(using: server)
+        XCTAssertEqual(count, 1)
+        let sealed = try XCTUnwrap(initial.files.read())
+        XCTAssertNil(sealed.range(of: Data(id.uuidString.utf8)))
+
+        let reopened = try storage()
+        XCTAssertEqual(try reopened.keys.read()?.count, 32)
+        let store = SecureDataStore(files: reopened.files, keys: reopened.keys)
+        XCTAssertEqual(try store.offlineReplica(for: profile).serverVersions, snapshot)
+        store.lock()
+        let repeated = try await open().restore(using: server)
+        XCTAssertEqual(repeated, count)
+        XCTAssertEqual(try reopened.files.read(), sealed)
+
+        try reopened.reconcile(allowed: false)
+        XCTAssertNil(try storage().keys.read())
+        XCTAssertNil(try storage().files.read())
+        XCTAssertThrowsError(try open()) { XCTAssertEqual($0 as? SyncFailure, .forbidden) }
+    }
+
     func testDeviceRestoreSkipsPendingQueueWithoutContactingServer() async throws {
         let vault = try DevelopmentVault(account: scope.account, project: "abcdefghijklmnopqrst",
                                          root: directory, testKeys: keys)
