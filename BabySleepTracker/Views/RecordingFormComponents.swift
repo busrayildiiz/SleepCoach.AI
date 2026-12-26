@@ -680,7 +680,10 @@ struct RecordingEntryCard<Header: View>: View {
             }
             .padding(16)
             .modifier(HomeCardSurface())
-            if let ongoingBinding { stillSleeping(ongoingBinding) }
+            if let ongoingBinding {
+                RecordingSwitchRow(title: "Still Sleeping", art: .coach, isOn: ongoingBinding,
+                                   identifier: "recording.ongoing", hint: sleepingHint)
+            }
         }
     }
 
@@ -756,31 +759,36 @@ struct RecordingEntryCard<Header: View>: View {
             .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
             .fixedSize(horizontal: false, vertical: true)
     }
+}
 
-    private func stillSleeping(_ binding: Binding<Bool>) -> some View {
+struct RecordingSwitchRow<Hint: View>: View {
+    let title: LocalizedStringKey
+    let art: HomeArt
+    @Binding var isOn: Bool
+    let identifier: String
+    let hint: Hint
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sleepingSwitch(binding)
-            if type.isAccessibilitySize { sleepingHint }
+            Toggle(isOn: $isOn) {
+                HStack(spacing: 10) {
+                    if !type.isAccessibilitySize { art.image(size: 40) }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(title).homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !type.isAccessibilitySize { hint }
+                    }
+                }
+            }
+            .toggleStyle(.switch)
+            .tint(HomeColor.live)
+            .accessibilityIdentifier(identifier)
+            if type.isAccessibilitySize { hint }
         }
         .padding(16)
         .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 21))
         .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
-    }
-
-    private func sleepingSwitch(_ binding: Binding<Bool>) -> some View {
-        Toggle(isOn: binding) {
-            HStack(spacing: 10) {
-                if !type.isAccessibilitySize { HomeArt.coach.image(size: 40) }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Still Sleeping").homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !type.isAccessibilitySize { sleepingHint }
-                }
-            }
-        }
-        .toggleStyle(.switch)
-        .tint(HomeColor.live)
-        .accessibilityIdentifier("recording.ongoing")
     }
 }
 

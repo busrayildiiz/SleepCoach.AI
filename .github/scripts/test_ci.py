@@ -26,6 +26,38 @@ selection = load('ui-selection')
 REPO = ROOT.parent.parent
 
 
+class RunnerQueueTests(unittest.TestCase):
+    def test_shared_device_and_swift_queues_keep_pending_jobs(self):
+        workflows = REPO / '.github/workflows'
+        for file, runner, suffix in [
+            ('ios-test', "${{ inputs.simulator == 'compact' && 'macos-15-intel' || 'macos-15' }}",
+             '${{ inputs.simulator }}'),
+            ('codeql', 'macos-15-intel', 'swift'),
+        ]:
+            with self.subTest(file=file):
+                jobs = (workflows / (file + '.yml')).read_text().split('\njobs:\n', 1)[1]
+                jobs = '\n'.join(line for line in jobs.split('\n') if not line.strip().startswith('#'))
+                self.assertIn(f'runs-on: {runner}\n    concurrency:\n'
+                              f'      group: sleepcoach-macos-{suffix}\n      queue: max\n', jobs)
+                self.assertNotIn('cancel-in-progress:', jobs)
+
+    def test_supersession_is_scoped_to_workflow_event_and_revision_source(self):
+        for name in ['ios-ci', 'codeql']:
+            workflow = (REPO / f'.github/workflows/{name}.yml').read_text()
+            policy = workflow.split('\njobs:', 1)[0]
+            self.assertIn('group: ${{ github.workflow }}-${{ github.event_name }}-'
+                          '${{ github.event.pull_request.number || github.ref }}', policy)
+            self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' || "
+                          "(github.event_name == 'push' && github.ref == 'refs/heads/main') }}", policy)
+
+    def test_full_matrix_can_run_in_parallel_and_only_prs_fail_fast(self):
+        ci = (REPO / '.github/workflows/ios-ci.yml').read_text()
+        matrix = ci.split('  full-validation:', 1)[1].split('  merge-validation:', 1)[0]
+        self.assertNotIn('max-parallel: 1', matrix)
+        self.assertIn("fail-fast: ${{ github.event_name == 'pull_request' }}", matrix)
+        self.assertIn('simulator: [standard, compact]', matrix)
+
+
 class RoutingTests(unittest.TestCase):
     def test_docs_and_unit_tests_do_not_schedule_ui(self):
         self.assertEqual(classifier.classify(['docs/ARCHITECTURE.md', 'BabySleepTrackerTests/AuthFlowTests.swift']), [])
@@ -97,7 +129,6 @@ class WorkflowTests(unittest.TestCase):
                         workflow.index('name: Build and test selected coverage'))
         self.assertIn("if: always() && steps.startup.outcome != 'skipped'", step('Export startup evidence'))
         self.assertIn("if: always() && steps.validation.outcome != 'skipped'", step('Export results and screenshots'))
-        self.assertIn("timeout-minutes: ${{ inputs.tier == 'full' && 80 || 45 }}", workflow)
 
         with tempfile.TemporaryDirectory() as tmp:
             temporary = pathlib.Path(tmp)
@@ -112,7 +143,7 @@ class WorkflowTests(unittest.TestCase):
             recorder.chmod(0o755)
             recorded = temporary / 'command.json'
             env = dict(os.environ, RUNNER_TEMP=tmp, SIMULATOR_UDID='pinned-simulator',
-                       TIER='full', SUITES='["PrivacyUITests"]', BUILD_TEST_SECONDS='3540',
+                       TIER='full', SUITES='["PrivacyUITests"]', BUILD_TEST_SECONDS='4500',
                        RECORDED_COMMAND=str(recorded), FAKE_VALIDATION_EXIT='65',
                        PATH=f'{tmp}{os.pathsep}{os.environ["PATH"]}')
             result = subprocess.run(['bash', '-eu', '-c', textwrap.dedent(startup.split('        run: |\n', 1)[1])],
@@ -143,18 +174,22 @@ class WorkflowTests(unittest.TestCase):
 
     def test_runner_budgets_leave_time_for_shutdown_and_evidence(self):
         workflow = (REPO / '.github/workflows/ios-test.yml').read_text()
-        expression = r"\$\{\{ inputs\.tier == 'full' && (\d+) \|\| (\d+) \}\}"
+        expression = (r"\$\{\{ inputs\.tier == 'full' && "
+                      r"\(inputs\.simulator == 'compact' && (\d+) \|\| (\d+)\) \|\| (\d+) \}\}")
         timeouts = re.findall(r'timeout-minutes: ' + expression, workflow)
         self.assertEqual(len(timeouts), 2)
-        job_minutes, step_minutes = [tuple(map(int, values)) for values in timeouts]
         budget = re.search(r'BUILD_TEST_SECONDS: ' + expression, workflow)
         self.assertIsNotNone(budget)
-        build_seconds = tuple(map(int, budget.groups()))
-        for tier in (0, 1):
-            with self.subTest(tier='full' if tier == 0 else 'fast/focused'):
-                self.assertGreaterEqual(step_minutes[tier] * 60 - build_seconds[tier], 60)
-                self.assertGreaterEqual(job_minutes[tier] - step_minutes[tier], 20 if tier == 0 else 10)
-        self.assertEqual((job_minutes[1], step_minutes[1], build_seconds[1]), (45, 35, 2040))
+        limits = list(zip(*timeouts, budget.groups()))
+        for tier, values, expected in zip(
+            ('compact', 'standard', 'fast/focused'), limits,
+            [(145, 121, 7200), (100, 76, 4500), (45, 35, 2040)]
+        ):
+            with self.subTest(tier=tier):
+                job, step, seconds = map(int, values)
+                self.assertEqual((job, step, seconds), expected)
+                self.assertGreaterEqual(step * 60 - seconds, 60)
+                self.assertGreaterEqual(job - step, 10 if tier == 'fast/focused' else 24)
 
     def test_actual_event_router_draft_fast_ready_and_other_events_full(self):
         workflow = (REPO / '.github/workflows/ios-ci.yml').read_text()

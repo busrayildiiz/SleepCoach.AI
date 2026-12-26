@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   classify:
@@ -60,9 +60,8 @@ jobs:
     needs: classify
     if: needs.classify.outputs.full == 'true'
     strategy:
-      fail-fast: false
-      # Request one hosted macOS runner at a time within this workflow run.
-      max-parallel: 1
+      # Stop the sibling when the current PR can no longer pass.
+      fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
         simulator: [standard, compact]
     uses: ./.github/workflows/ios-test.yml
