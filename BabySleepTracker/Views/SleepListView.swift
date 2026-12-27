@@ -481,7 +481,7 @@ struct SleepListView: View {
         }
         let calendar = evaluation.calendar
         let readable = before.storageIsReadable && after.storageIsReadable
-        let affectedDays = readable ? changedDays(before: before, after: after, calendar: calendar) : []
+        let affectedDays = readable ? HomePlanUpdate.changedDays(before: before, after: after, calendar: calendar) : []
         let fallbackDay = calendar.startOfDay(for: savedDate ?? activeDay ?? evaluation.now)
         var transaction = HomePlanUpdate(id: UUID(), surface: surface, subject: subject,
                                          days: affectedDays.isEmpty ? [fallbackDay] : affectedDays, calendar: calendar)
@@ -586,35 +586,6 @@ struct SleepListView: View {
         update.result = .complete(changes, guidanceNeedsRefresh: true)
         self.update = update
         self.pending = nil
-    }
-
-    private func changedDays(before: LearningEvidenceSnapshot, after: LearningEvidenceSnapshot, calendar: Calendar) -> [Date] {
-        struct Observation: Hashable {
-            let value: String
-            let day: Date
-            var wake = false
-        }
-        func observations(_ snapshot: LearningEvidenceSnapshot) -> Set<Observation> {
-            let parents = Dictionary(snapshot.sleeps.map { ($0.record.id, $0.record.date) },
-                                     uniquingKeysWith: { first, _ in first })
-            let sleep = snapshot.sleeps.map { entry in
-                let date = entry.record.parentNapID.flatMap { parents[$0] } ?? entry.record.date
-                return Observation(value: LearningEvidenceIdentity.sleep(entry), day: calendar.startOfDay(for: date))
-            }
-            let wake = snapshot.wakes.map { entry in
-                Observation(value: LearningEvidenceIdentity.wake(entry),
-                            day: calendar.startOfDay(for: entry.record.day), wake: true)
-            }
-            return Set(sleep + wake)
-        }
-        let priorRecords = observations(before)
-        let currentRecords = observations(after)
-        let changes = priorRecords.symmetricDifference(currentRecords)
-        let observedDays = Set(priorRecords.union(currentRecords).map(\.day))
-        let precedingDays = changes.filter(\.wake).compactMap { change in
-            calendar.date(byAdding: .day, value: -1, to: change.day).flatMap { observedDays.contains($0) ? $0 : nil }
-        }
-        return Set(changes.map(\.day) + precedingDays).sorted()
     }
 }
 
