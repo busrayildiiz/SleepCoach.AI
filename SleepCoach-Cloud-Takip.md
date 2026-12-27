@@ -1,12 +1,12 @@
 # SleepCoach.AI • Cloud çalışma listesi
 
-Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepCoach.AI) · 11 geliştirme aşamasının sentetik test kapsamı tamamlandı. Main'e aktarım ayrıca takip ediliyor. “Tamamlandı” ilgili geliştirme kapsamını belirtir. Gerçek kullanıcı verilerinin buluta taşınması henüz açılmadı.
+BUS-74 entegrasyon tabanı `f8937b0` · [GitHub](https://github.com/busrayildiiz/SleepCoach.AI) · 11 geliştirme aşamasının sentetik test kapsamı tamamlandı. Main'e aktarım ayrıca takip ediliyor. “Tamamlandı” ilgili geliştirme kapsamını belirtir. Gerçek kullanıcı verilerinin buluta taşınması henüz açılmadı.
 
 ## Hangi branch neyi içeriyor?
 
 | Grup | Branch | Son commit | Hazırlanan iş |
 |---|---|---|---|
-| A | cloud-profile-sync | 35c2819 | Yerel geçiş ön incelemesi, aile erişim prototipi. [#60](https://github.com/busrayildiiz/SleepCoach.AI/pull/60) üzerinden takip ediliyor. |
+| A | cloud-profile-sync | 35c2819 | Yerel geçiş ön incelemesi, aile erişim prototipi. [#60](https://github.com/busrayildiiz/SleepCoach.AI/pull/60) ile main’e alındı. |
 | B | supabase-backend | 634358e | Supabase SQL, profil, davet, erişim, kayıt işlemleri ve silme |
 | C | offline-first-sync | 959b79d | Şifreli çevrimdışı kuyruk, uyku ve uyanış kayıtları |
 | C | ios-supabase | 7925370 | iOS bağlantısı ve test hesapları |
@@ -15,17 +15,20 @@ Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepC
 | C | supabase-auto-sync | 68baaa4 | Bağlantı geri geldiğinde otomatik eşitleme |
 | C | supabase-family-sync | 928b35a | Ön planda ikinci cihazdaki güncellemeleri alma |
 | C | supabase-conflict-resolution | 3124578 | İki farklı süre arasında seçim ve yeniden doğrulama. Önceki altı C branch'ini içeriyor. |
-| C | supabase-profile-management | 92052e9 | İkinci sentetik profil, aktif profil seçimi ve ebeveyn erişimi. Önceki yedi C branch’ini içeriyor. |
-| C | supabase-access-revocation | 834dbd4 | Erişim kaybında ilgili test kasasını, kuyruğu ve anahtarı temizleme |
+| C | supabase-profile-management | b56574b | İkinci sentetik profil, aktif profil seçimi ve ebeveyn erişimi. Önceki yedi C branch’ini içeriyor. |
+| C | supabase-access-revocation | c7a6aa1 | Erişim kaybında ilgili test kasasını, kuyruğu ve anahtarı temizleme |
 
-## Main'e geçiş için önerilen kontrol listesi
+| C | supabase-device-restore | 2283e6b | Yetkili profilleri geri yükleme ve bekleyen işlemleri koruma |
 
-- [x] Dokuz branch'in son commit'lerini GitHub'da doğrula.
-- [x] Sentetik iki cihaz testini tamamla. İlk profilde iki cihazda da sürüm 13 ve 60 dk doğrulandı.
-- [ ] A grubundaki ef53b76 commit'inden gerekli geçiş kontrollerini seç. Eski aile demosunu ve alternatif SQL prototipini Supabase ile karıştırma. Main'deki [#64](https://github.com/busrayildiiz/SleepCoach.AI/pull/64) CI ayarlarını koru.
-- [ ] Kullanıcı istediğinde güncel main tabanlı tek entegrasyon branch'inde A'dan seçilen değişiklikleri, B'yi ve C'nin son halini hazırla. A ve C'de ortak değişen project.pbxproj, SecureDataStore.swift ve SettingView.swift dosyalarını incele.
-- [ ] Yerel testleri ve birleşik farkı kontrol et. Geliştirme veritabanında zaten uygulanan SQL dosyalarını yeniden çalıştırma.
-- [ ] PR, CI ve merge zamanlamasını kullanıcı yönetir. Main'e alınan kapsamı sonradan doğrula.
+## [BUS-74](https://linear.app/busrakalay/issue/BUS-74) · [Taslak PR #67](https://github.com/busrayildiiz/SleepCoach.AI/pull/67)
+
+- [x] A grubu #60 ile main’e alındı. B ve C grupları ile BUS-65 düzeltmesi `7206965` içinde birleştirildi. Xcode proje çakışmaları çözüldü.
+- [x] Yerel PostgreSQL kontrolleri 54/54 geçti. OfflineSync testleri başarılı. iPhone 18 Pro’da seçili 79 test geçti. iPhone 17e’de aynı test grupları başarılı, SE doğrulanmadı.
+- [x] İki simülatörde çevrimdışı işlem bir kez yazıldı (sürüm 22). Çakışmada yerel seçim 60 dk / sürüm 24 oldu. Buluttaki 45 dk seçilince sürüm 25 korundu.
+- [ ] #63 sorunsuz birleşince #67’yi güncel main ile hizala ve tam CI çalıştır. Birleştirme için ayrıca onay bekle.
+
+## Önceki profil yönetimi kontrolleri
+
 - [x] Profil yönetimi için 819 taşınabilir uygulama testi ve 23 OfflineSync testi geçti. SwiftUI sözdizimi kontrol edildi.
 - [x] İki iOS simülatöründe sentetik hesaplarla 13 profil yönetimi testi geçti. Erişim kaldırılınca babada ikinci profil kayboldu, ilk profil korundu. Annede ikinci profil sürüm 2 ve 45 dk olarak kaldı.
 
@@ -35,7 +38,14 @@ Kontrol edilen main `0e3e891` · [GitHub](https://github.com/busrayildiiz/SleepC
 - [x] [BUS-55](https://linear.app/busrakalay/issue/BUS-55) iki iOS simülatöründe 7/7 geçti. Aktif profilde temizlik mesajı görüldü. Seçili olmayan profile erişim kaldırıldığında ilk profil sürüm 13, 60 dk kaldı.
 - [x] Test 7 — Baba çevrimdışıyken 30 dk kuyruğa alındı. Uygulama erişim iptalini gördükten sonra yeniden davet kabul edildi. İki cihazda ikinci profil sürüm 3, 60 dk ve kuyruk boş kaldı.
 
-DEBUG sürümünde her eşitleme öncesinde sc_profiles ile iki sentetik profil kontrol edilir. Çevrimdışı cihaz erişim kaybını ilk başarılı kontrolde öğrenir. Kontroller arasında kaldırılıp geri verilen yetkiyi ayırt etmek için ileride sunucuda üyelik sürümü gerekir. Gerçek veri geçişinden önce bu durum, yedekler ve çevrimdışı erişim süresi ele alınmalı.
+DEBUG sürümünde her eşitleme öncesinde sc_profiles ile iki sentetik profil kontrol edilir. Çevrimdışı cihaz erişim kaybını ilk başarılı kontrolde öğrenir.
+
+## [BUS-65](https://linear.app/busrakalay/issue/BUS-65) · Çevrimdışıyken yeniden davet
+
+`20261227182648_bus_65_membership.sql` ile her yeni üyeliğe ayrı bir kimlik verilir. İki erişim kontrolü arasında ebeveyn kaldırılıp yeniden davet edilirse eski üyeliğin kuyruğu yeni yetkiyle gönderilmez. [Üyelik ve yazma kuralları](supabase/README.md#yazma-işlemleri-ve-üyelik).
+
+- [x] İkinci profilde ortak değer 45 dk / sürüm 19 iken baba çevrimdışı 60 dk kuyruğa aldı ve uygulamayı kapattı.
+- [x] Baba cihazı kapalıyken erişim kaldırıldı, yeni davet gönderildi ve kabul edildi. Uygulama yeniden açılınca iki cihazda da 45 dk / sürüm 19 korundu. Bekleyen işlem kalmadı.
 
 ## Yapılacaklar
 
