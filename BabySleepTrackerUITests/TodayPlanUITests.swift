@@ -853,7 +853,12 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     private func waitForWakeEditorDismissal(_ app: XCUIApplication, saved: Bool = false, updateScreenshot: String? = nil) {
-        waitForDismissal(app.navigationBars["Edit Morning Wake"])
+        let editor = app.navigationBars["Edit Morning Wake"]
+        guard !editor.exists || editor.waitForNonExistence(timeout: saved ? 15 : 5) else {
+            captureMorningWake("editor-not-dismissed", app: app)
+            XCTFail("Morning wake editor remained open after \(saved ? "save" : "cancel").\n\(app.debugDescription)")
+            return
+        }
         if saved {
             dismissSavedPlanUpdate(in: app) {
                 guard let updateScreenshot else { return }
@@ -884,7 +889,8 @@ final class TodayPlanUITests: XCTestCase {
                 captureMorningWake(updateScreenshot, app: app)
             }
         }
-        XCTAssertTrue(app.navigationBars["Day detail"].buttons["Done"].isHittable)
+        let done = app.navigationBars["Day detail"].buttons["Done"]
+        XCTAssertTrue(done.isHittable || done.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
     private func assertCorrectedDayAndPlan(_ dayLabel: String, linked: Bool, app: XCUIApplication) {

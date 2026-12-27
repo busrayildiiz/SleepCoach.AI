@@ -60,8 +60,8 @@ jobs:
     needs: classify
     if: needs.classify.outputs.full == 'true'
     strategy:
-      # Stop pending and running siblings when the current PR can no longer pass.
-      fail-fast: ${{ github.event_name == 'pull_request' }}
+      # Preserve completed work on a runner failure. New PR commits still supersede the run.
+      fail-fast: false
       matrix:
         simulator: [compact, standard]
         shard: [review, navigation, plan, remaining]

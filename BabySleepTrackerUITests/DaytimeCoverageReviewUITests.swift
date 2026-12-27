@@ -130,7 +130,14 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertFalse(frame.isEmpty)
         XCTAssertTrue(app.windows.firstMatch.frame.contains(frame))
         XCTAssertEqual(button.isEnabled, enabled)
-        if enabled { XCTAssertTrue(button.isHittable) }
+        // The review can be visible before hit testing resumes after a saved wake.
+        if enabled && !button.isHittable {
+            guard button.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+                captureReview("footer-unreachable")
+                XCTFail("Footer button remained unreachable: \(button)\n\(app.debugDescription)")
+                return
+            }
+        }
     }
 
     private func openFromToday(_ app: XCUIApplication) {

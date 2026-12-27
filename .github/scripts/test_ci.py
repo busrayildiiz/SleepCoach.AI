@@ -51,11 +51,11 @@ class RunnerQueueTests(unittest.TestCase):
             self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' || "
                           "(github.event_name == 'push' && github.ref == 'refs/heads/main') }}", policy)
 
-    def test_full_matrix_can_run_in_parallel_and_only_prs_fail_fast(self):
+    def test_full_matrix_keeps_sibling_results_when_a_group_fails(self):
         ci = (REPO / '.github/workflows/ios-ci.yml').read_text()
         matrix = ci.split('  full-validation:', 1)[1].split('  merge-validation:', 1)[0]
         self.assertNotIn('max-parallel: 1', matrix)
-        self.assertIn("fail-fast: ${{ github.event_name == 'pull_request' }}", matrix)
+        self.assertIn('fail-fast: false', matrix)
         self.assertIn('simulator: [compact, standard]', matrix)
 
 
@@ -156,6 +156,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
             build = json.loads(recorded.read_text())
             self.assertIn('build-for-testing', build)
+            self.assertIn('-quiet', build)
             self.assertEqual(build[build.index('--timeout-seconds') + 1], '900')
             result = subprocess.run(['bash', '-eu', '-c', textwrap.dedent(startup.split('        run: |\n', 1)[1])],
                                     cwd=REPO, env=env, capture_output=True, text=True)
@@ -200,6 +201,7 @@ class WorkflowTests(unittest.TestCase):
                     arguments = json.loads(recorded.read_text())
                     action = 'test-without-building' if device == 'compact' else 'test'
                     self.assertEqual(arguments[arguments.index('xcodebuild') + 1], action)
+                    self.assertNotIn('-quiet', arguments)
                     filters = [a for a in arguments if a.startswith(('-only-testing:', '-skip-testing:'))]
                     self.assertEqual(filters, shards.filters(shard))
                     self.assertEqual(arguments[arguments.index('-enableCodeCoverage') + 1], 'YES')

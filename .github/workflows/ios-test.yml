@@ -103,7 +103,7 @@ jobs:
           # The Intel cold build previously consumed almost the entire launch check.
           exec python3 .github/scripts/ios-validation.py run --phase prebuild \
             --timeout-seconds 900 --grace-seconds 20 -- \
-            xcodebuild build-for-testing -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+            xcodebuild build-for-testing -quiet -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
             -configuration Debug -sdk iphonesimulator \
             -parallel-testing-enabled NO \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
