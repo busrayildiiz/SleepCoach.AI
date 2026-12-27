@@ -49,26 +49,28 @@ struct DaytimeCoverageReviewView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if let inspection = model.inspection {
-                    reviewHeader(inspection)
-                    if let morning = inspection.morning, let following = inspection.following {
-                        reviewWindow(morning, following: following, day: inspection.day)
-                        napSection(inspection)
+        // Keep the footer outside the scroll view's hit region when a wake edit
+        // replaces the save action with the reopen action.
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let inspection = model.inspection {
+                        reviewHeader(inspection)
+                        if let morning = inspection.morning, let following = inspection.following {
+                            reviewWindow(morning, following: following, day: inspection.day)
+                            napSection(inspection)
+                        }
+                        if inspection.blocker == nil, let review = model.review {
+                            answerSection(review, status: inspection.status)
+                        }
+                    } else {
+                        dateSelection
                     }
-                    if inspection.blocker == nil, let review = model.review {
-                        answerSection(review, status: inspection.status)
-                    }
-                } else {
-                    dateSelection
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-        }
-        .accessibilityIdentifier("daytimeReview.scroll")
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            .accessibilityIdentifier("daytimeReview.scroll")
             if let inspection = model.inspection { reviewFooter(inspection) }
         }
         .foregroundStyle(RecordingColor.ink)
