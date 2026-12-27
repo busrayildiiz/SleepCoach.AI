@@ -138,8 +138,13 @@ struct DevelopmentVault {
         let server: Int
     }
 
-    enum Status: Equatable {
-        case empty, queued(minutes: Int), confirmed(revision: Int, minutes: Int = 30)
+    struct Confirmation: Equatable, Sendable {
+        let revision: Int
+        let minutes: Int
+    }
+
+    enum Status: Equatable, Sendable {
+        case empty, queued(minutes: Int, previous: Confirmation? = nil), confirmed(revision: Int, minutes: Int = 30)
         case review(Review), conflict
     }
 
@@ -214,7 +219,12 @@ struct DevelopmentVault {
         let version = replica.serverVersions[Self.record]
         if replica.pendingCount > 0 {
             guard let local = Self.minutes(replica.records[Self.record]) else { return .conflict }
-            if replica.conflicts.isEmpty { return .queued(minutes: local) }
+            if replica.conflicts.isEmpty {
+                let previous = version.flatMap { version in
+                    Self.minutes(version.value).map { Confirmation(revision: version.revision, minutes: $0) }
+                }
+                return .queued(minutes: local, previous: previous)
+            }
             guard let version, let server = Self.minutes(version.value) else { return .conflict }
             return .review(Review(scope: scope, revision: version.revision, local: local, server: server))
         }
@@ -235,9 +245,14 @@ struct DevelopmentVault {
         return .queued(minutes: 30)
     }
 
-    func repeatFixture(minutes: Int? = nil) throws -> Status {
+    func repeatFixture(minutes: Int? = nil, expectedRevision: Int? = nil) throws -> Status {
         let current = try status()
-        guard case .confirmed(_, let existing) = current else { return current }
+        if case .queued(let pending, _) = current, let minutes, pending != minutes {
+            throw SyncFailure.conflict
+        }
+        guard case .confirmed(let revision, let existing) = current else { return current }
+        // A refresh may have downloaded a different version while the tap waited.
+        if let expectedRevision, expectedRevision != revision { throw SecureStorageFailure.staleOperation }
         let duration = minutes ?? existing
         guard Self.durations.contains(duration) else { throw SyncFailure.invalidChange }
         var replica = try store.offlineReplica(for: scope)
@@ -312,10 +327,28 @@ struct DevelopmentVault {
 actor DevelopmentVaultRunner {
     static let shared = DevelopmentVaultRunner()
     enum Action: Equatable {
-        case inspect, enqueue, repeatFixture, edit(Int), synchronize
+        case inspect, enqueue, edit(Int, revision: Int), synchronize
         case resolve(DevelopmentVault.Review, Replica.Choice)
     }
     private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    // Actors are reentrant at each network await. Hand ownership directly to the
+    // oldest caller before reopening the vault, even after an error or cancellation.
+    func withExclusiveAccess<T>(_ operation: (isolated DevelopmentVaultRunner) async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        if busy {
+            await withCheckedContinuation { waiters.append($0) }
+        } else {
+            busy = true
+        }
+        defer {
+            if waiters.isEmpty { busy = false }
+            else { waiters.removeFirst().resume() }
+        }
+        try Task.checkCancellation()
+        return try await operation(self)
+    }
 
     // Only a successful, account-bound membership response authorizes removal.
     // The runner holds its busy flag across the request and every subsequent disk operation.
@@ -354,9 +387,12 @@ actor DevelopmentVaultRunner {
     // Commit each profile independently. A retry reuses the last good encrypted
     // checkpoint and Replica rejects older revisions and incomplete snapshots.
     func restore(session: SupabaseSession, project: String) async throws -> RestoreSummary {
-        guard !busy else { throw SecureStorageFailure.staleOperation }
-        busy = true
-        defer { busy = false }
+        try await withExclusiveAccess { runner in
+            try await runner.restoreProfiles(session: session, project: project)
+        }
+    }
+
+    private func restoreProfiles(session: SupabaseSession, project: String) async throws -> RestoreSummary {
         guard let account = try await session.savedAccount() else { throw SessionFailure.signedOut }
         let ids = try await reconcile(session: session, account: account, project: project)
         var summary = RestoreSummary()
@@ -385,23 +421,21 @@ actor DevelopmentVaultRunner {
     enum CleanupFailure: Error { case pending, revoked }
 
     func refresh(session: SupabaseSession, project: String, selection: Scope?) async throws -> DevelopmentVault.Status? {
-        guard !busy else { throw SecureStorageFailure.staleOperation }
-        busy = true
-        defer { busy = false }
-        guard let account = try await session.savedAccount() else { return nil }
-        try Task.checkCancellation()
-        return try await execute(.synchronize, account: account, project: project, selection: selection,
-                                 session: session, automatic: true)
+        try await withExclusiveAccess { runner in
+            guard let account = try await session.savedAccount() else { return nil }
+            try Task.checkCancellation()
+            return try await runner.execute(.synchronize, account: account, project: project, selection: selection,
+                                            session: session, automatic: true)
+        }
     }
 
     func run(_ action: Action, session: SupabaseSession, project: String, selection: Scope?) async throws -> DevelopmentVault.Status {
-        guard !busy else { throw SecureStorageFailure.staleOperation }
-        busy = true
-        defer { busy = false }
-        guard let account = try await session.savedAccount() else { throw SessionFailure.signedOut }
-        try Task.checkCancellation()
-        return try await execute(action, account: account, project: project, selection: selection,
-                                 session: session, automatic: false)
+        try await withExclusiveAccess { runner in
+            guard let account = try await session.savedAccount() else { throw SessionFailure.signedOut }
+            try Task.checkCancellation()
+            return try await runner.execute(action, account: account, project: project, selection: selection,
+                                            session: session, automatic: false)
+        }
     }
 
     private func execute(_ action: Action, account: UUID, project: String, selection: Scope?,
@@ -416,8 +450,8 @@ actor DevelopmentVaultRunner {
             switch action {
             case .inspect: return try current.status()
             case .enqueue: return try current.enqueue()
-            case .repeatFixture: return try current.repeatFixture()
-            case .edit(let minutes): return try current.repeatFixture(minutes: minutes)
+            case .edit(let minutes, let revision):
+                return try current.repeatFixture(minutes: minutes, expectedRevision: revision)
             case .resolve(let review, let choice):
                 return try await current.resolve(review, keeping: choice, using: session)
             case .synchronize:
@@ -451,7 +485,21 @@ extension DevelopmentVault {
 /// failures while active, even if the system never reports another path change.
 @MainActor
 final class VaultAutoSync {
-    enum Event: Equatable { case empty, waiting(seconds: UInt64), confirmed(revision: Int, minutes: Int = 30), review(DevelopmentVault.Review), conflict, denied, revoked, cleanupPending, failed, signedOut }
+    enum Event: Equatable {
+        case empty, waiting(seconds: UInt64), confirmed(revision: Int, minutes: Int = 30)
+        case review(DevelopmentVault.Review), conflict, denied, revoked, cleanupPending, failed, signedOut
+
+        func vaultStatus(preserving previous: DevelopmentVault.Status?) -> DevelopmentVault.Status? {
+            switch self {
+            case .confirmed(let revision, let minutes): return .confirmed(revision: revision, minutes: minutes)
+            case .review(let review): return .review(review)
+            case .empty: return .empty
+            case .conflict: return .conflict
+            case .waiting: return previous
+            case .signedOut, .denied, .revoked, .cleanupPending, .failed: return nil
+            }
+        }
+    }
     typealias Attempt = @MainActor () async throws -> DevelopmentVault.Status?
     private let attempt: Attempt
     private let report: @MainActor (Event) -> Void

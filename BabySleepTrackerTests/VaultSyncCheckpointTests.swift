@@ -484,6 +484,117 @@ extension VaultSyncCheckpointTests {
                                             root: directory, testKeys: SyntheticKeys()).status(), .empty)
     }
 
+    func testFirstEditWaitsForRefreshThenQueuesOnce() async throws {
+        let runner = DevelopmentVaultRunner()
+        let server = SyntheticTransport()
+        await server.connect()
+        let project = "abcdefghijklmnopqrst"
+        let vault = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        _ = try vault.enqueue()
+        let started = expectation(description: "Refresh owns the vault")
+        let gate = AsyncStream<Void>.makeStream()
+        let refresh = Task {
+            try await runner.withExclusiveAccess { _ in
+                started.fulfill()
+                for await _ in gate.stream { break }
+                return try await vault.synchronize(using: server)
+            }
+        }
+        await fulfillment(of: [started], timeout: 3)
+        // Hand off on the runner's actor so the edit arrives before refresh can release it.
+        func edit(on owner: isolated DevelopmentVaultRunner) async throws -> DevelopmentVault.Status {
+            gate.continuation.finish()
+            return try await owner.withExclusiveAccess { _ in
+                try vault.repeatFixture(minutes: 60, expectedRevision: 1)
+            }
+        }
+        let queued = try await edit(on: runner)
+        let confirmed = try await refresh.value
+        XCTAssertEqual(confirmed, .confirmed(revision: 1))
+        XCTAssertEqual(queued, .queued(minutes: 60, previous: .init(revision: 1, minutes: 30)))
+        let reopened = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        XCTAssertEqual(try reopened.status(), queued)
+        let result = try await reopened.synchronize(using: server)
+        XCTAssertEqual(result, .confirmed(revision: 2, minutes: 60))
+    }
+
+    func testCancelledEditNeverRunsAfterRefresh() async throws {
+        let runner = DevelopmentVaultRunner()
+        let vault = try DevelopmentVault(account: scope.account, project: "abcdefghijklmnopqrst",
+                                         root: directory, testKeys: keys)
+        let started = expectation(description: "Refresh owns the vault")
+        let editing = expectation(description: "User requests a write")
+        let gate = AsyncStream<Void>.makeStream()
+        let refresh = Task {
+            try await runner.withExclusiveAccess { _ in
+                started.fulfill()
+                for await _ in gate.stream { break }
+                throw SyncFailure.unavailable
+            }
+        }
+        await fulfillment(of: [started], timeout: 3)
+        func enqueue(on owner: isolated DevelopmentVaultRunner) async throws {
+            editing.fulfill()
+            try await owner.withExclusiveAccess { _ in _ = try vault.enqueue() }
+        }
+        let edit = Task { try await enqueue(on: runner) }
+        await fulfillment(of: [editing], timeout: 3)
+        edit.cancel()
+        gate.continuation.finish()
+        do { try await refresh.value; XCTFail() } catch SyncFailure.unavailable {}
+        do { try await edit.value; XCTFail() } catch is CancellationError {}
+        let next = try await runner.withExclusiveAccess { _ in try vault.status() }
+        XCTAssertEqual(next, .empty)
+    }
+
+    func testRetryKeepsBothDurationsUntilConfirmationOrLossOfAccess() {
+        let queued = DevelopmentVault.Status.queued(minutes: 60, previous: .init(revision: 15, minutes: 30))
+        let retry = VaultAutoSync.Event.waiting(seconds: 2)
+        XCTAssertEqual(retry.vaultStatus(preserving: queued), queued)
+        let ack = VaultAutoSync.Event.confirmed(revision: 16, minutes: 60)
+        XCTAssertEqual(ack.vaultStatus(preserving: queued), .confirmed(revision: 16, minutes: 60))
+        for event in [VaultAutoSync.Event.revoked, .signedOut, .denied, .cleanupPending] {
+            XCTAssertNil(event.vaultStatus(preserving: queued))
+        }
+    }
+
+    func testWaitingEditCannotOverwriteAnUnseenServerRevision() async throws {
+        let server = SyntheticTransport()
+        await server.connect()
+        let project = "abcdefghijklmnopqrst"
+        let vault = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        _ = try vault.enqueue()
+        _ = try await vault.synchronize(using: server)
+        let other = try DevelopmentVault(account: UUID(), project: project, root: directory, testKeys: SyntheticKeys())
+        _ = try await other.synchronize(using: server)
+        _ = try other.repeatFixture(minutes: 45)
+        _ = try await other.synchronize(using: server)
+        _ = try await vault.synchronize(using: server)
+        XCTAssertThrowsError(try vault.repeatFixture(minutes: 60, expectedRevision: 1)) { error in
+            XCTAssertEqual(error as? SecureStorageFailure, .staleOperation)
+        }
+        XCTAssertEqual(try vault.status(), .confirmed(revision: 2, minutes: 45))
+    }
+
+    func testChangingTheSelectionDoesNotSilentlyReuseADifferentPendingDuration() async throws {
+        let project = "abcdefghijklmnopqrst"
+        let server = SyntheticTransport()
+        await server.connect()
+        let vault = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        _ = try vault.enqueue()
+        _ = try await vault.synchronize(using: server)
+        for _ in 0..<3 { _ = try vault.repeatFixture(minutes: 60) }
+        XCTAssertThrowsError(try vault.repeatFixture(minutes: 45)) { error in
+            XCTAssertEqual(error as? SyncFailure, .conflict)
+        }
+        let reopened = try DevelopmentVault(account: scope.account, project: project, root: directory, testKeys: keys)
+        XCTAssertEqual(try reopened.status(), .queued(minutes: 60, previous: .init(revision: 1, minutes: 30)))
+        let accepted = try await reopened.synchronize(using: server)
+        XCTAssertEqual(accepted, .confirmed(revision: 2, minutes: 60))
+        let writes = await server.requests
+        XCTAssertEqual(writes, 2)
+    }
+
     func testDevelopmentVaultRetriesOfflineOnlyAndKeepsQueuedRecord() async throws {
         let vault = try DevelopmentVault(account: scope.account, project: "abcdefghijklmnopqrst",
                                          root: directory, testKeys: keys)
@@ -582,8 +693,8 @@ extension VaultSyncCheckpointTests {
         _ = try mother.enqueue()
         _ = try await mother.synchronize(using: server)
         _ = try await father.synchronize(using: server)
-        XCTAssertEqual(try mother.repeatFixture(minutes: 45), .queued(minutes: 45))
-        XCTAssertEqual(try father.repeatFixture(minutes: 60), .queued(minutes: 60))
+        XCTAssertEqual(try mother.repeatFixture(minutes: 45), .queued(minutes: 45, previous: .init(revision: 1, minutes: 30)))
+        XCTAssertEqual(try father.repeatFixture(minutes: 60), .queued(minutes: 60, previous: .init(revision: 1, minutes: 30)))
         let first = try await mother.synchronize(using: server)
         XCTAssertEqual(first, .confirmed(revision: 2, minutes: 45))
         let second = try await father.synchronize(using: server)
@@ -606,7 +717,7 @@ extension VaultSyncCheckpointTests {
     func testChoosingLocalRebasesAndOtherDeviceDownloadsDuration() async throws {
         let (mother, father, server, review) = try await conflictingDevices()
         let result = try await father.resolve(review, keeping: .local, using: server)
-        XCTAssertEqual(result, .queued(minutes: 60))
+        XCTAssertEqual(result, .queued(minutes: 60, previous: .init(revision: 2, minutes: 45)))
         let sent = try await father.synchronize(using: server)
         let received = try await mother.synchronize(using: server)
         XCTAssertEqual(sent, .confirmed(revision: 3, minutes: 60))
@@ -653,7 +764,7 @@ extension VaultSyncCheckpointTests {
         _ = try second.repeatFixture(minutes: 45)
         let reopened = try DevelopmentVault(account: scope.account, project: project, profile: .sharing,
                                             root: directory, testKeys: sharedKeys)
-        XCTAssertEqual(try reopened.status(), .queued(minutes: 45))
+        XCTAssertEqual(try reopened.status(), .queued(minutes: 45, previous: .init(revision: 1, minutes: 30)))
         XCTAssertEqual(try original.status(), .queued(minutes: 30))
     }
 
@@ -694,7 +805,7 @@ extension VaultSyncCheckpointTests {
                 ticks += 1
                 if ticks > 2 { throw CancellationError() }
                 let queued = try ticks == 1 ? mother.enqueue() : mother.repeatFixture()
-                XCTAssertEqual(queued, .queued(minutes: 30))
+                XCTAssertEqual(queued, .queued(minutes: 30, previous: ticks == 1 ? nil : .init(revision: 1, minutes: 30)))
                 _ = try await mother.synchronize(using: server)
             })
         auto.setActive(true)
@@ -808,8 +919,8 @@ extension VaultSyncCheckpointTests {
         XCTAssertEqual(try reopened.status(), .confirmed(revision: 1))
         let clean = try await reopened.synchronize(using: server)
         XCTAssertEqual(clean, .confirmed(revision: 1))
-        XCTAssertEqual(try reopened.repeatFixture(), .queued(minutes: 30))
-        XCTAssertEqual(try reopened.repeatFixture(), .queued(minutes: 30))
+        XCTAssertEqual(try reopened.repeatFixture(), .queued(minutes: 30, previous: .init(revision: 1, minutes: 30)))
+        XCTAssertEqual(try reopened.repeatFixture(), .queued(minutes: 30, previous: .init(revision: 1, minutes: 30)))
         let result = try await reopened.synchronize(using: server)
         XCTAssertEqual(result, .confirmed(revision: 2))
         let applied = await server.appliedIDs
@@ -890,7 +1001,7 @@ extension VaultSyncCheckpointTests {
         XCTAssertEqual(try vault.enqueue(), .queued(minutes: 30))
         let initial = try await vault.synchronize(using: server)
         XCTAssertEqual(initial, .confirmed(revision: 1))
-        XCTAssertEqual(try vault.repeatFixture(), .queued(minutes: 30))
+        XCTAssertEqual(try vault.repeatFixture(), .queued(minutes: 30, previous: .init(revision: 1, minutes: 30)))
         let done = expectation(description: "Repeated fixture confirmed")
         var events: [VaultAutoSync.Event] = []
         let auto = VaultAutoSync(attempt: { try await vault.synchronize(using: server) },
@@ -921,7 +1032,7 @@ extension VaultSyncCheckpointTests {
         sleep: { _ in await Task.yield() })
         auto.setActive(true)
         auto.pathChanged(connected: false)
-        XCTAssertEqual(try vault.repeatFixture(), .queued(minutes: 30))
+        XCTAssertEqual(try vault.repeatFixture(), .queued(minutes: 30, previous: .init(revision: 1, minutes: 30)))
         auto.request()
         await fulfillment(of: [done], timeout: 2)
         XCTAssertEqual(attempts, 2)

@@ -887,11 +887,13 @@ private struct SupabaseTestSection: View {
 final class DevelopmentSyncModel: ObservableObject {
     static let shared = DevelopmentSyncModel()
     @Published private(set) var event: VaultAutoSync.Event?
+    @Published private(set) var vaultStatus: DevelopmentVault.Status?
     @Published private(set) var selection: Scope?
 
     func chooseProfile(_ scope: Scope) {
         sync.cancel()
         selection = scope
+        vaultStatus = nil
         checkQueue()
     }
     let session: SupabaseSession?
@@ -916,11 +918,13 @@ final class DevelopmentSyncModel: ObservableObject {
         }
         return try await DevelopmentVaultRunner.shared.refresh(session: session, project: self.project, selection: self.selection)
     }, report: { [weak self] event in
-        if event == .signedOut { self?.selection = nil }
+        guard let self else { return }
+        if event == .signedOut { self.selection = nil }
         if event == .signedOut || event == .revoked || event == .cleanupPending {
-            self?.restored = nil
+            self.restored = nil
         }
-        if self?.event != event { self?.event = event }
+        self.vaultStatus = event.vaultStatus(preserving: self.vaultStatus)
+        if self.event != event { self.event = event }
     }, pollSeconds: 15)
 
     private init() {
@@ -955,6 +959,7 @@ final class DevelopmentSyncModel: ObservableObject {
 
     func accessChanged(_ failure: DevelopmentVaultRunner.CleanupFailure) {
         restored = nil
+        vaultStatus = nil
         sync.cancel()
         switch failure {
         case .revoked: event = .revoked
@@ -964,8 +969,17 @@ final class DevelopmentSyncModel: ObservableObject {
         }
     }
 
-    func showReview(_ review: DevelopmentVault.Review) {
-        event = .review(review)
+    func record(_ status: DevelopmentVault.Status, after command: DevelopmentVaultRunner.Action) {
+        vaultStatus = status
+        if case .review(let review) = status {
+            event = .review(review)
+        } else if case .resolve = command {
+            checkQueue()
+        } else if case .queued = status, command != .inspect {
+            checkQueue()
+        } else if command == .synchronize || event == .failed {
+            event = nil
+        }
     }
 
     func checkQueue() {
@@ -975,6 +989,7 @@ final class DevelopmentSyncModel: ObservableObject {
 
     func reset() {
         restored = nil
+        vaultStatus = nil
         sync.cancel()
         selection = nil
         event = nil
@@ -1125,7 +1140,7 @@ private struct PersistentSessionSection: View {
     @State private var account = DevelopmentCheck.Account.mother
     @State private var password = ""
     @State private var showFamily = false
-    @State private var minutes = 45
+    @State private var selectedMinutes: Int?
     @State private var saved = false
     @State private var busy = false
     @State private var message = ""
@@ -1150,8 +1165,8 @@ private struct PersistentSessionSection: View {
                         .font(.headline)
                     Text("Uygulama ön plandayken bekleyen kayıt gönderilir. Diğer ebeveynin değişiklikleri 15 saniyede bir kontrol edilir.")
                         .font(.footnote)
-                    if let event = automatic.event {
-                        Text(automaticResult(event))
+                    if let event = automatic.event, let result = automaticResult(event) {
+                        Text(result)
                             .font(.footnote.weight(.semibold))
                             .accessibilityIdentifier("supabase.automaticResult")
                     }
@@ -1174,7 +1189,7 @@ private struct PersistentSessionSection: View {
                     Button("Oturumu bu cihazda aç") { run(.login) }
                         .disabled(password.isEmpty)
                 }
-                if busy { ProgressView() }
+                if busy { ProgressView("İşlem sürüyor…") }
                 if !message.isEmpty { Text(message).font(.footnote) }
             }
             .disabled(busy)
@@ -1187,13 +1202,14 @@ private struct PersistentSessionSection: View {
                 }
             }
         }
+        .onChange(of: automatic.selection) { _ in selectedMinutes = nil }
         .onChange(of: automatic.event) { event in
             guard let event else { return }
             if case .waiting = event { return }
             if event == .signedOut {
                 saved = false
                 showFamily = false
-                message = automaticResult(event)
+                message = automaticResult(event) ?? ""
             } else {
                 message = ""
             }
@@ -1215,36 +1231,73 @@ private struct PersistentSessionSection: View {
     @ViewBuilder
     private var vaultControls: some View {
         Button("Kasa durumunu göster") { run(.vault(.inspect)) }
-        if case .review(let review)? = automatic.event {
+        switch automatic.vaultStatus {
+        case .review(let review):
+            Text("Süreler farklı. Bu cihazda \(review.local) dk, sunucuda \(review.server) dk (sürüm \(review.revision)). Hangi süre korunsun?")
+                .font(.footnote.weight(.semibold))
             Button("Sunucudaki \(review.server) dakikayı koru") {
                 run(.vault(.resolve(review, .server)))
             }
             Button("Bu cihazdaki \(review.local) dakikayı gönder") {
                 run(.vault(.resolve(review, .local)))
             }
-        } else {
-            Button("30 dk uykuyu kuyruğa ekle") { run(.vault(.enqueue)) }
-            Button("Aynı kaydı tekrar kuyruğa al") { run(.vault(.repeatFixture)) }
-            Picker("Test uykusu", selection: $minutes) {
+        case .empty:
+            Button("İlk test uykusunu oluştur (30 dk)") { run(.vault(.enqueue)) }
+        case .confirmed(let revision, let duration):
+            durationControls(.init(revision: revision, minutes: duration), pending: nil)
+        case .queued(let duration, let previous):
+            durationControls(previous, pending: duration)
+        case .conflict:
+            Text("Test kaydı farklı veya silinmiş. Üzerine yazılmadı.")
+        case nil:
+            EmptyView()
+        }
+        Button("Test kaydını eşitle") { run(.vault(.synchronize)) }
+    }
+
+    @ViewBuilder
+    private func durationControls(_ confirmed: DevelopmentVault.Confirmation?, pending: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let confirmed {
+                Text("Son eşitlenen · \(confirmed.minutes) dk · Sürüm \(confirmed.revision)")
+            } else {
+                Text("Henüz eşitlenmedi.")
+            }
+            if let pending {
+                Text("Gönderilmeyi bekliyor · \(pending) dk").bold()
+            } else {
+                Text("Bekleyen işlem yok.")
+            }
+        }
+        .font(.footnote)
+        if let confirmed {
+            let minutes = selectedMinutes ?? pending ?? confirmed.minutes
+            Text("Seçilen süre · \(minutes) dk").font(.subheadline.weight(.semibold))
+            Picker("Seçilen süre", selection: Binding(get: { minutes }, set: { selectedMinutes = $0 })) {
                 ForEach(DevelopmentVault.durations, id: \.self) { value in
                     Text("\(value) dk").tag(value)
                 }
             }
             .pickerStyle(.segmented)
-            Button("Süreyi \(minutes) dk olarak kuyruğa al") { run(.vault(.edit(minutes))) }
+            if let pending, pending != minutes {
+                Text("Önce kuyruktaki \(pending) dk eşitlensin. Ardından yeni süreyi ekleyebilirsin.")
+                    .font(.footnote)
+            } else {
+                Button(pending == nil && minutes == confirmed.minutes
+                       ? "Aynı süreyi tekrar kuyruğa al (\(minutes) dk)"
+                       : "Süreyi \(minutes) dk olarak kuyruğa al") {
+                    run(.vault(.edit(minutes, revision: confirmed.revision)))
+                }
+            }
         }
-        Button("Test kaydını eşitle") { run(.vault(.synchronize)) }
     }
 
-    private func automaticResult(_ event: VaultAutoSync.Event) -> String {
+    private func automaticResult(_ event: VaultAutoSync.Event) -> String? {
         switch event {
         case .empty: return "Sunucuda örnek uyku yok."
-        case .confirmed(let revision, let duration):
-            return "Otomatik eşitleme tamamlandı · Sürüm \(revision) · \(duration) dk"
-        case .review(let review):
-            return "Süreler farklı. Bu cihazda \(review.local) dk, sunucuda \(review.server) dk (sürüm \(review.revision)). Hangi süre korunsun?"
+        case .confirmed: return "Otomatik eşitleme tamamlandı."
+        case .review, .conflict: return nil
         case .waiting(let seconds): return "Eşitleme bekliyor · \(seconds) saniye sonra yeniden denenecek."
-        case .conflict: return "Sunucudaki farklı kaydın üzerine yazılmadı."
         case .revoked: return "Bu profile erişim yok. Yerel test kasası ve bekleyen işlemler temizlendi."
         case .cleanupPending: return "Kasa kilitlendi. Temizlik yeniden denenecek."
         case .denied: return "Erişim reddedildi. Otomatik eşitleme durdu."
@@ -1260,6 +1313,7 @@ private struct PersistentSessionSection: View {
 
     private func run(_ action: Action) {
         guard !busy, let session = automatic.session else { return }
+        let selection = automatic.selection
         let secret = password
         password = ""
         busy = true
@@ -1269,31 +1323,21 @@ private struct PersistentSessionSection: View {
             do {
                 switch action {
                 case .vault(let command):
-                    let project = automatic.project
                     let status = try await DevelopmentVaultRunner.shared.run(
-                        command, session: session, project: project, selection: automatic.selection)
+                        command, session: session, project: automatic.project, selection: selection)
                     try Task.checkCancellation()
-                    if case .resolve = command {
-                        automatic.checkQueue()
-                    } else if command == .synchronize, case .review? = automatic.event {
-                        automatic.checkQueue()
-                    } else if case .queued = status, command != .inspect {
-                        automatic.checkQueue()
-                    }
-                    switch status {
-                    case .empty: message = "Bu profilde örnek uyku yok."
-                    case .queued(let duration): message = "\(duration) dakika · Gönderilmeyi bekliyor."
-                    case .review(let review): automatic.showReview(review)
-                    case .confirmed(let revision, let duration):
-                        if command == .enqueue {
-                            message = "Sürüm \(revision) zaten kasada. Yeni test için “Aynı kaydı tekrar kuyruğa al” seçeneğini kullan."
-                        } else {
-                            message = "\(duration) dakika · Kasadaki sürüm \(revision) · Bekleyen işlem yok."
-                        }
-                    case .conflict: message = "Test kaydı farklı veya silinmiş. Üzerine yazılmadı."
-                    }
+                    guard selection == automatic.selection else { return }
+                    automatic.record(status, after: command)
+                    if case .edit = command { selectedMinutes = nil }
                 case .restoreProfiles:
                     try await automatic.restoreProfiles()
+                    if let scope = automatic.selection {
+                        let status = try await DevelopmentVaultRunner.shared.run(
+                            .inspect, session: session, project: automatic.project, selection: scope)
+                        try Task.checkCancellation()
+                        guard scope == automatic.selection else { return }
+                        automatic.record(status, after: .inspect)
+                    }
                     message = "Test kasaları kontrol edildi."
                 case .login:
                     automatic.reset()
@@ -1317,10 +1361,20 @@ private struct PersistentSessionSection: View {
                 message = "Oturum sona erdi. Tekrar giriş yap."
             } catch SessionFailure.storage {
                 message = "Keychain işlemi tamamlanamadı."
+            } catch SecureStorageFailure.staleOperation {
+                message = "Kasa güncellendi. İşlem uygulanmadı. Son süreyi kontrol edip tekrar dene."
+            } catch is SecureStorageFailure {
+                message = "Şifreli kasaya erişilemedi. Kasa durumunu kontrol et."
+            } catch SyncFailure.conflict {
+                message = "Yeni süre eklenmedi. Önce bekleyen işlemi kontrol et."
+            } catch SyncFailure.wrongScope {
+                message = "Hesap veya profil değişti. Test profilini tekrar seç."
             } catch SyncFailure.forbidden {
                 message = "Giriş veya erişim reddedildi."
-            } catch {
+            } catch SyncFailure.unavailable {
                 message = "İşlem tamamlanamadı. Bağlantıyı kontrol et."
+            } catch {
+                message = "İşlem tamamlanamadı. Kasa durumunu kontrol et."
             }
             guard !Task.isCancelled else { message = ""; return }
             await restore(session)
