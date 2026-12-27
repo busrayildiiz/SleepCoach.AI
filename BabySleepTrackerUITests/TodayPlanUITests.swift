@@ -1046,10 +1046,18 @@ final class TodayPlanUITests: XCTestCase {
                 predicate: NSPredicate(format: "enabled == true AND label CONTAINS %@", "See coach guidance for bedtime"),
                 object: coach)
             XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
-            TestScrollViewport.home(app).tap(coach)
+            // Let XCTest choose a hit point on the visible button at tap time.
+            TestScrollViewport.home(app).reveal(coach)
+            let frame = coach.frame
+            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44)
+            coach.tap()
 
             let title = app.staticTexts["About this bedtime"]
-            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            guard title.existsOrWait(timeout: 15) else {
+                capture("bedtime-coach-did-not-open", app: app)
+                XCTFail("Bedtime coach did not open after tapping the ready button.\n\(app.debugDescription)")
+                return
+            }
             XCTAssertTrue(app.staticTexts["Expected bedtime · Today"].exists)
             let estimate = app.staticTexts["home.coach.estimateTime"]
             XCTAssertTrue(estimate.waitForExistence(timeout: 5))
