@@ -606,11 +606,11 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(confirmation.isEnabled && switchControl.isEnabled,
                       failureDetails("The confirmation switch was disabled."))
         XCTAssertEqual(confirmation.value as? String, "0", failureDetails("A reopened editor must start unconfirmed."))
-        // Let XCTest resolve the control's current hit point after scrolling.
-        switchControl.tap()
-        let confirmed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: confirmation)
-        XCTAssertEqual(XCTWaiter.wait(for: [confirmed], timeout: 5), .completed,
-                       failureDetails("The confirmation switch did not turn on."))
+        let viewport = CGRect(x: screen.minX, y: contentTop, width: screen.width, height: screen.maxY - contentTop)
+        guard setVisibleSwitch(confirmation, to: true, in: viewport) else {
+            XCTFail(failureDetails("The confirmation switch did not turn on."))
+            return
+        }
 
         for _ in 0..<4 where !save.isHittable { app.swipeUp() }
         let saveEnabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)

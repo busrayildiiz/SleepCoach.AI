@@ -363,25 +363,12 @@ final class RecordingNavigationTests: XCTestCase {
         }
         XCTAssertEqual(initialValue, enabled ? "0" : "1",
                        "The test must exercise a real Still Sleeping transition.")
-        // SwiftUI exposes the label and switch as one wide accessibility frame.
-        // Tap the trailing switch thumb rather than the row center at AX XXXL.
-        let frame = toggle.frame
-        let tapPoint = CGPoint(x: frame.maxX - 20, y: frame.midY)
-        guard toggle.isHittable, !frame.isEmpty, viewport.contains(frame),
-              frame.contains(tapPoint), viewport.contains(tapPoint) else {
-            recordingDiagnostics("ongoing-tap-obscured", element: toggle, app: app)
-            XCTFail("The full Still Sleeping switch and trailing tap point must be outside the fixed Save area.")
+        guard toggle.isHittable, !toggle.frame.isEmpty, viewport.contains(toggle.frame),
+              setVisibleSwitch(toggle, to: enabled, in: viewport) else {
+            recordingDiagnostics("ongoing-value-failure", element: toggle, app: app)
+            XCTFail("Still Sleeping did not reach the requested value outside the fixed Save area.")
             return
         }
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -20, dy: 0)).tap()
-        let changed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", enabled ? "1" : "0"), object: toggle
-        )
-        let result = XCTWaiter.wait(for: [changed], timeout: 5)
-        if result != .completed { recordingDiagnostics("ongoing-value-failure", element: toggle, app: app) }
-        XCTAssertEqual(result, .completed,
-                       "Still Sleeping did not reach the requested value.")
         let endUpdated = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == %@", NSNumber(value: !enabled)),
             object: app.buttons["recording.end.edit"]

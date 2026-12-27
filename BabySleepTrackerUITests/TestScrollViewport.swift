@@ -101,6 +101,32 @@ struct TestScrollViewport {
     }
 }
 
+/// SwiftUI exposes both a labelled row and a smaller native switch.
+/// A scroll can consume the first tap. Never tap again after a state change.
+@MainActor
+func setVisibleSwitch(_ row: XCUIElement, to enabled: Bool, in viewport: CGRect) -> Bool {
+    let initial = enabled ? "0" : "1"
+    let target = enabled ? "1" : "0"
+
+    for attempt in 0..<2 {
+        let control = row.switches.firstMatch
+        guard control.exists, control.isHittable, control.isEnabled, row.isEnabled,
+              !control.frame.isEmpty, viewport.contains(control.frame) else { return false }
+        let current = row.value as? String
+        if attempt > 0 && current == target { return true }
+        guard current == initial else { return false }
+
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", target), object: row)
+        switch XCTWaiter.wait(for: [changed], timeout: 5) {
+        case .completed: return true
+        case .timedOut where attempt == 0: continue
+        default: return false
+        }
+    }
+    return false
+}
+
 @MainActor
 func dismissSavedPlanUpdate(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line,
                             beforeDismiss: () -> Void = {}) {
