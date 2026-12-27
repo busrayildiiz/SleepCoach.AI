@@ -23,6 +23,7 @@ def load(name):
 classifier = load('classify-ios')
 gate = load('check-merge-gate')
 selection = load('ui-selection')
+shards = load('full-shards')
 REPO = ROOT.parent.parent
 
 
@@ -31,7 +32,7 @@ class RunnerQueueTests(unittest.TestCase):
         workflows = REPO / '.github/workflows'
         for file, runner, suffix in [
             ('ios-test', "${{ inputs.simulator == 'compact' && 'macos-15-intel' || 'macos-15' }}",
-             '${{ inputs.simulator }}'),
+             "${{ inputs.simulator }}-${{ inputs.shard || 'remaining' }}"),
             ('codeql', 'macos-15-intel', 'swift'),
         ]:
             with self.subTest(file=file):
@@ -55,7 +56,7 @@ class RunnerQueueTests(unittest.TestCase):
         matrix = ci.split('  full-validation:', 1)[1].split('  merge-validation:', 1)[0]
         self.assertNotIn('max-parallel: 1', matrix)
         self.assertIn("fail-fast: ${{ github.event_name == 'pull_request' }}", matrix)
-        self.assertIn('simulator: [standard, compact]', matrix)
+        self.assertIn('simulator: [compact, standard]', matrix)
 
 
 class RoutingTests(unittest.TestCase):
@@ -143,7 +144,7 @@ class WorkflowTests(unittest.TestCase):
             recorder.chmod(0o755)
             recorded = temporary / 'command.json'
             env = dict(os.environ, RUNNER_TEMP=tmp, SIMULATOR_UDID='pinned-simulator',
-                       TIER='full', SIMULATOR_CLASS='compact', SUITES='["PrivacyUITests"]', BUILD_TEST_SECONDS='4500',
+                       TIER='full', SHARD='', SIMULATOR_CLASS='compact', SUITES='["PrivacyUITests"]', BUILD_TEST_SECONDS='4500',
                        RECORDED_COMMAND=str(recorded), FAKE_VALIDATION_EXIT='65',
                        PATH=f'{tmp}{os.pathsep}{os.environ["PATH"]}')
             prebuild = step('Build compact test products')
@@ -189,6 +190,50 @@ class WorkflowTests(unittest.TestCase):
                     self.assertNotEqual(arguments[arguments.index('-resultBundlePath') + 1], startup_bundle)
                     self.assertEqual(arguments[arguments.index('-enableCodeCoverage') + 1], 'YES' if tier == 'full' else 'NO')
 
+            env['TIER'] = 'full'
+            for device, shard in itertools.product(['standard', 'compact'], [*shards.GROUPS, 'remaining']):
+                env['SIMULATOR_CLASS'] = device
+                with self.subTest(device=device, shard=shard):
+                    env['SHARD'] = shard
+                    subprocess.run(['bash', '-eu', '-c', textwrap.dedent(validation.split('        run: |\n', 1)[1])],
+                                   cwd=REPO, env=env, check=True)
+                    arguments = json.loads(recorded.read_text())
+                    action = 'test-without-building' if device == 'compact' else 'test'
+                    self.assertEqual(arguments[arguments.index('xcodebuild') + 1], action)
+                    filters = [a for a in arguments if a.startswith(('-only-testing:', '-skip-testing:'))]
+                    self.assertEqual(filters, shards.filters(shard))
+                    self.assertEqual(arguments[arguments.index('-enableCodeCoverage') + 1], 'YES')
+
+    def test_full_matrix_partitions_the_scheme_exactly_once_per_device(self):
+        ci = (REPO / '.github/workflows/ios-ci.yml').read_text()
+        job = ci.split('  full-validation:\n')[1].split('  merge-validation:')[0]
+        self.assertIn('simulator: [compact, standard]', job)
+        self.assertIn('shard: ${{ matrix.shard }}', job)
+        matrix = re.search(r'shard: \[(.*?)\]', job).group(1).split(', ')
+        self.assertCountEqual(matrix, [*shards.GROUPS, 'remaining'])
+        runner = (REPO / '.github/workflows/ios-test.yml').read_text()
+        self.assertIn('SHARD: ${{ inputs.shard }}', runner)
+        self.assertRegex(runner, r'name: ios-.*inputs.simulator.*inputs.shard')
+        with self.assertRaises(ValueError):
+            shards.filters('typo')
+
+        tests = set()
+        for path in (REPO / 'BabySleepTrackerUITests').glob('*.swift'):
+            for method in re.findall(r'func (test\w+)\(', path.read_text()):
+                tests.add(f'BabySleepTrackerUITests/{path.stem}/{method}')
+        tests.update(['BabySleepTrackerTests/UnitTests/testExample', 'BabySleepTrackerUITests/NewSuite/testNew'])
+        counts = dict.fromkeys(tests, 0)
+        for shard in matrix:
+            include, exclude = set(), set()
+            for flag in shards.filters(shard):
+                kind, prefix = flag.split(':')
+                matches = {case for case in tests if case == prefix or case.startswith(prefix + '/')}
+                self.assertTrue(matches, f'Stale filter: {flag}')
+                (include if kind == '-only-testing' else exclude).update(matches)
+            for case in (include or tests) - exclude:
+                counts[case] += 1
+        self.assertEqual({case: n for case, n in counts.items() if n != 1}, {})
+
     def test_runner_budgets_leave_time_for_shutdown_and_evidence(self):
         workflow = (REPO / '.github/workflows/ios-test.yml').read_text()
         expression = (r"\$\{\{ inputs\.tier == 'full' && "
@@ -225,7 +270,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn('full=' + expected, output.read_text().splitlines())
         self.assertNotIn('  focused-ui:', workflow)
         self.assertIn("if: needs.classify.outputs.full == 'false'", workflow)
-        self.assertIn('simulator: [standard, compact]', workflow)
+        self.assertIn('simulator: [compact, standard]', workflow)
         self.assertIn('if: always()\n    needs: [classify, full-validation]', workflow)
 
     def test_checkpoint_is_manual_pinned_and_rechecks_freshness(self):

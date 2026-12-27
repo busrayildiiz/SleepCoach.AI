@@ -60,13 +60,15 @@ jobs:
     needs: classify
     if: needs.classify.outputs.full == 'true'
     strategy:
-      # Stop the sibling when the current PR can no longer pass.
+      # Stop pending and running siblings when the current PR can no longer pass.
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
-        simulator: [standard, compact]
+        simulator: [compact, standard]
+        shard: [review, navigation, plan, remaining]
     uses: ./.github/workflows/ios-test.yml
     with:
       tier: full
+      shard: ${{ matrix.shard }}
       simulator: ${{ matrix.simulator }}
 
   merge-validation:

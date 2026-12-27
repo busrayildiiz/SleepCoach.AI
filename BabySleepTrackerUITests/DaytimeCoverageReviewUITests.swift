@@ -46,9 +46,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
         let scroll = screen.scrollID.map { app.scrollViews[$0] }
         if let scroll {
-            XCTAssertTrue(scroll.waitForExistence(timeout: 5), "Missing \(screen.navigationTitle) scroll view.")
+            XCTAssertTrue(scroll.existsOrWait(timeout: 5), "Missing \(screen.navigationTitle) scroll view.")
             if towardTop {
-                XCTAssertTrue(element.waitForExistence(timeout: 5),
+                XCTAssertTrue(element.existsOrWait(timeout: 5),
                               "The scroll target must exist before scrolling toward the top.")
             }
         }

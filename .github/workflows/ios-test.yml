@@ -9,6 +9,9 @@ on:
       simulator:
         required: true
         type: string
+      shard:
+        default: ''
+        type: string
       checkout_sha:
         default: ''
         type: string
@@ -22,9 +25,9 @@ permissions:
 jobs:
   test:
     runs-on: ${{ inputs.simulator == 'compact' && 'macos-15-intel' || 'macos-15' }}
-    # Share each device queue across PRs, main, releases and UI checkpoints.
+    # Share each device and shard queue across PRs, main, releases and UI checkpoints.
     concurrency:
-      group: sleepcoach-macos-${{ inputs.simulator }}
+      group: sleepcoach-macos-${{ inputs.simulator }}-${{ inputs.shard || 'remaining' }}
       queue: max
     # Compact full also reserves 16 minutes for a cold build and 16 for AX recovery.
     timeout-minutes: ${{ inputs.tier == 'full' && (inputs.simulator == 'compact' && 177 || 100) || 45 }}
@@ -32,6 +35,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       TIER: ${{ inputs.tier }}
       SIMULATOR_CLASS: ${{ inputs.simulator }}
+      SHARD: ${{ inputs.shard }}
       SUITES: ${{ inputs.suites }}
     defaults:
       run:
@@ -46,7 +50,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/CIArtifacts"
           git rev-parse HEAD | tee "$RUNNER_TEMP/CIArtifacts/revision.txt"
-          echo "$TIER / $SIMULATOR_CLASS revision: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "$TIER / $SIMULATOR_CLASS ${SHARD:-all} revision: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           xcodebuild -version | tee "$RUNNER_TEMP/CIArtifacts/toolchain.log"
           xcrun simctl list devices available --json > "$RUNNER_TEMP/CIArtifacts/devices.json"
           python3 - <<'PY'
@@ -150,6 +154,7 @@ jobs:
           # Leave a minute for process shutdown, log flushing, and status reporting.
           BUILD_TEST_SECONDS: ${{ inputs.tier == 'full' && (inputs.simulator == 'compact' && 7200 || 4500) || 2040 }}
         run: |
+          action=test
           selection=()
           coverage=NO
           case "$TIER" in
@@ -158,12 +163,19 @@ jobs:
               python3 .github/scripts/ui-selection.py "$SUITES" > "$RUNNER_TEMP/ui-selection.txt"
               while IFS= read -r item; do selection+=("$item"); done < "$RUNNER_TEMP/ui-selection.txt"
               ;;
-            full) coverage=YES ;;
+            full)
+              coverage=YES
+              if [[ "$SIMULATOR_CLASS" == compact ]]; then action=test-without-building; fi
+              if [[ -n "$SHARD" ]]; then
+                python3 .github/scripts/full-shards.py "$SHARD" > "$RUNNER_TEMP/ui-selection.txt"
+                while IFS= read -r item; do selection+=("$item"); done < "$RUNNER_TEMP/ui-selection.txt"
+              fi
+              ;;
             *) echo 'Unknown tier'; exit 1 ;;
           esac
           # Make the supervisor the step entry process so it receives Actions cancellation signals.
           exec python3 .github/scripts/ios-validation.py run --timeout-seconds "$BUILD_TEST_SECONDS" \
-            --grace-seconds 20 -- xcodebuild test -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+            --grace-seconds 20 -- xcodebuild "$action" -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
             -configuration Debug -sdk iphonesimulator \
             -parallel-testing-enabled NO \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
@@ -197,7 +209,7 @@ jobs:
         id: artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ios-${{ inputs.tier }}-${{ inputs.simulator }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ios-${{ inputs.tier }}-${{ inputs.simulator }}-${{ inputs.shard || 'all' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/CIArtifacts
           if-no-files-found: error
           retention-days: 30
@@ -208,5 +220,5 @@ jobs:
         run: |
           base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/"
           if [[ "$ARTIFACT_URL" == "$base"* && "${ARTIFACT_URL#"$base"}" =~ ^[0-9]+$ ]]; then
-            printf '[%s / %s test evidence](%s)\n' "$TIER" "$SIMULATOR_CLASS" "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+            printf '[%s / %s / %s test evidence](%s)\n' "$TIER" "$SIMULATOR_CLASS" "${SHARD:-all}" "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -105,11 +105,11 @@ final class RecordingNavigationTests: XCTestCase {
         let day = Calendar.current.startOfDay(for: Date().addingTimeInterval(-7200))
         app.buttons["History"].tap()
         let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
-        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
         if !selected.isSelected { selected.tap() }
         let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
         let row = app.buttons["history.records.\(parentID)"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.existsOrWait(timeout: 5))
         history.reveal(row)
         let saved = row.label
         row.tap()
@@ -121,7 +121,7 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertFalse(app.switches["recording.ongoing"].exists)
         app.buttons["recording.cancel"].tap()
         waitForDismissal(of: editor)
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.existsOrWait(timeout: 5))
         XCTAssertEqual(row.label, saved)
         XCTAssertTrue(selected.isSelected)
     }
@@ -135,10 +135,10 @@ final class RecordingNavigationTests: XCTestCase {
         let day = calendar.startOfDay(for: start)
         app.buttons["History"].tap()
         let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
-        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
         selected.tap()
         let row = app.buttons["history.records.\(parentID)"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.existsOrWait(timeout: 5))
         TestScrollViewport(app: app, scroll: app.scrollViews["history.root"]).reveal(row)
         let saved = row.label
         row.tap()
@@ -164,7 +164,7 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "End unconfirmed")
         app.buttons["recording.cancel"].tap()
         waitForDismissal(of: editor)
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.existsOrWait(timeout: 5))
         XCTAssertEqual(row.label, saved)
         XCTAssertTrue(selected.isSelected)
     }
@@ -177,7 +177,7 @@ final class RecordingNavigationTests: XCTestCase {
         let day = calendar.startOfDay(for: nightEnd.addingTimeInterval(-8 * 3600))
         app.buttons["History"].tap()
         let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
-        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
         selected.tap()
         let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
         let add = app.buttons["history.records.add"]
@@ -205,7 +205,7 @@ final class RecordingNavigationTests: XCTestCase {
         waitForDismissal(of: end)
         app.buttons["recording.cancel"].tap()
         waitForDismissal(of: editor)
-        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
         XCTAssertTrue(selected.isSelected)
     }
 
@@ -215,7 +215,7 @@ final class RecordingNavigationTests: XCTestCase {
         let day = try XCTUnwrap(calendar.date(byAdding: .day, value: -3, to: calendar.startOfDay(for: Date())))
         app.buttons["History"].tap()
         let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
-        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
         selected.tap()
         let night = app.buttons["history.records.night"]
         XCTAssertTrue(night.waitForExistence(timeout: 5))
