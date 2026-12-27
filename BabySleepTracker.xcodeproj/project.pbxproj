@@ -12,6 +12,7 @@
 		C746E9A5695B45EA89BA17BC /* CloudAIPrivacy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A44DCFD013E541D6B1D4EA; };
 		EE7F0BB60C1A9BAE9A194382 /* PrivateDataStoreTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C937CED919964A80A743D279; };
 		8AB381F274FFE7F8DFEE0485 /* SecureDataStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E032ADFC54602DE55ABF0E3C; };
+		61ADF99FDBC1460688A2D7D7 /* FamilyDemoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0FE90B3A99645CE8CF776DC; };
 		095832EC0E27118207B7F356 /* SecureDataStoreNativeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65DFD9E6A5E7958E3E5BC5F8; };
 		3A459B232E1FAAA144E5B6EA /* CloudAIPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37C806C243A40C737759465; };
 		63F6243DDDDB32A34A4A3E75 /* CloudAITransportPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4808BEA548CA5ADC770B011B; };
@@ -85,9 +86,11 @@
 		A07D4E51F09D92CA80AD0331 /* HistoryPeriods.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07D4E51F09D92CA80AD0330 /* HistoryPeriods.swift */; };
 		FA9DB09D2FD44997000B9211 /* InsightView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9DB09C2FD44997000B9211 /* InsightView.swift */; };
 		FA9DB09F2FD44B3F000B9211 /* SettingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9DB09E2FD44B3F000B9211 /* SettingView.swift */; };
+		2122E85D6EEC449B8B81C282 /* FamilyDemoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 878370DF60F447F08B9AB585 /* FamilyDemoView.swift */; };
 		FA9DB0A32FD49E6B000B9211 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9DB0A22FD49E6B000B9211 /* LoginView.swift */; };
 		FA9DB0A52FD49E91000B9211 /* LandingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9DB0A42FD49E91000B9211 /* LandingView.swift */; };
 		FA9DB0A72FD49EB9000B9211 /* AuthFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9DB0A62FD49EB9000B9211 /* AuthFlow.swift */; };
+		050C5F162277415C8EA76BA7 /* FamilyDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13E821A6673A484B908DDCA9 /* FamilyDemo.swift */; };
 		FA9DB0A92FD49ED4000B9211 /* CreateAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9DB0A82FD49ED4000B9211 /* CreateAccountView.swift */; };
 		FAAD82CE2FDBCDF100F0FBC6 /* PhaseAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAAD82CD2FDBCDF100F0FBC6 /* PhaseAgent.swift */; };
 		FAAD82D02FDBCE3C00F0FBC6 /* PhaseAgentProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAAD82CF2FDBCE3C00F0FBC6 /* PhaseAgentProtocol.swift */; };
@@ -161,6 +164,7 @@
 		84A44DCFD013E541D6B1D4EA /* CloudAIPrivacy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAIPrivacy.swift; sourceTree = "<group>"; };
 		C937CED919964A80A743D279 /* PrivateDataStoreTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateDataStoreTestSupport.swift; sourceTree = "<group>"; };
 		E032ADFC54602DE55ABF0E3C /* SecureDataStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureDataStoreTests.swift; sourceTree = "<group>"; };
+		B0FE90B3A99645CE8CF776DC /* FamilyDemoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyDemoTests.swift; sourceTree = "<group>"; };
 		65DFD9E6A5E7958E3E5BC5F8 /* SecureDataStoreNativeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureDataStoreNativeTests.swift; sourceTree = "<group>"; };
 		E37C806C243A40C737759465 /* CloudAIPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAIPrivacyTests.swift; sourceTree = "<group>"; };
 		4808BEA548CA5ADC770B011B /* CloudAITransportPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAITransportPrivacyTests.swift; sourceTree = "<group>"; };
@@ -235,9 +239,11 @@
 		A07D4E51F09D92CA80AD0330 /* HistoryPeriods.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryPeriods.swift; sourceTree = "<group>"; };
 		FA9DB09C2FD44997000B9211 /* InsightView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightView.swift; sourceTree = "<group>"; };
 		FA9DB09E2FD44B3F000B9211 /* SettingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingView.swift; sourceTree = "<group>"; };
+		878370DF60F447F08B9AB585 /* FamilyDemoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyDemoView.swift; sourceTree = "<group>"; };
 		FA9DB0A22FD49E6B000B9211 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		FA9DB0A42FD49E91000B9211 /* LandingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandingView.swift; sourceTree = "<group>"; };
 		FA9DB0A62FD49EB9000B9211 /* AuthFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthFlow.swift; sourceTree = "<group>"; };
+		13E821A6673A484B908DDCA9 /* FamilyDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyDemo.swift; sourceTree = "<group>"; };
 		FA9DB0A82FD49ED4000B9211 /* CreateAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreateAccountView.swift; sourceTree = "<group>"; };
 		FAAD82CD2FDBCDF100F0FBC6 /* PhaseAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhaseAgent.swift; sourceTree = "<group>"; };
 		FAAD82CF2FDBCE3C00F0FBC6 /* PhaseAgentProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhaseAgentProtocol.swift; sourceTree = "<group>"; };
@@ -321,6 +327,7 @@
 			children = (
 				C937CED919964A80A743D279 /* PrivateDataStoreTestSupport.swift */,
 				E032ADFC54602DE55ABF0E3C /* SecureDataStoreTests.swift */,
+				B0FE90B3A99645CE8CF776DC /* FamilyDemoTests.swift */,
 				65DFD9E6A5E7958E3E5BC5F8 /* SecureDataStoreNativeTests.swift */,
 				E37C806C243A40C737759465 /* CloudAIPrivacyTests.swift */,
 				4808BEA548CA5ADC770B011B /* CloudAITransportPrivacyTests.swift */,
@@ -496,6 +503,7 @@
 				FA9DB0A42FD49E91000B9211 /* LandingView.swift */,
 				FA9DB0A22FD49E6B000B9211 /* LoginView.swift */,
 				FA9DB09E2FD44B3F000B9211 /* SettingView.swift */,
+				878370DF60F447F08B9AB585 /* FamilyDemoView.swift */,
 				FA9DB0982FD37964000B9211 /* ContentView.swift */,
 				FA9DB09C2FD44997000B9211 /* InsightView.swift */,
 				FA9DB09A2FD44532000B9211 /* HistoryView.swift */,
@@ -551,6 +559,7 @@
 				AE7100000000000000000002 /* ScopedSleepGuidance.swift */,
 				FA7232E42FDCCD6000647487 /* SleepCoachOrchestrator.swift */,
 				FA9DB0A62FD49EB9000B9211 /* AuthFlow.swift */,
+				13E821A6673A484B908DDCA9 /* FamilyDemo.swift */,
 				FA5488CA2FAEB831002BC18B /* SleepAPI.swift */,
 				FAEF104C2F4E208000E76FD4 /* SleepStore.swift */,
 			);
@@ -691,6 +700,7 @@
 			files = (
 				EE7F0BB60C1A9BAE9A194382 /* PrivateDataStoreTestSupport.swift in Sources */,
 				8AB381F274FFE7F8DFEE0485 /* SecureDataStoreTests.swift in Sources */,
+				61ADF99FDBC1460688A2D7D7 /* FamilyDemoTests.swift in Sources */,
 				095832EC0E27118207B7F356 /* SecureDataStoreNativeTests.swift in Sources */,
 				3A459B232E1FAAA144E5B6EA /* CloudAIPrivacyTests.swift in Sources */,
 				63F6243DDDDB32A34A4A3E75 /* CloudAITransportPrivacyTests.swift in Sources */,
@@ -765,6 +775,7 @@
 				FA9DB09D2FD44997000B9211 /* InsightView.swift in Sources */,
 				FAEF10502F4E208000E76FD4 /* BabySleepTracker.xcdatamodeld in Sources */,
 				FA9DB09F2FD44B3F000B9211 /* SettingView.swift in Sources */,
+				2122E85D6EEC449B8B81C282 /* FamilyDemoView.swift in Sources */,
 				FA91C5E82FDB472E0089E1EE /* InsightAgent.swift in Sources */,
 				FAB4BAFC2FE11F9800702F49 /* ProfileEditSheet.swift in Sources */,
 				FA5488CB2FAEB831002BC18B /* SleepAPI.swift in Sources */,
@@ -777,6 +788,7 @@
 				FAEF106C2F4FA0C800E76FD4 /* SegmentKind.swift in Sources */,
 				FAAD82D02FDBCE3C00F0FBC6 /* PhaseAgentProtocol.swift in Sources */,
 				FA9DB0A72FD49EB9000B9211 /* AuthFlow.swift in Sources */,
+				050C5F162277415C8EA76BA7 /* FamilyDemo.swift in Sources */,
 				FAEF10722F536DB200E76FD4 /* NapPickerView.swift in Sources */,
 				FAEF106E2F53066D00E76FD4 /* AddBreakView.swift in Sources */,
 				FA9DB0A92FD49ED4000B9211 /* CreateAccountView.swift in Sources */,
