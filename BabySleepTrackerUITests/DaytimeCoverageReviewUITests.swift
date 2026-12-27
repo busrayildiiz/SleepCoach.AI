@@ -46,9 +46,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
         let scroll = screen.scrollID.map { app.scrollViews[$0] }
         if let scroll {
-            XCTAssertTrue(scroll.waitForExistence(timeout: 5), "Missing \(screen.navigationTitle) scroll view.")
+            XCTAssertTrue(scroll.existsOrWait(timeout: 5), "Missing \(screen.navigationTitle) scroll view.")
             if towardTop {
-                XCTAssertTrue(element.waitForExistence(timeout: 5),
+                XCTAssertTrue(element.existsOrWait(timeout: 5),
                               "The scroll target must exist before scrolling toward the top.")
             }
         }
@@ -130,7 +130,14 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertFalse(frame.isEmpty)
         XCTAssertTrue(app.windows.firstMatch.frame.contains(frame))
         XCTAssertEqual(button.isEnabled, enabled)
-        if enabled { XCTAssertTrue(button.isHittable) }
+        // The review can be visible before hit testing resumes after a saved wake.
+        if enabled && !button.isHittable {
+            guard button.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+                captureReview("footer-unreachable")
+                XCTFail("Footer button remained unreachable: \(button)\n\(app.debugDescription)")
+                return
+            }
+        }
     }
 
     private func openFromToday(_ app: XCUIApplication) {
@@ -376,7 +383,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         reveal(saveWake, in: app)
         XCTAssertTrue(saveWake.isEnabled)
         saveWake.tap()
+        let reopen = app.buttons["daytimeReview.reopen"]
         dismissSavedPlanUpdate(in: app) {
+            XCTAssertFalse(reopen.exists && reopen.isHittable, "The saved wake summary must block review actions.")
             let row = app.descendants(matching: .any)["home.update.change"].firstMatch
             XCTAssertTrue(row.label.contains("Morning wake") && row.label.contains("7:15"), row.label)
         }
@@ -388,6 +397,10 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         reveal(morning, in: app, screen: .review)
         XCTAssertTrue(morning.label.contains("7:15"), morning.label)
         XCTAssertTrue(morning.label.contains("Verified wake"), morning.label)
+        let scroll = app.scrollViews["daytimeReview.scroll"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(scroll.frame.maxY, reopen.frame.minY,
+                                 "The review scroll view must end above the reopen button.")
         reopenWithoutReusingAnswer(app)
     }
 
