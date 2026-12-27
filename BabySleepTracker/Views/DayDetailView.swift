@@ -618,7 +618,10 @@ struct HistoricalWakeEditor: View {
     }
 
     private var wakePicker: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let stacked = dynamicType.isAccessibilitySize
+        let dateLayout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                 : AnyLayout(HStackLayout(spacing: 12))
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Observed wake time")
                 .textCase(.uppercase)
                 .recordingFont(13, weight: .semibold)
@@ -626,26 +629,36 @@ struct HistoricalWakeEditor: View {
                 .padding(.leading, 6)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 12) {
-                    Image(systemName: "sunrise.fill")
-                        .foregroundStyle(CoachColor.sun)
-                        .accessibilityHidden(true)
+                dateLayout {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sunrise.fill")
+                            .foregroundStyle(CoachColor.sun)
+                            .accessibilityHidden(true)
+                        if stacked && !fixedDay {
+                            Text("Date").accessibilityHidden(true)
+                        }
+                    }
                     if fixedDay {
                         let style = Date.FormatStyle(date: .long, time: .omitted, calendar: draft.calendar,
                                                     timeZone: draft.calendar.timeZone)
                         Text(draft.day, format: style)
                             .accessibilityAddTraits(.isHeader)
                     } else {
-                        DatePicker("Date", selection: $selected,
-                                   in: ...draft.calendar.startOfDay(for: Date()).addingTimeInterval(-1),
-                                   displayedComponents: .date)
+                        let picker = DatePicker("Date", selection: $selected,
+                                                in: ...draft.calendar.startOfDay(for: Date()).addingTimeInterval(-1),
+                                                displayedComponents: .date)
                             .datePickerStyle(.compact)
                             .accessibilityIdentifier("history.wake.date")
+                        if stacked {
+                            picker.labelsHidden().accessibilityLabel("Date")
+                        } else {
+                            picker
+                        }
                     }
                 }
                 .recordingFont(18, weight: .semibold)
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, stacked ? 0 : 6)
                 .padding(.vertical, 14)
                 Divider()
                 if let interval = draft.calendar.dateInterval(of: .day, for: fixedDay ? draft.day : selected) {
@@ -655,7 +668,7 @@ struct HistoricalWakeEditor: View {
                         .datePickerStyle(.wheel)
                         .environment(\.locale, Locale(identifier: "en_GB"))
                         .labelsHidden()
-                        .frame(maxWidth: .infinity)
+                        .frame(minWidth: 0, maxWidth: .infinity)
                         .accessibilityIdentifier("history.wake.dateTime")
                 }
                 if draft.candidates.count == 1, let wake = draft.candidates.first {
@@ -667,7 +680,9 @@ struct HistoricalWakeEditor: View {
                     .padding(.bottom, 12)
                 }
             }
-            .padding(.horizontal, 12)
+            // Give the native date control the full card width at accessibility sizes.
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .padding(.horizontal, stacked ? 0 : 12)
             .background(cardSurface)
         }
     }

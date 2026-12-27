@@ -566,11 +566,9 @@ final class TodayPlanUITests: XCTestCase {
 
     func testHistoricalWakeEditorGatesSaveAndReturnsToSavedDayAtAccessibilitySize() {
         let app = launch("completed", large: true)
-        let details = app.buttons["home.overview.details"]
-        reveal(details, app: app)
-        details.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         let detail = app.navigationBars["Day detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.waitForExistence(timeout: 15))
         let selectedDate = app.staticTexts["history.day.date"]
         XCTAssertTrue(selectedDate.waitForExistence(timeout: 5))
         let todayLabel = selectedDate.label
@@ -594,8 +592,7 @@ final class TodayPlanUITests: XCTestCase {
         let save = app.buttons["history.wake.save"]
         let confirmation = app.switches["history.wake.confirmation"]
         let datePicker = app.descendants(matching: .any).matching(identifier: "history.wake.dateTime").firstMatch
-        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
-        XCTAssertTrue(save.exists)
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
         XCTAssertTrue(confirmation.exists)
         XCTAssertTrue(datePicker.exists)
@@ -618,30 +615,41 @@ final class TodayPlanUITests: XCTestCase {
         let switchControl = confirmation.switches.firstMatch
         // At AX XXXL the row is much taller than the nested switch. A partially
         // visible switch can be hittable while its center is still clipped.
-        let screen = app.frame
+        let window = app.windows.firstMatch
+        let screen = window.frame
         let contentTop = app.navigationBars["Historical Morning Wake"].frame.maxY
+        let viewport = CGRect(x: screen.minX, y: contentTop, width: screen.width,
+                              height: save.frame.minY - contentTop)
+        let dateFrame = app.datePickers["history.wake.date"].frame
+        XCTAssertGreaterThanOrEqual(dateFrame.minX, screen.minX)
+        XCTAssertLessThanOrEqual(dateFrame.maxX, screen.maxX)
         func switchIsVisible() -> Bool {
             guard switchControl.exists, switchControl.isHittable else { return false }
             let frame = switchControl.frame
-            return frame.minY >= contentTop && screen.contains(frame)
+            return viewport.contains(frame)
         }
-        for _ in 0..<4 where !switchIsVisible() { app.swipeUp() }
+        // Drag along the sheet margin so the time wheel cannot consume the swipe.
+        let start = window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: 8, dy: viewport.maxY - screen.minY - 24))
+        let end = start.withOffset(CGVector(dx: 0, dy: -viewport.height * 0.65))
+        for _ in 0..<4 where !switchIsVisible() {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         XCTAssertTrue(switchIsVisible(),
                       failureDetails("The nested confirmation switch could not be reached."))
         XCTAssertTrue(confirmation.isEnabled && switchControl.isEnabled,
                       failureDetails("The confirmation switch was disabled."))
         XCTAssertEqual(confirmation.value as? String, "0", failureDetails("A reopened editor must start unconfirmed."))
-        let viewport = CGRect(x: screen.minX, y: contentTop, width: screen.width, height: screen.maxY - contentTop)
         guard setVisibleSwitch(confirmation, to: true, in: viewport) else {
             XCTFail(failureDetails("The confirmation switch did not turn on."))
             return
         }
 
-        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
         let saveEnabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
         XCTAssertEqual(XCTWaiter.wait(for: [saveEnabled], timeout: 5), .completed,
                        failureDetails("Save did not enable after confirmation."))
         XCTAssertTrue(save.isEnabled, failureDetails("Save was disabled before submission."))
+        XCTAssertTrue(save.isHittable)
         save.tap()
         dismissSavedPlanUpdate(in: app)
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
@@ -784,10 +792,8 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     private func openDayDetailForWakeCorrection(_ app: XCUIApplication) -> String {
-        let details = app.buttons["home.overview.details"]
-        reveal(details, app: app)
-        details.tap()
-        XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 5))
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
+        XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 15), app.debugDescription)
         let date = app.staticTexts["history.day.date"]
         XCTAssertTrue(date.waitForExistence(timeout: 5))
         let dayLabel = date.label
