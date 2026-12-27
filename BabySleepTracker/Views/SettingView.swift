@@ -8,6 +8,10 @@
 import Foundation
 import SwiftUI
 import PhotosUI
+#if DEBUG
+import OfflineSync
+import Network
+#endif
 
 @MainActor
 struct SettingsView: View {
@@ -124,6 +128,12 @@ struct SettingsView: View {
                 #endif
                 privacySection
                 supportSection
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["SC_SUPABASE_REF"] != nil {
+                    SupabaseTestSection()
+                    PersistentSessionSection()
+                }
+                #endif
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
@@ -812,3 +822,576 @@ private struct DataHandlingSheet: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 }
+
+#if DEBUG
+@MainActor
+private struct SupabaseTestSection: View {
+    @State private var account = DevelopmentCheck.Account.mother
+    @State private var password = ""
+    @State private var message = ""
+    @State private var running = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isTabActive) private var active
+
+    var body: some View {
+        GroupBox("Supabase · Geliştirme") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Yalnızca sentetik hesaplar. Cihaz kayıtları gönderilmez.")
+                    .font(.footnote)
+                Picker("Hesap", selection: $account) {
+                    ForEach(DevelopmentCheck.Account.allCases, id: \.self) { item in
+                        Text(verbatim: item.rawValue).tag(item)
+                    }
+                }
+                .onChange(of: account) { _ in clear() }
+                SecureField("Test hesabının parolası", text: $password)
+                    .textFieldStyle(.roundedBorder)
+                Button(running ? "Kontrol ediliyor…" : "Giriş yap, kontrol et ve çık") {
+                    running = true
+                }
+                .disabled(password.isEmpty)
+                if !message.isEmpty { Text(message).font(.footnote) }
+            }
+            .disabled(running)
+        }
+        .task(id: running) {
+            guard running else { return }
+            let secret = password
+            password = ""
+            message = ""
+            let env = ProcessInfo.processInfo.environment
+            let status: String
+            do {
+                try await DevelopmentCheck.run(project: env["SC_SUPABASE_REF"] ?? "",
+                    key: env["SC_SUPABASE_PUBLISHABLE_KEY"] ?? "", account: account, password: secret)
+                status = account == .outsider ? "Erişim engellendi. Test geçti." : "Sürüm 3 · 75 dakika. Test geçti."
+            } catch DevelopmentCheck.Failure.logout {
+                status = "Oturumun kapandığı doğrulanamadı."
+            } catch DevelopmentCheck.Failure.unexpectedAccess {
+                status = "Profil yetkileri beklenenden farklı."
+            } catch DevelopmentCheck.Failure.unexpectedRecord {
+                status = "Test kaydı beklenenden farklı."
+            } catch SyncFailure.invalidChange {
+                status = "Proje kodunu ve yayınlanabilir anahtarı kontrol et."
+            } catch SyncFailure.forbidden, SupabaseTransport.SessionError.unauthorized {
+                status = "Giriş veya erişim reddedildi."
+            } catch {
+                status = "Bağlantı veya sunucu yanıtı doğrulanamadı."
+            }
+            guard !Task.isCancelled else { return }
+            message = status
+            running = false
+        }
+        .onChange(of: phase) { if $0 != .active { clear() } }
+        .onChange(of: active) { if !$0 { clear() } }
+        .onDisappear { clear() }
+    }
+
+    private func clear() {
+        password = ""
+        message = ""
+        running = false
+    }
+}
+#endif
+
+#if DEBUG
+@MainActor
+final class DevelopmentSyncModel: ObservableObject {
+    static let shared = DevelopmentSyncModel()
+    @Published private(set) var event: VaultAutoSync.Event?
+    @Published private(set) var vaultStatus: DevelopmentVault.Status?
+    @Published private(set) var selection: Scope?
+
+    func chooseProfile(_ scope: Scope) {
+        sync.cancel()
+        selection = scope
+        vaultStatus = nil
+        checkQueue()
+    }
+    let session: SupabaseSession?
+    let project: String
+    private var monitor: NWPathMonitor?
+    private var monitorID = UUID()
+    @Published private(set) var restored: DevelopmentVaultRunner.RestoreSummary?
+
+    func restoreProfiles() async throws {
+        guard let session else { throw SessionFailure.signedOut }
+        let summary = try await DevelopmentVaultRunner.shared.restore(session: session, project: project)
+        try Task.checkCancellation()
+        if selection == nil { selection = summary.defaultScope }
+        restored = summary
+    }
+
+    private lazy var sync = VaultAutoSync(attempt: { [weak self] in
+        guard let self, let session = self.session else { return nil }
+        if self.restored == nil {
+            guard try await session.savedAccount() != nil else { return nil }
+            try await self.restoreProfiles()
+        }
+        return try await DevelopmentVaultRunner.shared.refresh(session: session, project: self.project, selection: self.selection)
+    }, report: { [weak self] event in
+        guard let self else { return }
+        if event == .signedOut { self.selection = nil }
+        if event == .signedOut || event == .revoked || event == .cleanupPending {
+            self.restored = nil
+        }
+        self.vaultStatus = event.vaultStatus(preserving: self.vaultStatus)
+        if self.event != event { self.event = event }
+    }, pollSeconds: 15)
+
+    private init() {
+        let env = ProcessInfo.processInfo.environment
+        let ref = env["SC_SUPABASE_REF"] ?? ""
+        project = ref
+        session = try? SupabaseSession(project: ref, publishableKey: env["SC_SUPABASE_PUBLISHABLE_KEY"] ?? "")
+    }
+
+    func setActive(_ active: Bool) {
+        guard session != nil else { return }
+        sync.setActive(active)
+        if !active {
+            monitorID = UUID()
+            monitor?.cancel()
+            monitor = nil
+            return
+        }
+        guard monitor == nil else { return }
+        let pathMonitor = NWPathMonitor()
+        monitor = pathMonitor
+        let id = monitorID
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let connected = path.status == .satisfied
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.monitorID == id else { return }
+                self.sync.pathChanged(connected: connected)
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "SleepCoach.test-vault.network"))
+    }
+
+    func accessChanged(_ failure: DevelopmentVaultRunner.CleanupFailure) {
+        restored = nil
+        vaultStatus = nil
+        sync.cancel()
+        switch failure {
+        case .revoked: event = .revoked
+        case .pending:
+            event = .cleanupPending
+            sync.request()
+        }
+    }
+
+    func record(_ status: DevelopmentVault.Status, after command: DevelopmentVaultRunner.Action) {
+        vaultStatus = status
+        if case .review(let review) = status {
+            event = .review(review)
+        } else if case .resolve = command {
+            checkQueue()
+        } else if case .queued = status, command != .inspect {
+            checkQueue()
+        } else if command == .synchronize || event == .failed {
+            event = nil
+        }
+    }
+
+    func checkQueue() {
+        event = nil
+        sync.request()
+    }
+
+    func reset() {
+        restored = nil
+        vaultStatus = nil
+        sync.cancel()
+        selection = nil
+        event = nil
+    }
+}
+
+@MainActor
+private struct TestFamilySheet: View {
+    let session: SupabaseSession
+    let select: (Scope) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var family: SupabaseSession.Family?
+    @State private var recipient = ""
+    @State private var removal: SupabaseTransport.Member?
+    @State private var busy = false
+    @State private var message = ""
+    @State private var operation: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Test hesabı") {
+                    if let family {
+                        Text("Hesap kimliğin").font(.caption)
+                        Text(family.account.uuidString).textSelection(.enabled).font(.footnote)
+                    }
+                    Button("Listeyi yenile") { refresh() }
+                    if busy { ProgressView() }
+                    if !message.isEmpty { Text(message).font(.footnote) }
+                }
+                if let family {
+                    profiles(family)
+                    if !family.invitations.isEmpty {
+                        Section("Gelen davetler") {
+                            ForEach(family.invitations, id: \.token) { invite in
+                                VStack(alignment: .leading) {
+                                    Text("Gönderen · \(invite.sender.uuidString)").font(.caption)
+                                    Text("Son tarih · \(invite.expires_at)").font(.caption)
+                                    Button("Daveti kabul et") { refresh(.accept(invite.token)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .disabled(busy)
+            .navigationTitle("Test profilleri")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Kapat") { dismiss() }.disabled(busy) }
+            .interactiveDismissDisabled(busy)
+            .alert("Paylaşımı sonlandır?", isPresented: Binding(
+                get: { removal != nil }, set: { if !$0 { removal = nil } }
+            ), presenting: removal) { member in
+                Button("Vazgeç", role: .cancel) {}
+                Button(member.pending ? "Daveti iptal et" : "Erişimi kaldır", role: .destructive) {
+                    refresh(.remove(member.account_id))
+                }
+            } message: { member in
+                Text("İkinci test profili · \(member.account_id.uuidString)")
+            }
+        }
+        .onAppear { refresh() }
+        .onDisappear { operation?.cancel() }
+    }
+
+    @ViewBuilder
+    private func profiles(_ data: SupabaseSession.Family) -> some View {
+        Section("Bu oturumda kullanılacak profil") {
+            ForEach(data.profiles, id: \.id) { row in
+                let original = row.id == TestProfile.original.id
+                Button {
+                    guard let scope = try? data.scope(for: original ? .original : .sharing) else { return }
+                    select(scope)
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(original ? "İlk test profili" : "İkinci test profili")
+                        Spacer()
+                        Text(row.isOwner ? "Sahip" : "Ebeveyn").font(.caption)
+                    }
+                }
+            }
+            if data.profiles.isEmpty { Text("Erişilebilir test profili yok.") }
+        }
+        if let second = data.profiles.first(where: { $0.id == TestProfile.sharing.id }) {
+            if second.isOwner {
+                Section("İkinci test profilini paylaş") {
+                    TextField("Diğer test hesabının UUID’si", text: $recipient)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    let id = UUID(uuidString: recipient.trimmingCharacters(in: .whitespacesAndNewlines))
+                    Button("Ebeveyni davet et") {
+                        if let id { refresh(.invite(id)) }
+                    }
+                    .disabled(id == nil || id == data.account || data.members.contains { $0.account_id == id })
+                    ForEach(data.members, id: \.account_id) { member in
+                        VStack(alignment: .leading) {
+                            Text(member.account_id.uuidString).font(.caption)
+                            Button(member.pending ? "Daveti iptal et" : "Erişimi kaldır", role: .destructive) {
+                                removal = member
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Section("Yalnızca profil sahibi için") {
+                Button("İkinci test profilini oluştur") { refresh(.create) }
+                Text("Diğer ebeveyn davet beklemeli. Gerçek kullanıcı bilgisi girmeyin.").font(.caption)
+            }
+        }
+    }
+
+    private func refresh(_ action: SupabaseSession.FamilyAction? = nil) {
+        guard !busy else { return }
+        busy = true
+        message = ""
+        let account = family?.account
+        family = nil
+        operation = Task { @MainActor in
+            defer { busy = false }
+            do {
+                if let action {
+                    guard let account else { throw SessionFailure.signedOut }
+                    try await session.updateFamily(action, account: account)
+                    recipient = ""
+                }
+                let result = try await session.family()
+                try Task.checkCancellation()
+                family = result
+                if action != nil { message = "İşlem tamamlandı." }
+            } catch SyncFailure.forbidden {
+                message = "Yetki yok veya davet geçersiz. Listeyi yenile."
+            } catch {
+                message = "Sonuç doğrulanamadı. Oturumu kontrol edip listeyi yenile."
+            }
+        }
+    }
+}
+
+@MainActor
+private struct PersistentSessionSection: View {
+    @ObservedObject private var automatic = DevelopmentSyncModel.shared
+
+    private enum Action { case login, check, logout, restoreProfiles, vault(DevelopmentVaultRunner.Action) }
+    @State private var operation: Task<Void, Never>?
+    @Environment(\.isTabActive) private var active
+    @Environment(\.scenePhase) private var phase
+    @State private var account = DevelopmentCheck.Account.mother
+    @State private var password = ""
+    @State private var showFamily = false
+    @State private var selectedMinutes: Int?
+    @State private var saved = false
+    @State private var busy = false
+    @State private var message = ""
+
+    var body: some View {
+        GroupBox("Supabase · Kalıcı test oturumu") {
+            VStack(alignment: .leading, spacing: 12) {
+                if saved {
+                    Text("Bu cihazda kayıtlı bir test oturumu var.")
+                    Button("Oturumu doğrula") { run(.check) }
+                    Button("Yetkili test profillerini geri yükle") { run(.restoreProfiles) }
+                    if let summary = automatic.restored {
+                        Text("Son geri yükleme · \(summary.profiles) profil · \(summary.records) kayıt · Yerel işlem bekleyen \(summary.skipped) profil atlandı.")
+                            .font(.footnote)
+                    }
+                    Text("Eski cihazdan buluta gönderilmemiş kayıtlar geri yüklenemez.")
+                        .font(.footnote)
+                    Divider()
+                    Button("Test profilleri ve ebeveynler") { showFamily = true }
+                    Text(automatic.selection?.profile == TestProfile.sharing.id
+                         ? "İkinci test profili · Şifreli test kasası" : "İlk test profili · Şifreli test kasası")
+                        .font(.headline)
+                    Text("Uygulama ön plandayken bekleyen kayıt gönderilir. Diğer ebeveynin değişiklikleri 15 saniyede bir kontrol edilir.")
+                        .font(.footnote)
+                    if let event = automatic.event, let result = automaticResult(event) {
+                        Text(result)
+                            .font(.footnote.weight(.semibold))
+                            .accessibilityIdentifier("supabase.automaticResult")
+                    }
+                    if automatic.event != .denied && automatic.event != .revoked && automatic.event != .cleanupPending {
+                        vaultControls
+                    }
+                    Divider()
+                    Button("Çıkış yap", role: .destructive) { run(.logout) }
+                } else {
+                    Text("Yalnızca test hesapları. Oturum bu cihazın Keychain’inde tutulur.")
+                        .font(.footnote)
+                    Picker("Test hesabı", selection: $account) {
+                        ForEach(DevelopmentCheck.Account.allCases, id: \.self) { item in
+                            Text(verbatim: item.rawValue).tag(item)
+                        }
+                    }
+                    .onChange(of: account) { _ in password = "" }
+                    SecureField("Test parolası", text: $password)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Oturumu bu cihazda aç") { run(.login) }
+                        .disabled(password.isEmpty)
+                }
+                if busy { ProgressView("İşlem sürüyor…") }
+                if !message.isEmpty { Text(message).font(.footnote) }
+            }
+            .disabled(busy)
+        }
+        .sheet(isPresented: $showFamily) {
+            if let session = automatic.session {
+                TestFamilySheet(session: session) { scope in
+                    message = ""
+                    automatic.chooseProfile(scope)
+                }
+            }
+        }
+        .onChange(of: automatic.selection) { _ in selectedMinutes = nil }
+        .onChange(of: automatic.event) { event in
+            guard let event else { return }
+            if case .waiting = event { return }
+            if event == .signedOut {
+                saved = false
+                showFamily = false
+                message = automaticResult(event) ?? ""
+            } else {
+                message = ""
+            }
+        }
+        .task(id: active && phase == .active) {
+            guard active, phase == .active else {
+                operation?.cancel()
+                password = ""
+                message = ""
+                return
+            }
+            guard let session = automatic.session else { message = "Supabase ayarlarını kontrol et."; return }
+            automatic.setActive(true)
+            await restore(session)
+        }
+        .onDisappear { operation?.cancel(); password = "" }
+    }
+
+    @ViewBuilder
+    private var vaultControls: some View {
+        Button("Kasa durumunu göster") { run(.vault(.inspect)) }
+        switch automatic.vaultStatus {
+        case .review(let review):
+            Text("Süreler farklı. Bu cihazda \(review.local) dk, sunucuda \(review.server) dk (sürüm \(review.revision)). Hangi süre korunsun?")
+                .font(.footnote.weight(.semibold))
+            Button("Sunucudaki \(review.server) dakikayı koru") {
+                run(.vault(.resolve(review, .server)))
+            }
+            Button("Bu cihazdaki \(review.local) dakikayı gönder") {
+                run(.vault(.resolve(review, .local)))
+            }
+        case .empty:
+            Button("İlk test uykusunu oluştur (30 dk)") { run(.vault(.enqueue)) }
+        case .confirmed(let revision, let duration):
+            durationControls(.init(revision: revision, minutes: duration), pending: nil)
+        case .queued(let duration, let previous):
+            durationControls(previous, pending: duration)
+        case .conflict:
+            Text("Test kaydı farklı veya silinmiş. Üzerine yazılmadı.")
+        case nil:
+            EmptyView()
+        }
+        Button("Test kaydını eşitle") { run(.vault(.synchronize)) }
+    }
+
+    @ViewBuilder
+    private func durationControls(_ confirmed: DevelopmentVault.Confirmation?, pending: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let confirmed {
+                Text("Son eşitlenen · \(confirmed.minutes) dk · Sürüm \(confirmed.revision)")
+            } else {
+                Text("Henüz eşitlenmedi.")
+            }
+            if let pending {
+                Text("Gönderilmeyi bekliyor · \(pending) dk").bold()
+            } else {
+                Text("Bekleyen işlem yok.")
+            }
+        }
+        .font(.footnote)
+        if let confirmed {
+            let minutes = selectedMinutes ?? pending ?? confirmed.minutes
+            Text("Seçilen süre · \(minutes) dk").font(.subheadline.weight(.semibold))
+            Picker("Seçilen süre", selection: Binding(get: { minutes }, set: { selectedMinutes = $0 })) {
+                ForEach(DevelopmentVault.durations, id: \.self) { value in
+                    Text("\(value) dk").tag(value)
+                }
+            }
+            .pickerStyle(.segmented)
+            if let pending, pending != minutes {
+                Text("Önce kuyruktaki \(pending) dk eşitlensin. Ardından yeni süreyi ekleyebilirsin.")
+                    .font(.footnote)
+            } else {
+                Button(pending == nil && minutes == confirmed.minutes
+                       ? "Aynı süreyi tekrar kuyruğa al (\(minutes) dk)"
+                       : "Süreyi \(minutes) dk olarak kuyruğa al") {
+                    run(.vault(.edit(minutes, revision: confirmed.revision)))
+                }
+            }
+        }
+    }
+
+    private func automaticResult(_ event: VaultAutoSync.Event) -> String? {
+        switch event {
+        case .empty: return "Sunucuda örnek uyku yok."
+        case .confirmed: return "Otomatik eşitleme tamamlandı."
+        case .review, .conflict: return nil
+        case .waiting(let seconds): return "Eşitleme bekliyor · \(seconds) saniye sonra yeniden denenecek."
+        case .revoked: return "Bu profile erişim yok. Yerel test kasası ve bekleyen işlemler temizlendi."
+        case .cleanupPending: return "Kasa kilitlendi. Temizlik yeniden denenecek."
+        case .denied: return "Erişim reddedildi. Otomatik eşitleme durdu."
+        case .signedOut: return "Tekrar giriş yap."
+        case .failed: return "Otomatik eşitleme durdu. Kasa ve oturumu kontrol et."
+        }
+    }
+
+    private func restore(_ session: SupabaseSession) async {
+        do { saved = try await session.savedAccount() != nil }
+        catch { message = "Keychain okunamadı. Cihaz kilidini kontrol et." }
+    }
+
+    private func run(_ action: Action) {
+        guard !busy, let session = automatic.session else { return }
+        let selection = automatic.selection
+        let secret = password
+        password = ""
+        busy = true
+        message = ""
+        operation = Task { @MainActor in
+            defer { busy = false; operation = nil }
+            do {
+                switch action {
+                case .vault(let command):
+                    let status = try await DevelopmentVaultRunner.shared.run(
+                        command, session: session, project: automatic.project, selection: selection)
+                    try Task.checkCancellation()
+                    guard selection == automatic.selection else { return }
+                    automatic.record(status, after: command)
+                    if case .edit = command { selectedMinutes = nil }
+                case .restoreProfiles:
+                    try await automatic.restoreProfiles()
+                    if let scope = automatic.selection {
+                        let status = try await DevelopmentVaultRunner.shared.run(
+                            .inspect, session: session, project: automatic.project, selection: scope)
+                        try Task.checkCancellation()
+                        guard scope == automatic.selection else { return }
+                        automatic.record(status, after: .inspect)
+                    }
+                    message = "Test kasaları kontrol edildi."
+                case .login:
+                    automatic.reset()
+                    try await session.signIn(email: account.rawValue, password: secret)
+                    message = "Oturum kaydedildi."
+                    automatic.checkQueue()
+                case .check:
+                    let profiles = try await session.profiles()
+                    message = "Oturum doğrulandı. Erişilebilir profil sayısı \(profiles.count)."
+                case .logout:
+                    automatic.reset()
+                    try await session.signOut()
+                    message = "Çıkış yapıldı."
+                }
+            } catch let failure as DevelopmentVaultRunner.CleanupFailure {
+                guard !Task.isCancelled else { return }
+                automatic.accessChanged(failure)
+            } catch SessionFailure.remoteLogout {
+                message = "Yerel oturum silindi. Sunucuda çıkış doğrulanamadı."
+            } catch SessionFailure.signedOut {
+                message = "Oturum sona erdi. Tekrar giriş yap."
+            } catch SessionFailure.storage {
+                message = "Keychain işlemi tamamlanamadı."
+            } catch SecureStorageFailure.staleOperation {
+                message = "Kasa güncellendi. İşlem uygulanmadı. Son süreyi kontrol edip tekrar dene."
+            } catch is SecureStorageFailure {
+                message = "Şifreli kasaya erişilemedi. Kasa durumunu kontrol et."
+            } catch SyncFailure.conflict {
+                message = "Yeni süre eklenmedi. Önce bekleyen işlemi kontrol et."
+            } catch SyncFailure.wrongScope {
+                message = "Hesap veya profil değişti. Test profilini tekrar seç."
+            } catch SyncFailure.forbidden {
+                message = "Giriş veya erişim reddedildi."
+            } catch SyncFailure.unavailable {
+                message = "İşlem tamamlanamadı. Bağlantıyı kontrol et."
+            } catch {
+                message = "İşlem tamamlanamadı. Kasa durumunu kontrol et."
+            }
+            guard !Task.isCancelled else { message = ""; return }
+            await restore(session)
+        }
+    }
+}
+#endif
