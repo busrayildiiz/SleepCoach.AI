@@ -14,6 +14,7 @@ struct HistoryView: View {
     @State private var month: Date?
     @State private var range = Range.day
     @State private var days: [HistoryDay] = []
+    @State private var wakeUpdate: HomePlanUpdate?
     @State private var snapshot = LearningEvidenceSnapshot(sleeps: [], wakes: [], storageIsReadable: false)
     @State private var picker = false
     @State private var picked = Date()
@@ -113,6 +114,7 @@ struct HistoryView: View {
         }
         .id(range)
         .accessibilityIdentifier("history.root")
+        .homePlanUpdate(editor == nil ? wakeUpdate : nil, onDismiss: { wakeUpdate = nil }, onRetry: {})
         .accessibilityHidden(!visible)
         .background(HomeColor.stage.ignoresSafeArea())
         .foregroundStyle(HomeColor.ink)
@@ -121,7 +123,7 @@ struct HistoryView: View {
         .onAppear { if visible { refresh() } }
         .onChange(of: confirmation?.date) { _ in if visible { refresh() } }
         .onChange(of: visible) { active in
-            if active { refresh() } else { coach = nil }
+            if active { refresh() } else { coach = nil; wakeUpdate = nil }
         }
         .onReceive(changes) { _ in
             if visible { refresh() }
@@ -396,6 +398,12 @@ struct HistoryView: View {
         return SleepRecordPersistence().saveRecording(record, now: time)
     }
 
+    private func showSavedWake(_ before: LearningEvidenceSnapshot, on day: Date) {
+        refresh()
+        wakeUpdate = .savedWake(on: day, surface: .history, before: before, after: snapshot,
+                                evaluation: .init(now: now, calendar: calendar, confirmation: confirmation))
+    }
+
     private func router(_ sheet: SleepListView.ActiveSheet) -> some View {
         SleepListSheetRouter(sheet: sheet, records: accounting.records, todayWakeTime: nil, defaultWakeTime: now,
             onRecordUpsert: save, onNightCompletion: { record in
@@ -414,6 +422,7 @@ struct HistoryView: View {
                 if !SleepRecordPersistence().delete(ids: ids) { error = true }
                 refresh()
             }, onWakeTimeSave: { time, capture, operation, cal in
+                let before = TrustedObservationAdapter(defaults: SecureDataStore.shared).snapshot(calendar: cal)
                 let result = SleepWakeTimeWorkflow(selectedWakeTime: time, now: Date(), calendar: cal,
                     wakeRecords: snapshot.wakes.map(\.record), sleepRecords: accounting.records,
                     wakePersistence: .init(), sleepPersistence: .init(), capture: capture, homeOperation: operation).execute()
@@ -422,9 +431,13 @@ struct HistoryView: View {
                     (result.closedNightRecord == nil || result.sleepPersistenceSucceeded) else {
                     return "Saving did not finish. Review your wake time and try again."
                 }
+                showSavedWake(before, on: time)
                 return nil
             }, onWakeCorrectionSave: { draft, time, confirmation in
-                draft.submit(time, confirmation: confirmation, at: Date(), calendar: .current)
-            }, onHistoricalWakeSaved: { _, _ in refresh() })
+                let before = TrustedObservationAdapter(defaults: SecureDataStore.shared).snapshot(calendar: calendar)
+                let result = draft.submit(time, confirmation: confirmation, at: Date(), calendar: .current)
+                if result == .saved { showSavedWake(before, on: draft.context.day) }
+                return result
+            }, onHistoricalWakeSaved: showSavedWake)
     }
 }
