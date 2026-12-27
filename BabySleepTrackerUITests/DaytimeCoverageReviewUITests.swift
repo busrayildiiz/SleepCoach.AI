@@ -383,7 +383,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         reveal(saveWake, in: app)
         XCTAssertTrue(saveWake.isEnabled)
         saveWake.tap()
+        let reopen = app.buttons["daytimeReview.reopen"]
         dismissSavedPlanUpdate(in: app) {
+            XCTAssertFalse(reopen.exists && reopen.isHittable, "The saved wake summary must block review actions.")
             let row = app.descendants(matching: .any)["home.update.change"].firstMatch
             XCTAssertTrue(row.label.contains("Morning wake") && row.label.contains("7:15"), row.label)
         }
@@ -396,7 +398,6 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertTrue(morning.label.contains("7:15"), morning.label)
         XCTAssertTrue(morning.label.contains("Verified wake"), morning.label)
         let scroll = app.scrollViews["daytimeReview.scroll"]
-        let reopen = app.buttons["daytimeReview.reopen"]
         XCTAssertTrue(reopen.waitForExistence(timeout: 5))
         XCTAssertLessThanOrEqual(scroll.frame.maxY, reopen.frame.minY,
                                  "The review scroll view must end above the reopen button.")

@@ -49,9 +49,10 @@ struct DaytimeCoverageReviewView: View {
     }
 
     var body: some View {
+        let visibleUpdate = editor == nil ? wakeUpdate : nil
         // Keep the footer outside the scroll view's hit region when a wake edit
         // replaces the save action with the reopen action.
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let inspection = model.inspection {
@@ -71,7 +72,12 @@ struct DaytimeCoverageReviewView: View {
                 .padding(.vertical, 14)
             }
             .accessibilityIdentifier("daytimeReview.scroll")
-            if let inspection = model.inspection { reviewFooter(inspection) }
+            if let inspection = model.inspection {
+                // Recreate a footer first rendered while the wake summary blocked hit testing.
+                // Keep the review model and scroll position intact.
+                reviewFooter(inspection)
+                    .id(visibleUpdate?.id)
+            }
         }
         .foregroundStyle(RecordingColor.ink)
         .background(RecordingColor.background.ignoresSafeArea())
@@ -93,7 +99,7 @@ struct DaytimeCoverageReviewView: View {
                 .accessibilityIdentifier("daytimeReview.later")
             }
         }
-        .homePlanUpdate(editor == nil ? wakeUpdate : nil, onDismiss: { wakeUpdate = nil }, onRetry: {})
+        .homePlanUpdate(visibleUpdate, onDismiss: { wakeUpdate = nil }, onRetry: {})
         .tint(RecordingColor.accent)
         .environment(\.calendar, calendar)
         .environment(\.timeZone, calendar.timeZone)
