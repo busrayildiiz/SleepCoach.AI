@@ -16,12 +16,15 @@ struct TestScrollViewport {
         Self(app: app, scroll: app.scrollViews["history.day.scroll"], navigation: app.navigationBars["Day detail"])
     }
 
-    @discardableResult
-    func reveal(_ target: XCUIElement, minimumTapSize: CGFloat? = nil,
-                file: StaticString = #filePath, line: UInt = #line) -> CGRect {
+    func reveal(_ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        _ = visibleTarget(target, minimumTapSize: nil, file: file, line: line)
+    }
+
+    private func visibleTarget(_ target: XCUIElement, minimumTapSize: CGFloat?,
+                               file: StaticString, line: UInt) -> (viewport: CGRect, frame: CGRect)? {
         guard scroll.waitForExistence(timeout: 5) else {
             XCTFail("Missing scroll view for \(target)\n\(app.debugDescription)", file: file, line: line)
-            return .null
+            return nil
         }
         let window = app.windows.firstMatch
         var viewport = CGRect.null
@@ -30,9 +33,9 @@ struct TestScrollViewport {
         let maximumMoves = 18
 
         for move in 0...maximumMoves {
-            guard scroll.exists, navigation?.exists != false else {
+            guard move == 0 || scroll.exists, navigation?.exists != false else {
                 XCTFail("Left the expected screen while revealing \(target).\n\(app.debugDescription)", file: file, line: line)
-                return .null
+                return nil
             }
             let screen = window.frame
             let body = screen.intersection(scroll.frame)
@@ -51,7 +54,7 @@ struct TestScrollViewport {
                 } else {
                     visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
                 }
-                if visible && target.isHittable { return viewport }
+                if visible && target.isHittable { return (viewport, frame) }
 
                 if let previousY, abs(previousY - frame.midY) < 2 { stalledMoves += 1 }
                 else { stalledMoves = 0 }
@@ -82,20 +85,13 @@ struct TestScrollViewport {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTFail("Could not reveal \(target) inside \(viewport).\n\(app.debugDescription)", file: file, line: line)
-        return .null
+        return nil
     }
 
     func tap(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        let viewport = reveal(button, minimumTapSize: 44, file: file, line: line)
-        guard !viewport.isNull else { return }
-        let frame = button.frame
+        // Use the same frame that passed the 44-point visibility and hit testing checks.
+        guard let (viewport, frame) = visibleTarget(button, minimumTapSize: 44, file: file, line: line) else { return }
         let visible = viewport.intersection(frame)
-        let hittable = button.isHittable
-        guard hittable, visible.width >= 44, visible.height >= 44 else {
-            XCTFail("No visible 44-point tap target for \(button). Frame \(frame), visible \(visible), " +
-                    "viewport \(viewport), hittable \(hittable).", file: file, line: line)
-            return
-        }
         button.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: visible.midX - frame.minX, dy: visible.midY - frame.minY)).tap()
     }
