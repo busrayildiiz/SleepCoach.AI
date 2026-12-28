@@ -103,6 +103,7 @@ struct SettingsView: View {
     @State private var profileSaveID: UUID?
     @State private var showDarkInterval = false
     @State private var showDataHandling = false
+    @State private var showCloudSettings = false
     @State private var showDeleteConfirmation = false
     @State private var showCloudAIConsent = false
     @State private var cloudAIEnabled = CloudAIPrivacy.shared.hasConsent
@@ -216,6 +217,9 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showDataHandling) {
             DataHandlingSheet()
+        }
+        .sheet(isPresented: $showCloudSettings) {
+            CloudSettingsView()
         }
         .confirmationDialog("Delete all data on this device?", isPresented: $showDeleteConfirmation,
                             titleVisibility: .visible) {
@@ -343,7 +347,7 @@ struct SettingsView: View {
 
     private var appearanceCard: some View {
         HistoryCard {
-            heading("Appearance")
+            SettingsHeading("Appearance")
             let layout = stackDetails ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 ForEach([AppAppearance.system, .light, .dark], id: \.self) { choice in
@@ -432,7 +436,7 @@ struct SettingsView: View {
 
     private var remindersCard: some View {
         HistoryCard {
-            heading("Reminders")
+            SettingsHeading("Reminders")
             Toggle(isOn: $napRemindersOn) {
                 HStack(spacing: 10) {
                     HomeArt.nap.image(size: 36)
@@ -443,7 +447,7 @@ struct SettingsView: View {
             }
             .frame(minHeight: 44)
             .accessibilityIdentifier("settings.napReminders")
-            divider
+            SettingsDivider()
             Toggle(isOn: $smartSuggestionsOn) {
                 rowLabel("Smart suggestions", icon: "sparkles")
             }
@@ -457,7 +461,7 @@ struct SettingsView: View {
 
     private var privacySection: some View {
         HistoryCard {
-            heading("Privacy & data")
+            SettingsHeading("Privacy & data")
             if CloudAIPrivacy.isCloudAIAvailable {
                 Toggle(isOn: Binding(
                     get: { cloudAIEnabled },
@@ -474,21 +478,19 @@ struct SettingsView: View {
                 rowLabel("On-device guidance", icon: "iphone")
                 note("Cloud AI coaching is off in this version. Sleep tracking and guidance work on this device.")
             }
-            divider
-            Button { showDataHandling = true } label: {
-                HStack {
-                    rowLabel("How Your Data Is Used", icon: "checkmark.shield")
-                    Image(systemName: "chevron.right")
-                        .homeFont(12, weight: .semibold)
-                        .foregroundStyle(HomeColor.accent)
-                        .accessibilityHidden(true)
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+            SettingsDivider()
+            disclosureRow("Cloud & Family", icon: "cloud") {
+                showCloudSettings = true
+            }
+            .accessibilityHint("Review records on this device and check sharing availability.")
+            .accessibilityIdentifier("settings.cloud")
+            SettingsDivider()
+            disclosureRow("How Your Data Is Used", icon: "checkmark.shield") {
+                showDataHandling = true
             }
             .accessibilityIdentifier("privacy.dataHandling")
             #if DEBUG
-            divider
+            SettingsDivider()
             Button { showFamilyDemo = true } label: {
                 HStack {
                     rowLabel("Family sharing", icon: "person.2")
@@ -514,7 +516,7 @@ struct SettingsView: View {
         let average = avgDailyNap(accounting)
         let change = weekVsLastWeek(accounting)
         return HistoryCard {
-            heading("Last 7 days")
+            SettingsHeading("Last 7 days")
             summaryLine("Days with records", value: recordingFrequency(accounting))
             summaryLine("Daily nap average", value: average.map {
                 "\(TimeFormat.minutes($0.minutes)) · \($0.days) \($0.days == 1 ? "day" : "days")"
@@ -569,26 +571,23 @@ struct SettingsView: View {
 
     private var stackDetails: Bool { type >= .xxLarge }
 
-    private func heading(_ title: LocalizedStringKey) -> some View {
-        Text(title)
-            .homeFont(17, weight: .semibold, relativeTo: .headline)
-            .foregroundStyle(HomeColor.heading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var divider: some View {
-        HomeColor.line.frame(height: 1).padding(.leading, 46)
+    private func disclosureRow(_ title: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                rowLabel(title, icon: icon)
+                Image(systemName: "chevron.right")
+                    .homeFont(12, weight: .semibold)
+                    .foregroundStyle(HomeColor.accent)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
     }
 
     private func rowLabel(_ title: LocalizedStringKey, icon: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(HomeColor.accent)
-                .frame(minWidth: 34, minHeight: 34)
-                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
+            SettingsSymbol(name: icon)
             Text(title).homeFont(15, weight: .medium, relativeTo: .subheadline)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -648,6 +647,41 @@ struct SettingsView: View {
         if months == 1 { return "1 month" }
         if months < 24 { return "\(months) months" }
         return "\(months / 12) years"
+    }
+}
+
+struct SettingsHeading: View {
+    let title: LocalizedStringKey
+
+    init(_ title: LocalizedStringKey) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title)
+            .homeFont(17, weight: .semibold, relativeTo: .headline)
+            .foregroundStyle(HomeColor.heading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct SettingsDivider: View {
+    var body: some View {
+        HomeColor.line.frame(height: 1).padding(.leading, 46)
+    }
+}
+
+struct SettingsSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(HomeColor.accent)
+            .frame(minWidth: 34, minHeight: 34)
+            .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityHidden(true)
     }
 }
 
@@ -764,6 +798,8 @@ private struct DataHandlingSheet: View {
                     }
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
+
+                    section("Cloud & Family", text: "Reviewing records counts them on this device and creates a private profile ID if needed. It does not upload records, invite anyone or enable sync. Cloud AI coaching has a separate permission.")
 
                     section("Deleting local data", text: "Delete All Local Data removes this app's profile, photo, sleep records, private caches, and saved coaching from this device. It also stops future cloud AI requests. It cannot recall information previously sent to Google.")
 

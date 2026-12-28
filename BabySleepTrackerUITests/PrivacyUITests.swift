@@ -327,6 +327,47 @@ final class PrivacyUITests: XCTestCase {
         }
     }
 
+    func testCloudReviewRequiresATapAndSeparatesLinkedBreaks() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
+        app.launchEnvironment["RECORDING_REFERENCE_SCREENSHOTS"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
+        app.buttons["Settings"].tap()
+
+        let settings = TestScrollViewport(app: app, scroll: app.scrollViews["settings.scroll"])
+        let cloudButton = app.buttons["settings.cloud"]
+        settings.tap(cloudButton)
+        let navigation = app.navigationBars["Cloud & Family"]
+        XCTAssertTrue(navigation.waitForExistence(timeout: 5))
+        let cloud = TestScrollViewport(app: app, scroll: app.scrollViews["cloud.scroll"], navigation: navigation)
+        let review = app.buttons["cloud.review"]
+        let elements = app.descendants(matching: .any)
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertEqual(review.label, "Review local records")
+        XCTAssertFalse(elements["cloud.sessions"].firstMatch.exists)
+        cloud.tap(review)
+        for (key, count) in [("sessions", "1"), ("breaks", "1"), ("wakes", "0")] {
+            let row = elements["cloud." + key].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertEqual(row.value as? String, count)
+        }
+        XCTAssertEqual(review.label, "Refresh counts")
+        let permission = elements["cloud.permission"].firstMatch
+        XCTAssertTrue(permission.waitForExistence(timeout: 5))
+        XCTAssertTrue(permission.label.contains("Off."))
+        cloud.tap(review)
+        XCTAssertEqual(elements["cloud.breaks"].firstMatch.value as? String, "1")
+        XCTAssertFalse(elements["cloud.reviewFailure"].firstMatch.exists)
+        app.buttons["cloud.done"].tap()
+        XCTAssertTrue(navigation.waitForNonExistence(timeout: 5))
+        settings.tap(cloudButton)
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertEqual(review.label, "Review local records")
+        XCTAssertFalse(elements["cloud.sessions"].firstMatch.exists)
+    }
+
     func testDataHandlingExplanationIsReachableFromSettings() {
         let app = launchFixture()
         app.buttons["Settings"].tap()
