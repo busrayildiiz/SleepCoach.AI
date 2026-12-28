@@ -103,6 +103,24 @@ final class SmartReminderTests: XCTestCase {
 
     #if canImport(UserNotifications) && canImport(AVFoundation)
     @MainActor
+    func testAudibleAlarmHasARegisteredPrivateLockScreenPreview() async throws {
+        let alarm = SmartReminders.content(for: .alarm, style: .sound)
+        let categories = await UNUserNotificationCenter.current().notificationCategories()
+        let category = try XCTUnwrap(categories.first { $0.identifier == alarm.categoryIdentifier })
+        XCTAssertEqual(category.hiddenPreviewsBodyPlaceholder, "Custom Alarm")
+        XCTAssertFalse(category.options.contains(.hiddenPreviewsShowTitle))
+        XCTAssertFalse(category.options.contains(.hiddenPreviewsShowSubtitle))
+        XCTAssertTrue(category.actions.isEmpty)
+        for kind in ReminderKind.allCases where kind != .alarm {
+            XCTAssertNotEqual(SmartReminders.content(for: kind, style: .sound).categoryIdentifier,
+                              category.identifier)
+        }
+        let silent = SmartReminders.content(for: .alarm, style: .silent)
+        XCTAssertNotEqual(silent.categoryIdentifier, category.identifier)
+        XCTAssertEqual(silent.interruptionLevel, .passive)
+    }
+
+    @MainActor
     func testBundledSoundAndActualNotificationContent() throws {
         let url = try XCTUnwrap(Bundle.main.url(forResource: "SoftPing", withExtension: "wav"))
         let file = try AVAudioFile(forReading: url)

@@ -998,6 +998,36 @@ private struct ReminderSettings: View {
         }
     }
 
+    @ViewBuilder private var alarmLockScreen: some View {
+        if let settings = reminders.notificationSettings,
+           settings.authorizationStatus == .authorized || settings.authorizationStatus == .ephemeral {
+            if settings.lockScreenSetting == .disabled {
+                Button("Lock Screen alerts are off. Open iOS Settings") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                }
+                .accessibilityIdentifier("reminders.lockScreen.blocked")
+            } else if settings.lockScreenSetting == .enabled {
+                DisclosureGroup {
+                    switch settings.showPreviewsSetting {
+                    case .always: LabeledContent("Show Previews", value: "Always")
+                    case .whenAuthenticated: LabeledContent("Show Previews", value: "When Unlocked")
+                    case .never: LabeledContent("Show Previews", value: "Never")
+                    @unknown default: EmptyView()
+                    }
+                    if settings.scheduledDeliverySetting == .enabled {
+                        Text("Scheduled Summary may delay notifications from this app.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Text("If you see only a count, tap it to expand notifications. Settings → Notifications → Display As controls the layout for all apps.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } label: {
+                    LabeledContent("iOS Lock Screen", value: "Allowed")
+                }
+                .accessibilityIdentifier("reminders.lockScreen.allowed")
+            }
+        }
+    }
+
     #if DEBUG
     @ViewBuilder private var soundCheck: some View {
         if let delivery = reminders.soundCheckDate {
@@ -1095,6 +1125,7 @@ private struct ReminderSettings: View {
                         .accessibilityIdentifier("reminders.alarmStatus")
                         if reminders.alarmStyle == .sound {
                             soundAccess
+                            alarmLockScreen
                             #if DEBUG
                             if reminders.canPlaySounds { soundCheck }
                             #endif

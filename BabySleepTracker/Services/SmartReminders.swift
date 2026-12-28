@@ -231,16 +231,17 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     static let shared = SmartReminders()
     private let center = UNUserNotificationCenter.current()
     private let defaults = UserDefaults.standard
-    @Published private(set) var authorization: UNAuthorizationStatus = .notDetermined
+    // Use one iOS snapshot. Permission to play sound says nothing about Lock Screen access.
+    @Published private(set) var notificationSettings: UNNotificationSettings?
+    var authorization: UNAuthorizationStatus { notificationSettings?.authorizationStatus ?? .notDetermined }
     @Published private(set) var enabled = Set(ReminderKind.allCases.filter { UserDefaults.standard.bool(forKey: $0.key) })
     @Published private(set) var failed = false
     @Published private(set) var nextAlarm: Date?
-    @Published private(set) var notificationCenterDisabled = false
+    var notificationCenterDisabled: Bool { notificationSettings?.notificationCenterSetting == .disabled }
     @Published private var schedule: ReminderSchedule?
     @Published private(set) var alarmStyle = AlarmStyle.load(from: .standard)
-    @Published private(set) var soundSetting: UNNotificationSetting?
     var canPlaySounds: Bool {
-        (authorization == .authorized || authorization == .ephemeral) && soundSetting == .enabled
+        (authorization == .authorized || authorization == .ephemeral) && notificationSettings?.soundSetting == .enabled
     }
     private var scheduledStyle: AlarmStyle?
     var alarmPrompt: ReminderSchedule.AlarmPrompt? { schedule?.alarmPrompt }
@@ -262,8 +263,15 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     private var requestingPermission = false
     private var weeklyDate: Date?
 
+    // When iOS shows a redacted card, identify the alarm without revealing
+    // the original notification text. The Lock Screen layout stays with iOS.
+    private static let alarmCategory = UNNotificationCategory(
+        identifier: "sleepcoach.alarm", actions: [], intentIdentifiers: [],
+        hiddenPreviewsBodyPlaceholder: "Custom Alarm", options: [])
+
     func install() {
         center.delegate = self
+        center.setNotificationCategories([Self.alarmCategory])
         refreshPermission()
     }
 
@@ -291,9 +299,7 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
                 settings = await center.notificationSettings()
             }
             let previouslyAudible = canPlaySounds
-            authorization = settings.authorizationStatus
-            soundSetting = settings.soundSetting
-            notificationCenterDisabled = settings.notificationCenterSetting == .disabled
+            notificationSettings = settings
             if canPlaySounds && (!previouslyAudible || upgrade) {
                 // Replace requests scheduled before sound was available, even
                 // when the time and the user's selected style stayed the same.
@@ -363,6 +369,7 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
         content.body = kind.message
         if kind.playsSound(alarmStyle: style) {
             content.interruptionLevel = .active
+            if kind == .alarm { content.categoryIdentifier = alarmCategory.identifier }
             if let file = softPingURL {
                 content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: file.lastPathComponent))
             } else {
