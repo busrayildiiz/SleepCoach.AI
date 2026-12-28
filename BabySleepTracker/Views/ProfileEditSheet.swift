@@ -52,9 +52,9 @@ struct ProfileAvatar: View {
         .overlay(alignment: .bottomTrailing) {
             Image(systemName: "camera.fill")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(HomeColor.primaryInk)
+                .foregroundStyle(Color(red: 0.34, green: 0.22, blue: 0.09))
                 .frame(width: 24, height: 24)
-                .background(HomeColor.primary, in: Circle())
+                .background(Color(red: 1, green: 0.79, blue: 0.36).gradient, in: Circle())
                 .overlay(Circle().strokeBorder(HomeColor.card, lineWidth: 2))
         }
         .contentShape(Circle())
@@ -539,29 +539,9 @@ struct ProfileEditSheet: View {
                 .autocorrectionDisabled()
                 .submitLabel(.done)
                 .onSubmit { focused = nil }
-                .padding(.leading, 12)
-                .padding(.trailing, 46)
+                .padding(.horizontal, 12)
                 .frame(minHeight: 46)
                 .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 14))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(LinearGradient(colors: [.clear, HomeColor.warm.opacity(0.48)],
-                                                     startPoint: .center, endPoint: .trailing))
-                        .allowsHitTesting(false)
-                }
-                .overlay(alignment: .trailing) {
-                    Button { focused = field } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(HomeColor.warm)
-                            .frame(width: 28, height: 28)
-                            .background(HomeColor.breakTile, in: Circle())
-                            .frame(width: 46, height: 46)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHidden(true)
-                }
                 .accessibilityIdentifier(field == .baby ? "profile.babyName" : "profile.parentName")
             if validating && value.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 {
                 validation("Enter at least two characters.")
