@@ -13,7 +13,7 @@ struct AddRecordView: View {
             (draft.requiresEndConfirmation && !draft.hasConfirmedEnd)
     }
     let onSave: (SleepRecord) -> Bool
-    let onNightCompletion: ((SleepRecord) -> NightSleepCompletionResult)?
+    let onNightCompletion: ((SleepRecord, Bool) -> NightSleepCompletionResult)?
     let onBackfilledNight: ((SleepRecord, Bool) -> NightSleepCompletionResult)?
 
     @Environment(\.dismiss) private var dismiss
@@ -21,6 +21,7 @@ struct AddRecordView: View {
     @State private var draft: SleepRecordingDraft
     @State private var submission = RecordingSubmission()
     @State private var saveFailed = false
+    @State private var offerSleepOnly = false
     @State private var completionMessage: String?
     @State private var cancellationFailed = false
     @State private var breakParent: SleepRecord?
@@ -33,7 +34,7 @@ struct AddRecordView: View {
     init(defaultDate: Date, editingRecord: SleepRecord? = nil, vm: AddRecordViewModel,
          initialKind: SleepKind? = nil, endingOngoing: Bool = false, reviewUnconfirmed: Bool = false,
          napOnly: Bool = false,
-         onNightCompletion: ((SleepRecord) -> NightSleepCompletionResult)? = nil,
+         onNightCompletion: ((SleepRecord, Bool) -> NightSleepCompletionResult)? = nil,
          backfillCalendar: Calendar? = nil, onBackfilledNight: ((SleepRecord, Bool) -> NightSleepCompletionResult)? = nil,
          recordingCalendar: Calendar? = nil, napWindow: NapRecordingWindow? = nil,
          onSave: @escaping (SleepRecord) -> Bool) {
@@ -80,7 +81,7 @@ struct AddRecordView: View {
             RecordingScreen(title: title,
                             saveTitle: editingRecord == nil ? (vm.kind == .nightSleep ? "Save Night Sleep" : "Save Nap") : "Save Changes",
                             saveEnabled: !submission.isSubmitted && draft.isReadyToSubmit && draft.validationMessage(now: Date()) == nil,
-                            onCancel: cancel, onSave: save, spacing: usesEntryCard ? 16 : 28, usesEntryCard: usesEntryCard,
+                            onCancel: cancel, onSave: { save() }, spacing: usesEntryCard ? 16 : 28, usesEntryCard: usesEntryCard,
                             cancelTitle: reviewUnconfirmed && !draft.requiresExplicitCancellation ? "Review later" : "Cancel") {
                 if let window = draft.napWindow {
                     let format = HomeDateFormat(calendar: window.calendar, locale: .current)
@@ -161,6 +162,12 @@ struct AddRecordView: View {
                     }
                 }
             }
+            .alert("Keep Morning Wake?", isPresented: $offerSleepOnly) {
+                Button("Save Sleep Only") { save(keepingEarlierWake: true) }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text(completionMessage ?? "")
+            }
             .alert(cancellationFailed ? "Could Not Cancel" : "Could Not Save", isPresented: $saveFailed) {
                 Button("OK", role: .cancel) { }
             } message: {
@@ -201,7 +208,7 @@ struct AddRecordView: View {
         preview(start: start, end: end).validationMessage(now: Date())
     }
 
-    private func save() {
+    private func save(keepingEarlierWake: Bool = false) {
         cancellationFailed = false
         let now = Date()
         let kind = napOnly ? SleepKind.dayNap : (draft.completionCalendar == nil ? vm.kind : (editingRecord?.kind ?? vm.kind))
@@ -230,8 +237,16 @@ struct AddRecordView: View {
             let persistence = SleepRecordPersistence()
             let prior = record.isOngoing ? persistence.load()?.first { $0.id == record.id } : nil
             let canConfirm = prior.map { SleepRecordVersion($0) == editingRecord.map(SleepRecordVersion.init) } ?? (editingRecord == nil)
+            var earlierWake = false
+            let complete: ((SleepRecord) -> NightSleepCompletionResult)? = onNightCompletion.map { action in
+                { sleep in
+                    let outcome = action(sleep, keepingEarlierWake)
+                    earlierWake = outcome.state == .earlierWake
+                    return outcome
+                }
+            }
             let result = RecordingSubmission.saveHomeRecord(record, now: now, onSave: saveObservation,
-                onNightCompletion: onNightCompletion, confirmation: { saved in
+                onNightCompletion: complete, confirmation: { saved in
                     guard canConfirm, let stored = persistence.load()?.first(where: { $0.id == saved.id }),
                           ObservationProvenance.sleepIdentity(stored) == ObservationProvenance.sleepIdentity(saved) else { return nil }
                     if let prior, ObservationProvenance.sleepIdentity(prior) == ObservationProvenance.sleepIdentity(stored),
@@ -239,7 +254,8 @@ struct AddRecordView: View {
                     return StillSleepingConfirmation(record: stored, date: now, instant: ContinuousClock.now)
                 })
             completionMessage = backfillResult?.message ?? result.message
-            saveFailed = !result.succeeded
+            offerSleepOnly = earlierWake
+            saveFailed = !result.succeeded && !earlierWake
             return result.succeeded
         }, dismiss: { dismiss() })
     }

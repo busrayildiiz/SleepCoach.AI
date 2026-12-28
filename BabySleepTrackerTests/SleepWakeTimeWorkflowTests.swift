@@ -654,6 +654,46 @@ final class NightSleepCompletionTests: XCTestCase {
         XCTAssertEqual(snapshot.wakes.first?.source, .recordedUnverified)
         XCTAssertNil(snapshot.wakes.first?.completedNightID)
     }
+    func testEveningEndKeepsEarlierMorningWakeOnlyAfterConfirmation() throws {
+        let day = calendar.startOfDay(for: endpoint)
+        endpoint = day.addingTimeInterval(21 * 3600 + 39 * 60)
+        now = endpoint.addingTimeInterval(60)
+        let start = day.addingTimeInterval(20 * 3600 + 25 * 60)
+        XCTAssertTrue(sleeps.save([SleepRecord(date: start, duration: 0, kind: .nightSleep, isOngoing: true)]))
+        let original = try XCTUnwrap(sleeps.load()?.first)
+        XCTAssertTrue(wakes.save([DailyWakeRecord(day: day, wakeTime: day.addingTimeInterval(7 * 3600))]))
+        let bytes = try XCTUnwrap(defaults.data(forKey: "dailyWakeRecords_v1"))
+        let command = NightSleepCompletion(submitted: try submitted(original), now: now, calendar: calendar,
+                                           sleepPersistence: sleeps, wakePersistence: wakes)
+        XCTAssertEqual(command.execute().state, .earlierWake)
+        XCTAssertTrue(try XCTUnwrap(sleeps.load()?.first).isOngoing)
+        let result = command.execute(keepingEarlierWake: true)
+        XCTAssertTrue(result.succeeded && result.sleepPersisted)
+        XCTAssertFalse(result.wakePersisted || result.evidencePublished)
+        let saved = try XCTUnwrap(sleeps.load()?.first)
+        XCTAssertEqual(saved.id, original.id)
+        XCTAssertEqual(saved.date, start)
+        XCTAssertEqual(saved.endDate, endpoint)
+        XCTAssertEqual(saved.duration, 74)
+        XCTAssertFalse(saved.isOngoing)
+        XCTAssertEqual(defaults.data(forKey: "dailyWakeRecords_v1"), bytes)
+        XCTAssertNil(snapshot.wakes.first?.completedNightID)
+        XCTAssertNil(ObservationCompletionPending.load(defaults))
+    }
+
+    func testSleepOnlyCannotCreateWakeOrBypassOvernightConflict() throws {
+        let original = try night()
+        let command = NightSleepCompletion(submitted: try submitted(original), now: now, calendar: calendar,
+                                           sleepPersistence: sleeps, wakePersistence: wakes)
+        XCTAssertEqual(command.execute(keepingEarlierWake: true).state, .wakeConflict)
+        XCTAssertTrue((wakes.load() ?? []).isEmpty)
+        let wake = DailyWakeRecord(day: calendar.startOfDay(for: endpoint), wakeTime: endpoint.addingTimeInterval(-600))
+        XCTAssertTrue(wakes.save([wake]))
+        XCTAssertEqual(command.execute(keepingEarlierWake: true).state, .wakeConflict)
+        XCTAssertEqual(wakes.load()?.first?.wakeTime, wake.wakeTime)
+        XCTAssertTrue(try XCTUnwrap(sleeps.load()?.first).isOngoing)
+    }
+
     func testConflictingIndependentWakeIsPreservedBeforeAnyNightWrite() throws {
         let original = try night()
         let wake = DailyWakeRecord(day: calendar.startOfDay(for: endpoint), wakeTime: endpoint.addingTimeInterval(60))

@@ -402,10 +402,10 @@ struct SleepListView: View {
         }
     }
 
-    private func completeNight(_ record: SleepRecord) -> NightSleepCompletionResult {
+    private func completeNight(_ record: SleepRecord, keepingEarlierWake: Bool) -> NightSleepCompletionResult {
         saveChange(.sleep(.nightSleep), on: record.date, accepted: \.succeeded) {
             NightSleepCompletion(submitted: record, now: Date(), calendar: record.recordingCalendar ?? .current,
-                                 sleepPersistence: sleepPersistence, wakePersistence: wakePersistence).execute()
+                                 sleepPersistence: sleepPersistence, wakePersistence: wakePersistence).execute(keepingEarlierWake: keepingEarlierWake)
         }
     }
 
