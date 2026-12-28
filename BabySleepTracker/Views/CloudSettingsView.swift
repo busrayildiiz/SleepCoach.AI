@@ -21,14 +21,14 @@ struct CloudSettingsView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     localStatus
                     scopeCard
-                    SettingsSection("CLOUD ACCESS") {
+                    AppSection("CLOUD ACCESS") {
                         detail("Transfer permission", icon: "lock.shield",
                                text: "Off. Sync needs a verified account, access to this profile and your permission. Cloud AI coaching has a separate permission.")
                             .accessibilityIdentifier("cloud.permission")
-                        SettingsDivider()
+                        AppDivider()
                         detail("Family sharing", icon: "person.2",
                                text: "This profile is local. You can’t invite or manage other caregivers yet.")
-                        SettingsDivider()
+                        AppDivider()
                         detail("Restore on a new device", icon: "arrow.down.circle",
                                text: "SleepCoach can’t restore these records from the cloud. Keep them on this device until you’ve checked your new one.")
                     }
@@ -66,7 +66,7 @@ struct CloudSettingsView: View {
 
     private var localStatus: some View {
         HStack(spacing: 12) {
-            SettingsArt.nap.image(size: 44)
+            AppArt.nap.image(size: 44)
             VStack(alignment: .leading, spacing: 4) {
                 Text("This device only")
                     .homeFont(18, weight: .bold, relativeTo: .headline)
@@ -84,7 +84,7 @@ struct CloudSettingsView: View {
     }
 
     private var scopeCard: some View {
-        SettingsSection("LOCAL RECORDS", art: .overview) {
+        AppSection("LOCAL RECORDS", art: .overview) {
             VStack(alignment: .leading, spacing: 12) {
                 switch review {
                 case .idle:
@@ -99,7 +99,7 @@ struct CloudSettingsView: View {
                     .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 14))
                 case .unavailable(let reason):
                     Label(reason, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(HomeColor.warm)
+                        .messageSurface(.error)
                         .accessibilityIdentifier("cloud.reviewFailure")
                 }
                 Text("Photos, profile details, daily check-ins, plans and AI messages are excluded. Nothing is uploaded.")
@@ -145,7 +145,7 @@ struct CloudSettingsView: View {
 
     private func detail(_ title: LocalizedStringKey, icon: String, text: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 9) {
-            SettingsSymbol(name: icon)
+            AppSymbol(name: icon)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .homeFont(15, weight: .semibold, relativeTo: .subheadline)

@@ -46,9 +46,13 @@ final class PrivacyUITests: XCTestCase {
 
     /// Check the rendered surface, not just the preference used by the fixture.
     private func captureCheckIn(_ name: String, app: XCUIApplication, dark: Bool) throws {
+        try captureSurface("daily-check-in-" + (dark ? "dark-" : "light-") + name, app: app, dark: dark)
+    }
+
+    private func captureSurface(_ name: String, app: XCUIApplication, dark: Bool) throws {
         let shot = app.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
-        attachment.name = "daily-check-in-" + (dark ? "dark-" : "light-") + name
+        attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
 
@@ -306,6 +310,37 @@ final class PrivacyUITests: XCTestCase {
         app.buttons["recording.cancel"].tap()
         if !addSleep.waitForExistence(timeout: 5) {
             fail("Expected Add Sleep to return after canceling Add Nap.")
+        }
+    }
+
+    func testSharedAppearanceAcrossTabsAndProfileSheet() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
+        app.launchEnvironment["TODAY_PLAN_UI_TESTS"] = "1"
+        app.launchEnvironment["TODAY_PLAN_SCENARIO"] = "approved-awake"
+        for dark in [false, true] {
+            app.launchEnvironment["TODAY_PLAN_DARK"] = dark ? "1" : "0"
+            app.launch()
+            let name = dark ? "refresh-dark-" : "refresh-light-"
+            for (tab, id) in [("Home", "home.scroll"), ("History", "history.root"),
+                              ("AI Coach", "coach.scroll"), ("Settings", "settings.scroll")] {
+                let button = app.buttons[tab]
+                XCTAssertTrue(button.waitForExistence(timeout: 10))
+                button.tap()
+                let screen = app.scrollViews[id]
+                XCTAssertTrue(screen.waitForExistence(timeout: 5))
+                XCTAssertTrue(screen.isHittable)
+                try captureSurface(name + id, app: app, dark: dark)
+            }
+            let settings = TestScrollViewport(app: app, scroll: app.scrollViews["settings.scroll"])
+            settings.tap(app.buttons["settings.editProfile"])
+            let editor = app.navigationBars["Edit Profile"]
+            XCTAssertTrue(editor.waitForExistence(timeout: 5))
+            try captureSurface(name + "profile", app: app, dark: dark)
+            editor.buttons["Cancel"].tap()
+            XCTAssertTrue(app.buttons["settings.editProfile"].waitForExistence(timeout: 5))
+            app.terminate()
         }
     }
 

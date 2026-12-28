@@ -105,7 +105,7 @@ struct ProfileEditSheet: View {
 
     private var avatarHeader: some View {
         VStack(spacing: 6) {
-            SettingsAvatar(image: avatarImage)
+            AppAvatar(image: avatarImage)
             Text(editBabyName.isEmpty ? "Baby" : editBabyName)
                 .homeFont(21, weight: .bold, relativeTo: .title3)
                 .foregroundStyle(HomeColor.heading)
@@ -118,7 +118,7 @@ struct ProfileEditSheet: View {
     }
 
     private var parentSection: some View {
-        SettingsSection("PARENT") {
+        AppSection("PARENT") {
             formRow("Your Name", icon: "person") {
                 nameField("Your Name", prompt: "Full name", text: $editParentName, error: $parentNameError)
             }
@@ -126,17 +126,17 @@ struct ProfileEditSheet: View {
     }
 
     private var babySection: some View {
-        SettingsSection("BABY") {
+        AppSection("BABY") {
             formRow("Baby's Name", icon: "person.crop.circle") {
                 nameField("Baby's Name", prompt: "Name", text: $editBabyName, error: $babyNameError)
             }
-            SettingsDivider()
+            AppDivider()
             formRow("Date of Birth", icon: "calendar") {
                 DatePicker("Date of Birth", selection: $editBirthDate, in: ...Date(), displayedComponents: [.date])
                     .labelsHidden()
                     .environment(\.locale, Locale(identifier: "en_US"))
             }
-            SettingsDivider()
+            AppDivider()
             formRow("Gender", icon: "person.2") {
                 Picker("Gender", selection: $editBabyGender) {
                     ForEach(["Girl", "Boy", "Prefer not to say"], id: \.self) { gender in
@@ -146,7 +146,7 @@ struct ProfileEditSheet: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
             }
-            SettingsDivider()
+            AppDivider()
             formRow("Expected Naps", icon: "moon.zzz") {
                 Text(expectedNapCount)
                     .homeFont(14, weight: .medium, relativeTo: .subheadline)
@@ -157,9 +157,9 @@ struct ProfileEditSheet: View {
     }
 
     private var sleepDefaultsSection: some View {
-        SettingsSection("TYPICAL SLEEP TIMES") {
+        AppSection("TYPICAL SLEEP TIMES") {
             timeRow("Usually wakes up", art: .wake, selection: $editWakeTime)
-            SettingsDivider()
+            AppDivider()
             timeRow("Usually goes to bed", art: .night, selection: $editBedtime)
             Divider()
             Label("These times are used as defaults when no daily record is added. They improve nap and bedtime predictions.",
@@ -172,7 +172,7 @@ struct ProfileEditSheet: View {
     }
 
     private var infoCard: some View {
-        SettingsTip(
+        AppTip(
             title: "Why do we ask?",
             message: "Typical wake and bedtimes help the AI Coach predict naps even on days you forget to log. The more data, the better the predictions."
         )
@@ -189,13 +189,10 @@ struct ProfileEditSheet: View {
                     Text("Profile saved!")
                         .font(.subheadline.weight(.semibold))
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .background(
-                    Capsule()
-                        .fill(HomeColor.card)
-                        .shadow(color: HomeColor.shadow, radius: 8, y: 4)
-                )
+                .messageSurface(.success)
+                .shadow(color: HomeColor.shadow, radius: 8, y: 4)
+                .accessibilityElement(children: .combine)
+                .allowsHitTesting(false)
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -215,12 +212,12 @@ struct ProfileEditSheet: View {
                 .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 12))
                 .onChange(of: text.wrappedValue) { _ in error.wrappedValue = nil }
             if let message = error.wrappedValue {
-                Text(message).font(.caption).foregroundStyle(.red)
+                Text(message).homeFont(13, relativeTo: .footnote).messageSurface(.error, padding: 8)
             }
         }
     }
 
-    private func timeRow(_ label: LocalizedStringKey, art: SettingsArt, selection: Binding<Date>) -> some View {
+    private func timeRow(_ label: LocalizedStringKey, art: AppArt, selection: Binding<Date>) -> some View {
         fieldRow(label, icon: art.image(size: 32)) {
             DatePicker(label, selection: selection, displayedComponents: [.hourAndMinute])
                 .labelsHidden()
@@ -229,7 +226,7 @@ struct ProfileEditSheet: View {
     }
 
     private func formRow(_ label: LocalizedStringKey, icon: String, @ViewBuilder value: () -> some View) -> some View {
-        fieldRow(label, icon: SettingsSymbol(name: icon), value: value)
+        fieldRow(label, icon: AppSymbol(name: icon), value: value)
     }
 
     private func fieldRow(_ label: LocalizedStringKey, icon: some View, @ViewBuilder value: () -> some View) -> some View {

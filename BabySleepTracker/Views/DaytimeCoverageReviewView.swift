@@ -79,9 +79,9 @@ struct DaytimeCoverageReviewView: View {
                     .id(visibleUpdate?.id)
             }
         }
-        .foregroundStyle(RecordingColor.ink)
-        .background(RecordingColor.background.ignoresSafeArea())
-        .toolbarBackground(RecordingColor.background, for: .navigationBar)
+        .foregroundStyle(HomeColor.ink)
+        .background(HomeColor.stage.ignoresSafeArea())
+        .toolbarBackground(HomeColor.stage, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .navigationTitle("Daytime review")
         .navigationBarTitleDisplayMode(.inline)
@@ -100,7 +100,7 @@ struct DaytimeCoverageReviewView: View {
             }
         }
         .homePlanUpdate(visibleUpdate, onDismiss: { wakeUpdate = nil }, onRetry: {})
-        .tint(RecordingColor.accent)
+        .tint(HomeColor.accent)
         .environment(\.calendar, calendar)
         .environment(\.timeZone, calendar.timeZone)
         .onAppear(perform: appear)
@@ -169,7 +169,7 @@ struct DaytimeCoverageReviewView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(RecordingColor.accent)
+                .foregroundStyle(HomeColor.accent)
                 .accessibilityLabel("Choose another date")
                 .accessibilityIdentifier("daytimeReview.chooseDate")
                 .disabled(isWriting)
@@ -214,10 +214,10 @@ struct DaytimeCoverageReviewView: View {
         }
         switch inspection.status {
         case .unknown:
-            return ("Awaiting review", "clock", RecordingColor.secondary, RecordingColor.inset)
+            return ("Awaiting review", "clock", HomeColor.muted, HomeColor.inset)
         case .incomplete:
-            return ("Recording marked incomplete", "minus.circle", RecordingColor.secondary,
-                    RecordingColor.secondary.opacity(0.08))
+            return ("Recording marked incomplete", "minus.circle", HomeColor.muted,
+                    HomeColor.muted.opacity(0.08))
         case .confirmed:
             return (inspection.naps.isEmpty ? "Zero naps confirmed" : "Coverage confirmed by you",
                     "checkmark.circle", ObservationStatusColor.verified, ObservationStatusColor.verified.opacity(0.10))
@@ -255,10 +255,10 @@ struct DaytimeCoverageReviewView: View {
                 }
             }
             .font(.footnote)
-            .foregroundStyle(RecordingColor.secondary)
+            .foregroundStyle(HomeColor.muted)
             if dynamicType.isAccessibilitySize {
                 stackedBoundaries(morning, following: following)
-                Text(day, format: zone).font(.footnote).foregroundStyle(RecordingColor.secondary)
+                Text(day, format: zone).font(.footnote).foregroundStyle(HomeColor.muted)
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 12) {
@@ -294,7 +294,7 @@ struct DaytimeCoverageReviewView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.caption).foregroundStyle(RecordingColor.secondary)
+                    Text(title).font(.caption).foregroundStyle(HomeColor.muted)
                     if let time = boundary.time {
                         Text(time, format: timeStyle)
                             .font(.title3.weight(.bold))
@@ -338,7 +338,7 @@ struct DaytimeCoverageReviewView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(RecordingColor.accent)
+                    .foregroundStyle(HomeColor.accent)
                     .accessibilityLabel(boundary.status == .missing ? "Record morning wake" : "Edit morning wake")
                     .accessibilityHint(Text(boundary.day, format: dateStyle))
                     .accessibilityIdentifier("\(identifier).edit")
@@ -347,7 +347,7 @@ struct DaytimeCoverageReviewView: View {
             if !canEdit && (boundary.status == .missing || boundary.status == .unverified) {
                 Text("Use Today’s Wake-up on Home to record an observed wake.")
                     .font(.footnote)
-                    .foregroundStyle(RecordingColor.secondary)
+                    .foregroundStyle(HomeColor.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -355,7 +355,7 @@ struct DaytimeCoverageReviewView: View {
 
     private func boundaryDate(_ day: Date) -> some View {
         Text(day, format: shortDateStyle)
-            .foregroundStyle(RecordingColor.secondary)
+            .foregroundStyle(HomeColor.muted)
             .accessibilityLabel(Text(day, format: dateStyle))
     }
 
@@ -434,7 +434,7 @@ struct DaytimeCoverageReviewView: View {
                 }
                 .background(alignment: .leading) {
                     if !dynamicType.isAccessibilitySize && naps.count > 1 {
-                        Rectangle().fill(RecordingColor.border)
+                        Rectangle().fill(HomeColor.line)
                             .frame(width: 1).padding(.leading, 23).padding(.vertical, 30)
                             .accessibilityHidden(true).allowsHitTesting(false)
                     }
@@ -456,7 +456,7 @@ struct DaytimeCoverageReviewView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(RecordingColor.accent)
+        .foregroundStyle(HomeColor.accent)
         .accessibilityIdentifier("daytimeReview.addNap")
     }
 
@@ -492,11 +492,11 @@ struct DaytimeCoverageReviewView: View {
             if !dynamicType.isAccessibilitySize {
                 Text("\(index + 1)")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(RecordingColor.secondary)
+                    .foregroundStyle(HomeColor.muted)
                     .padding(5)
                     .frame(minWidth: 22, minHeight: 22)
-                    .background(RecordingColor.inset, in: Circle())
-                    .background(RecordingColor.background, in: Circle())
+                    .background(HomeColor.inset, in: Circle())
+                    .background(HomeColor.stage, in: Circle())
                     .padding(.top, 4)
                     .accessibilityHidden(true)
             }
@@ -509,7 +509,7 @@ struct DaytimeCoverageReviewView: View {
                     .frame(minWidth: 44, minHeight: 44, alignment: dynamicType.isAccessibilitySize ? .leading : .trailing)
                     .contentShape(Rectangle())
             }
-            .foregroundStyle(RecordingColor.accent)
+            .foregroundStyle(HomeColor.accent)
             .buttonStyle(.plain)
             .accessibilityLabel(nap.isOngoing ? "Record end of nap \(index + 1)" : "Edit nap \(index + 1)")
             .accessibilityHint(Text(nap.start, format: dateStyle.hour().minute()))
@@ -542,7 +542,7 @@ struct DaytimeCoverageReviewView: View {
     private func napInterval(_ nap: DaytimeCoverageReview.Nap) -> some View {
         if !nap.isOngoing, !nap.usesLegacyDuration, let end = nap.end, end > nap.start, end <= Date(),
            let minutes = Int(exactly: (end.timeIntervalSince(nap.start) / 60).rounded(.down)) {
-            Text("\(minutes) min interval").foregroundStyle(RecordingColor.secondary)
+            Text("\(minutes) min interval").foregroundStyle(HomeColor.muted)
         }
     }
 
@@ -562,14 +562,14 @@ struct DaytimeCoverageReviewView: View {
             .reviewSurface()
             Text("Individual recordings keep their verification status.")
                 .font(.footnote)
-                .foregroundStyle(RecordingColor.secondary)
+                .foregroundStyle(HomeColor.muted)
             if model.canWithdraw {
                 Button(status == .confirmed ? "Withdraw confirmation" : "Withdraw saved answer", role: .destructive) {
                     showWithdrawal = true
                 }
                 .font(.footnote)
                 .buttonStyle(.plain)
-                .foregroundStyle(Color(uiColor: .systemRed))
+                .foregroundStyle(HomeColor.error)
                 .frame(minHeight: 44)
                 .disabled(isWriting)
                 .accessibilityIdentifier("daytimeReview.withdraw")
@@ -585,14 +585,14 @@ struct DaytimeCoverageReviewView: View {
         } label: {
             Label(title, systemImage: selected ? "largecircle.fill.circle" : "circle")
                 .font(.body.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? RecordingColor.accent : RecordingColor.ink)
+                .foregroundStyle(selected ? HomeColor.accent : HomeColor.ink)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                .background(selected ? RecordingColor.inset : .clear)
+                .background(selected ? HomeColor.inset : .clear)
                 .overlay(alignment: .leading) {
                     if selected {
-                        Capsule().fill(RecordingColor.accent).frame(width: 3)
+                        Capsule().fill(HomeColor.accent).frame(width: 3)
                             .padding(.vertical, 10)
                             .accessibilityHidden(true)
                             .allowsHitTesting(false)
@@ -631,12 +631,12 @@ struct DaytimeCoverageReviewView: View {
                     .accessibilityHint(Text(saveHint(inspection.status)))
                 }
             }
-            .foregroundStyle(RecordingColor.secondary)
+            .foregroundStyle(HomeColor.muted)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18)
             .padding(.vertical, 9)
         }
-        .background(RecordingColor.background)
+        .background(HomeColor.stage)
     }
 
     private func saveHint(_ status: DaytimeCoverageInspection.Status) -> LocalizedStringKey {
@@ -647,20 +647,10 @@ struct DaytimeCoverageReviewView: View {
 
     private func primaryAction(_ title: LocalizedStringKey, identifier: String,
                                disabled: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(disabled ? RecordingColor.secondary : .white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(disabled ? RecordingColor.inset : RecordingColor.actionFill,
-                            in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .accessibilityIdentifier(identifier)
+        Button(title, action: action)
+            .buttonStyle(HomeActionStyle(primary: true, minHeight: 52))
+            .disabled(disabled)
+            .accessibilityIdentifier(identifier)
     }
 
     private func feedbackText(_ feedback: DaytimeCoverageReviewModel.Feedback) -> some View {
@@ -674,8 +664,16 @@ struct DaytimeCoverageReviewView: View {
         case .withdrawn: message = "Daytime answer withdrawn."
         case .withdrawalFailed: message = "Couldn’t verify withdrawal. Check the current status and try again."
         }
+        let tone: MessageTone
+        switch feedback {
+        case .saved, .withdrawn: tone = .success
+        case .changed, .calendarChanged: tone = .guidance
+        default: tone = .error
+        }
         return Text(message)
-            .foregroundStyle(.secondary)
+            .homeFont(13, weight: .medium, relativeTo: .footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .messageSurface(tone, padding: 10)
             .accessibilityIdentifier("daytimeReview.feedback")
             .accessibilityFocused($feedbackFocused)
     }
@@ -761,10 +759,7 @@ private struct ReviewSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         if visible {
-            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-            content
-                .background(RecordingColor.surface, in: shape)
-                .overlay(shape.strokeBorder(RecordingColor.border, lineWidth: 1).allowsHitTesting(false))
+            content.modifier(HomeCardSurface())
         } else {
             content
         }
@@ -778,8 +773,6 @@ private extension View {
         font(.footnote)
             .foregroundStyle(ObservationStatusColor.caution)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(13)
-            .background(ObservationStatusColor.caution.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .messageSurface()
     }
 }

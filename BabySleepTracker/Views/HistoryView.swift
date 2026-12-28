@@ -182,11 +182,11 @@ struct HistoryView: View {
     private var header: some View {
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         return layout {
-            Text("History").homeFont(28, weight: .bold).foregroundStyle(HomeColor.heading)
+            AppPageTitle("History")
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button { openPicker(week: false) } label: {
                 HStack(spacing: 6) {
-                    HistoryArt("HomeSleepOverview", 30)
+                    AppArt.overview.image(size: 30)
                     Text(displayed, format: .dateTime.month(.wide).year()).homeFont(14, weight: .semibold)
                     Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(HomeColor.accent)
                 }.frame(minHeight: 44)
@@ -227,10 +227,14 @@ struct HistoryView: View {
         NavigationStack {
             ScrollView {
                 DatePicker("Date", selection: $picked, in: ...now, displayedComponents: .date)
-                    .datePickerStyle(.graphical).padding()
+                    .datePickerStyle(.graphical).padding(12)
+                    .modifier(HomeCardSurface()).padding(13)
                 Button("Today") { picker = false; select(today) }.frame(minHeight: 44)
                     .accessibilityIdentifier("history.today")
             }
+            .background(HomeColor.stage.ignoresSafeArea())
+            .toolbarBackground(HomeColor.stage, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(pickingWeek ? "Week ending" : "Select date")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picker = false } }

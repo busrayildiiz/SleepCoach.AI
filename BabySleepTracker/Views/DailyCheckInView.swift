@@ -17,7 +17,7 @@ struct DailyCheckInInvitation: View {
             } catch { failed = true }
         } label: {
             HStack(spacing: 11) {
-                HistoryArt("TodaySleepBedtimeRoutine", 49)
+                AppArt.coach.image(size: 44)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(saved?.guidance == nil ? "How was sleep today?" : "Today’s check-in")
                         .homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
@@ -55,12 +55,12 @@ struct DailyCheckInInvitation: View {
 private extension DailySleepCheckIn.Question {
     var art: String {
         switch self {
-        case .settling: return "TodaySleepNapActive"
-        case .feeding: return "TodayPlanWakeTime"
-        case .closeness: return "TodaySleepNightActive"
-        case .practice: return "HomeAICoach"
+        case .settling: return AppArt.nap.rawValue
+        case .feeding: return AppArt.wake.rawValue
+        case .closeness: return AppArt.night.rawValue
+        case .practice: return AppArt.coach.rawValue
         case .outcome: return "TodaySleepNapCompleted"
-        case .cues: return "TodayPlanWakeTime"
+        case .cues: return AppArt.wake.rawValue
         case .routine: return "TodaySleepBedtimeRoutine"
         case .waking: return "TodaySleepLikelyNext"
         case .mood: return "TodaySleepMorningConfirmed"
@@ -237,10 +237,10 @@ private struct DailyCheckInView: View {
             .onAppear { promptFocused = true }
         if let note = flow.draft.guidance {
             HStack(alignment: .top, spacing: 10) {
-                HomeArt.coach.image(size: 39)
+                AppArt.coach.image(size: 39)
                 Text(note).homeFont(14).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(14).background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 20))
+            }.messageSurface(padding: 14)
         }
         VStack(spacing: 0) {
             ForEach(flow.questions, id: \.self) { item in

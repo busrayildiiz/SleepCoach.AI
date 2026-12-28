@@ -15,8 +15,11 @@ enum HomeColor {
     static let track = adaptive(0xE8E0EB, 0x4A4052)
     static let ribbon = adaptive(0xAA89DE, 0xB69AE7)
     static let inset = adaptive(0xF5EFFB, 0x382D44)
+    static let error = adaptive(0xA13449, 0xFFAFBA)
+    static let errorBackground = adaptive(0xFFF0EF, 0x442D38)
     static let live = adaptive(0x23765D, 0xA0D7BA)
     static let liveBackground = adaptive(0xE8F4EE, 0x2D4339)
+    static let amber = adaptive(0xD99432, 0xEDBD73)
     static let warm = adaptive(0x906024, 0xE6BD79)
     static let coach = adaptive(0xFFF4E2, 0x352C30)
     static let coachLine = adaptive(0xF0DFC3, 0x504238)
@@ -39,35 +42,30 @@ enum HomeColor {
     }
 }
 
-enum HomeArt: String {
-    case plan = "TodayPlanHeader"
-    case morningWake = "TodayPlanWakeTime"
-    case nap = "TodaySleepZzzCloud"
-    case bedtime = "TodayPlanBedtime"
-    case bedtimePlanned = "TodayPlanBedtimePlanned"
-    case coach = "HomeAICoach"
-    case overview = "HomeSleepOverviewSummary"
+enum AppArt: String {
+    case plan = "SettingsPlan"
+    case wake = "SettingsWake"
+    case nap = "SettingsNap"
+    case night = "SettingsNight"
+    case coach = "SettingsCoach"
+    case overview = "SettingsOverview"
 
     func image(size: CGFloat) -> some View {
-        Image(rawValue)
-            .renderingMode(.original)
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        Image(rawValue).renderingMode(.original).resizable().scaledToFit()
+            .frame(width: size, height: size).accessibilityHidden(true)
     }
 }
 
 struct HomeSectionLabel: View {
     let title: LocalizedStringKey
-    let art: HomeArt
+    let art: AppArt
 
     var body: some View {
         HStack(spacing: 7) {
             art.image(size: 42)
             Text(title)
                 .tracking(1)
-                .homeFont(11, weight: .medium, relativeTo: .caption)
+                .homeFont(11.5, weight: .bold, relativeTo: .caption)
                 .foregroundStyle(HomeColor.accent)
                 .accessibilityAddTraits(.isHeader)
         }
@@ -76,9 +74,10 @@ struct HomeSectionLabel: View {
 
 struct HomeCardSurface: ViewModifier {
     var overview = false
+    var radius: CGFloat = 24
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 24)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .background {
                 shape.fill(HomeColor.card)
@@ -114,7 +113,7 @@ struct HomeCoachInvitation: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Color.clear.frame(width: 32, height: 32)
-                    .overlay { HomeArt.coach.image(size: 42) }
+                    .overlay { AppArt.coach.image(size: 42) }
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
@@ -147,6 +146,7 @@ struct HomeCoachInvitation: View {
 }
 
 struct HomeActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     var primary = false
     var minHeight: CGFloat = 44
     var borderColor = HomeColor.line
@@ -156,11 +156,11 @@ struct HomeActionStyle: ButtonStyle {
         configuration.label
             .homeFont(14, weight: .medium, relativeTo: .subheadline)
             .multilineTextAlignment(.center)
-            .foregroundStyle(primary ? HomeColor.primaryInk : HomeColor.ink)
+            .foregroundStyle(!isEnabled ? HomeColor.muted : (primary ? HomeColor.primaryInk : HomeColor.ink))
             .padding(.horizontal, 8)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, minHeight: minHeight, maxHeight: fillsHeight ? .infinity : nil)
-            .background(primary ? HomeColor.primary : HomeColor.card, in: RoundedRectangle(cornerRadius: 22))
+            .background(!isEnabled ? HomeColor.metric : (primary ? HomeColor.primary : HomeColor.card), in: RoundedRectangle(cornerRadius: 22))
             .overlay {
                 if !primary { RoundedRectangle(cornerRadius: 22).strokeBorder(borderColor).allowsHitTesting(false) }
             }
@@ -249,5 +249,186 @@ private struct HomeFont: ViewModifier {
 extension View {
     func homeFont(_ size: CGFloat, weight: Font.Weight = .regular, relativeTo: Font.TextStyle = .body) -> some View {
         modifier(HomeFont(size: size, weight: weight, relativeTo: relativeTo))
+    }
+}
+
+
+struct AppPageTitle: View {
+    let title: LocalizedStringKey
+    init(_ title: LocalizedStringKey) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .homeFont(28, weight: .bold, relativeTo: .title)
+            .foregroundStyle(HomeColor.heading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+enum MessageTone {
+    case guidance, success, error
+
+    var ink: Color {
+        switch self {
+        case .guidance: return HomeColor.warm
+        case .success: return HomeColor.live
+        case .error: return HomeColor.error
+        }
+    }
+
+    var fill: Color {
+        switch self {
+        case .guidance: return HomeColor.coach
+        case .success: return HomeColor.liveBackground
+        case .error: return HomeColor.errorBackground
+        }
+    }
+}
+
+extension View {
+    /// Preserve the message's own label, focus and accessibility identifier.
+    func messageSurface(_ tone: MessageTone = .guidance, padding: CGFloat = 12) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return self
+            .foregroundStyle(tone.ink)
+            .padding(padding)
+            .background(tone.fill, in: shape)
+            .overlay {
+                shape.strokeBorder(tone == .guidance ? HomeColor.coachLine : tone.ink.opacity(0.22))
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+// MARK: - Shared artwork, guidance and sections
+
+struct AppTip: View {
+    let title: LocalizedStringKey
+    let message: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            AppArt.coach.image(size: 34)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .homeFont(15, weight: .semibold, relativeTo: .headline)
+                    .foregroundStyle(HomeColor.heading)
+                    .accessibilityAddTraits(.isHeader)
+                Text(message)
+                    .homeFont(13, relativeTo: .subheadline)
+                    .foregroundStyle(HomeColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .messageSurface(padding: 15)
+    }
+}
+
+struct AppAvatar: View {
+    let image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Circle().fill(HomeColor.inset)
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                AppArt.nap.image(size: 46)
+            }
+        }
+        .frame(width: 64, height: 64)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+    }
+}
+
+struct AppSection<Content: View>: View {
+    let title: LocalizedStringKey
+    let art: AppArt?
+    let content: Content
+
+    init(_ title: LocalizedStringKey, art: AppArt? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.art = art
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                if let art { art.image(size: 28) }
+                Text(title)
+                    .tracking(1)
+                    .homeFont(11.5, weight: .bold, relativeTo: .caption)
+                    .foregroundStyle(HomeColor.accent)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .padding(.bottom, 4)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 15)
+        .padding(.top, 15)
+        .padding(.bottom, 6)
+        .modifier(HomeCardSurface())
+    }
+}
+
+struct AppSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(HomeColor.accent)
+            .frame(width: 32, height: 32)
+            .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 11))
+            .accessibilityHidden(true)
+    }
+}
+
+struct AppDivider: View {
+    var body: some View {
+        Divider().padding(.leading, 41)
+    }
+}
+
+struct AppPreference: View {
+    @Environment(\.dynamicTypeSize) private var type
+    let title: LocalizedStringKey
+    let subtitle: LocalizedStringKey
+    let icon: String
+    @Binding var isOn: Bool
+
+    init(_ title: LocalizedStringKey, _ subtitle: LocalizedStringKey, icon: String, isOn: Binding<Bool>) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        _isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            HStack(spacing: 9) {
+                if !type.isAccessibilitySize { AppSymbol(name: icon) }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .homeFont(15, weight: .semibold, relativeTo: .subheadline)
+                        .foregroundStyle(HomeColor.heading)
+                    Text(subtitle)
+                        .homeFont(12, relativeTo: .footnote)
+                        .foregroundStyle(HomeColor.muted)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(minHeight: 44)
+        .padding(.vertical, 8)
+        .accessibilityLabel(Text(title))
+        .accessibilityHint(Text(subtitle))
     }
 }

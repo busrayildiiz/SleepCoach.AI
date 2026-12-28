@@ -54,16 +54,18 @@ struct RootView: View {
                 protectedDataUnavailable
             }
         }
+        .tint(HomeColor.accent)
+        .fontDesign(.rounded)
         .privacySensitive()
         .background(AppPrivacyShield())
         .overlay {
             if scenePhase != .active {
-                Color(.systemBackground)
+                HomeColor.stage
                     .ignoresSafeArea()
                     .overlay {
                         Image(systemName: "moon.stars.fill")
                             .font(.largeTitle)
-                            .foregroundStyle(.indigo)
+                            .foregroundStyle(HomeColor.accent)
                     }
                     .accessibilityLabel("SleepCoach")
             }
@@ -118,23 +120,21 @@ struct RootView: View {
     }
 
     private var protectedDataUnavailable: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "lock.shield")
-                .font(.largeTitle)
-                .foregroundStyle(.indigo)
-            Text("Your data is protected")
-                .font(.title2.weight(.semibold))
-            Text(storageStatus.failureMessage ?? "Unlock your device to open your saved profile and sleep records.")
-                .font(.body)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Button("Try Again") { reopenPrivateData() }
-                .buttonStyle(.borderedProminent)
-                .tint(.indigo)
+        ScrollView {
+            VStack(spacing: 16) {
+                AppSymbol(name: "lock.shield")
+                AppPageTitle("Your data is protected")
+                Text(storageStatus.failureMessage ?? "Unlock your device to open your saved profile and sleep records.")
+                    .homeFont(15).foregroundStyle(HomeColor.muted)
+                Button("Try Again") { reopenPrivateData() }
+                    .buttonStyle(HomeActionStyle(primary: true, minHeight: 52))
+            }
+            .multilineTextAlignment(.center)
+            .padding(20)
+            .modifier(HomeCardSurface())
+            .padding(16)
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemBackground))
+        .background(HomeColor.stage.ignoresSafeArea())
         .accessibilityIdentifier("protectedDataUnavailable")
     }
 
@@ -225,7 +225,7 @@ private struct AppPrivacyShield: UIViewRepresentable {
             }
             let shield = UIView(frame: window.bounds)
             shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            shield.backgroundColor = .systemBackground
+            shield.backgroundColor = UIColor(HomeColor.stage)
             shield.isOpaque = true
             shield.isUserInteractionEnabled = false
             shield.accessibilityViewIsModal = true
@@ -233,7 +233,7 @@ private struct AppPrivacyShield: UIViewRepresentable {
             shield.accessibilityLabel = "SleepCoach"
             shield.accessibilityIdentifier = "privacy.windowCover"
             let symbol = UIImageView(image: UIImage(systemName: "moon.stars.fill"))
-            symbol.tintColor = .systemIndigo
+            symbol.tintColor = UIColor(HomeColor.accent)
             symbol.contentMode = .scaleAspectFit
             symbol.translatesAutoresizingMaskIntoConstraints = false
             shield.addSubview(symbol)
@@ -276,95 +276,37 @@ struct WelcomeView: View {
     }
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(hex: "EEF0FF"), Color(hex: "F8F0FF")],
-                startPoint: .top, endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            VStack(spacing: 32) {
-                Spacer()
-
-                // Illustration
-                Text("🌙").font(.system(size: 80))
-
-                VStack(spacing: 8) {
-                    Text("Welcome, \(babyName)! 💜")
-                        .font(.title.weight(.bold))
-                    Text("We're ready to help you understand\nyour baby's sleep better.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+        ScrollView {
+            VStack(spacing: 18) {
+                AppArt.wake.image(size: 94)
+                AppPageTitle("Welcome, \(babyName)!")
+                    .multilineTextAlignment(.center)
+                AppSection("BABY PROFILE", art: .nap) {
+                    summaryRow(icon: "calendar", title: "Age", value: babyAge)
+                    AppDivider()
+                    summaryRow(icon: "slider.horizontal.3", title: "Smart Features", value: "Review your preferences in Settings")
+                    AppDivider()
+                    summaryRow(icon: "star", title: "First Steps", value: "Track today's naps and sleep")
                 }
-
-                // Summary card
-                VStack(spacing: 0) {
-                    summaryRow(icon: "face.smiling", iconColor: Color(hex: "6B63D8"),
-                               title: "Age", value: babyAge)
-                    Divider().padding(.leading, 52)
-                    summaryRow(icon: "sparkles", iconColor: Color(hex: "6B63D8"),
-                               title: "Smart Features", value: "3 features enabled",
-                               valueColor: .green)
-                    Divider().padding(.leading, 52)
-                    summaryRow(icon: "star.fill", iconColor: Color(hex: "6B63D8"),
-                               title: "First Steps", value: "Track today's naps and sleep")
-                }
-                .background(
-                    RoundedRectangle(cornerRadius: 18)
-                        .fill(Color(.systemBackground))
-                )
-                .padding(.horizontal, 24)
-
-                Spacer()
-
-                Button(action: onContinue) {
-                    HStack(spacing: 8) {
-                        Text("Start Tracking Sleep")
-                            .font(.headline)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(Color(hex: "6B63D8"))
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 40)
+                Button("Start Tracking Sleep", action: onContinue)
+                    .buttonStyle(HomeActionStyle(primary: true, minHeight: 52))
             }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 24)
         }
+        .background(HomeColor.stage.ignoresSafeArea())
     }
 
-    private func summaryRow(icon: String, iconColor: Color,
-                            title: String, value: String,
-                            valueColor: Color = .secondary) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(iconColor.opacity(0.10))
-                    .frame(width: 36, height: 36)
-                Image(systemName: icon)
-                    .font(.system(size: 15))
-                    .foregroundStyle(iconColor)
+    private func summaryRow(icon: String, title: LocalizedStringKey, value: String) -> some View {
+        HStack(spacing: 9) {
+            AppSymbol(name: icon)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).homeFont(15, weight: .semibold).foregroundStyle(HomeColor.heading)
+                Text(value).homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
             }
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-            Spacer()
-            Text(value)
-                .font(.caption)
-                .foregroundStyle(valueColor)
-            Image(systemName: "chevron.right")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
     }
 }
 

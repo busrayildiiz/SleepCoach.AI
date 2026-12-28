@@ -7,22 +7,22 @@ struct LogInView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                Image(systemName: "person.crop.circle")
-                    .font(.system(size: 56))
-                    .foregroundStyle(Color(hex: "6B63D8"))
-                Text("Your profile lives here")
-                    .font(.title2.weight(.semibold))
-                Text("This version uses a local profile on this device. You don't need an email address or password to track sleep.")
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-                Button("Create a Profile") { authState = .creatingAccount }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(hex: "6B63D8"))
+            ScrollView {
+                VStack(spacing: 16) {
+                    AppArt.nap.image(size: 86)
+                    AppPageTitle("Your profile lives here")
+                    Text("This version uses a local profile on this device. You don't need an email address or password to track sleep.")
+                        .homeFont(15).foregroundStyle(HomeColor.muted)
+                    Button("Create a Profile") { authState = .creatingAccount }
+                        .buttonStyle(HomeActionStyle(primary: true, minHeight: 52))
+                }
+                .multilineTextAlignment(.center)
+                .padding(20)
+                .modifier(HomeCardSurface())
+                .padding(16)
             }
-            .padding(28)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(.systemGroupedBackground))
+            .background(HomeColor.stage.ignoresSafeArea())
+            .toolbarBackground(HomeColor.stage, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Back") { authState = .landing }

@@ -99,10 +99,7 @@ struct SettingsView: View {
         let accounting = SleepAccounting(records: records, now: Date(), calendar: .current)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Settings")
-                    .homeFont(28, weight: .bold, relativeTo: .title)
-                    .foregroundStyle(HomeColor.heading)
-                    .accessibilityAddTraits(.isHeader)
+                AppPageTitle("Settings")
                     .padding(.horizontal, 6)
                 profileCard
                 sleepInsightCard(change: weekVsLastWeek(accounting))
@@ -186,9 +183,10 @@ struct SettingsView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(spacing: 14))
 
+        let photo = avatarImage
         return layout {
             PhotosPicker(selection: $selectedPhoto, matching: .images, photoLibrary: .shared()) {
-                SettingsAvatar(image: avatarImage)
+                AppAvatar(image: photo)
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 11, weight: .semibold))
@@ -233,7 +231,7 @@ struct SettingsView: View {
             if change == 0 { return "Recorded sleep was the same across the last two weeks." }
             return "Recorded sleep was \(abs(change))% \(change > 0 ? "longer" : "shorter") over the last seven days than the previous seven."
         } ?? "Weekly comparisons need confirmed recording coverage."
-        return SettingsTip(title: "Sleep Insight", message: message)
+        return AppTip(title: "Sleep Insight", message: message)
     }
 
     private func atAGlanceCard(averageNap: (minutes: Int, days: Int)?, frequency: String) -> some View {
@@ -243,7 +241,7 @@ struct SettingsView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                SettingsArt.overview.image(size: 30)
+                AppArt.overview.image(size: 30)
                 Text("\(babyName) at a Glance")
                     .homeFont(16, weight: .semibold, relativeTo: .headline)
                     .foregroundStyle(HomeColor.heading)
@@ -282,35 +280,35 @@ struct SettingsView: View {
     // MARK: - Settings
 
     private var napRemindersSection: some View {
-        SettingsSection("NAP & REMINDERS", art: .plan) {
-            reminder("Nap Reminders", "Schedule and alerts", icon: "bell", isOn: $napRemindersOn)
+        AppSection("NAP & REMINDERS", art: .plan) {
+            AppPreference("Nap Reminders", "Preference only · Alerts aren’t available yet", icon: "bell", isOn: $napRemindersOn)
                 .accessibilityIdentifier("settings.napReminders")
-            SettingsDivider()
-            reminder("Smart Suggestions", "Get personalized nap tips", icon: "sparkles", isOn: $smartSuggestionsOn)
+            AppDivider()
+            AppPreference("Smart Suggestions", "Get personalized nap tips", icon: "sparkles", isOn: $smartSuggestionsOn)
                 .accessibilityIdentifier("settings.smartSuggestions")
-            SettingsDivider()
+            AppDivider()
             row("Nap Window", "Set daily nap windows", icon: "calendar")
         }
     }
 
     private var babyProfileSection: some View {
-        SettingsSection("BABY PROFILE") {
+        AppSection("BABY PROFILE") {
             actionRow("\(babyName)'s Profile", "Age, sleep needs, and more", icon: "person.crop.circle") {
                 showProfileEdit = true
             }
-            SettingsDivider()
+            AppDivider()
             row("Development Info", "Milestones & insights", icon: "list.clipboard")
         }
     }
 
     private var cloudSection: some View {
-        SettingsSection("CLOUD & FAMILY") {
+        AppSection("CLOUD & FAMILY") {
             actionRow("Cloud sync", "This device only · Review records", icon: "cloud") {
                 showCloudSettings = true
             }
             .accessibilityIdentifier("settings.cloud")
             #if DEBUG
-            SettingsDivider()
+            AppDivider()
             actionRow("Family sharing demo", "Sample accounts only", icon: "person.2") {
                 showFamilyDemo = true
             }
@@ -322,20 +320,20 @@ struct SettingsView: View {
     private var preferencesAndQuickActions: some View {
         let column = typeSize > .large ? GridItem(.flexible()) : GridItem(.adaptive(minimum: 171), spacing: 12)
         return LazyVGrid(columns: [column], alignment: .leading, spacing: 12) {
-            SettingsSection("PREFERENCES") {
+            AppSection("PREFERENCES") {
                 actionRow("Appearance", appearanceLabel, icon: "circle.lefthalf.filled") {
                     showAppearanceSheet = true
                 }
                 .accessibilityIdentifier("settings.appearance")
-                SettingsDivider()
+                AppDivider()
                 row("Language", "English", icon: "globe")
-                SettingsDivider()
+                AppDivider()
                 row("Quiet Hours", "10 PM – 7 AM · Off", icon: "bell.slash")
             }
 
-            SettingsSection("QUICK ACTIONS") {
+            AppSection("QUICK ACTIONS") {
                 row("Export Sleep", "PDF / CSV", icon: "square.and.arrow.up")
-                SettingsDivider()
+                AppDivider()
                 row("Widget Settings", "Lock & Home Screen", icon: "square.grid.2x2")
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -343,7 +341,7 @@ struct SettingsView: View {
     }
 
     private var privacySection: some View {
-        SettingsSection("PRIVACY & DATA") {
+        AppSection("PRIVACY & DATA") {
             VStack(alignment: .leading, spacing: 6) {
                 if CloudAIPrivacy.isCloudAIAvailable {
                     Toggle("Cloud AI coaching", isOn: Binding(
@@ -374,7 +372,7 @@ struct SettingsView: View {
             } label: {
                 Label("Delete All Local Data", systemImage: "trash")
                     .homeFont(15, weight: .medium)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(HomeColor.error)
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -449,16 +447,16 @@ struct SettingsView: View {
     // MARK: - Support
 
     private var supportSection: some View {
-        SettingsSection("SUPPORT") {
+        AppSection("SUPPORT") {
             row("Help Center", "Articles and guides", icon: "questionmark.circle")
-            SettingsDivider()
+            AppDivider()
             row("Contact Us", "We're here to help", icon: "message")
-            SettingsDivider()
+            AppDivider()
             actionRow("How Your Data Is Used", "Storage, sharing, and deletion", icon: "checkmark.shield") {
                 showDataHandling = true
             }
             .accessibilityIdentifier("privacy.dataHandling")
-            SettingsDivider()
+            AppDivider()
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             row("About", version.map { "Version \($0)" } ?? "SleepCoach.AI", icon: "info.circle")
         }
@@ -487,7 +485,7 @@ struct SettingsView: View {
 
     private func row(_ title: String, _ subtitle: String, icon: String) -> some View {
         HStack(spacing: 9) {
-            SettingsSymbol(name: icon)
+            AppSymbol(name: icon)
             rowText(title, subtitle)
         }
         .padding(.vertical, 10)
@@ -507,19 +505,6 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func reminder(_ title: String, _ subtitle: String, icon: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            HStack(spacing: 9) {
-                if !typeSize.isAccessibilitySize { SettingsSymbol(name: icon) }
-                rowText(title, subtitle)
-            }
-        }
-        .frame(minHeight: 44)
-        .padding(.vertical, 8)
-        .accessibilityLabel(Text(title))
-        .accessibilityHint(Text(subtitle))
-    }
-
     private var babyAgeText: String {
            let birthDate: Date?
            if let saved = SecureDataStore.shared.object(forKey: "babyBirthDate") as? Date {
@@ -535,122 +520,6 @@ struct SettingsView: View {
            if months < 24 { return "\(months) months" }
            return "\(months / 12) years"
        }
-}
-
-// MARK: - Shared settings and profile styling
-
-enum SettingsArt: String {
-    case nap = "SettingsNap"
-    case coach = "SettingsCoach"
-    case overview = "SettingsOverview"
-    case plan = "SettingsPlan"
-    case wake = "SettingsWake"
-    case night = "SettingsNight"
-
-    func image(size: CGFloat) -> some View {
-        Image(rawValue)
-            .renderingMode(.original)
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}
-
-struct SettingsTip: View {
-    let title: LocalizedStringKey
-    let message: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            SettingsArt.coach.image(size: 34)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .homeFont(15, weight: .semibold, relativeTo: .headline)
-                    .foregroundStyle(HomeColor.heading)
-                    .accessibilityAddTraits(.isHeader)
-                Text(message)
-                    .homeFont(13, relativeTo: .subheadline)
-                    .foregroundStyle(HomeColor.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(15)
-        .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(HomeColor.coachLine) }
-    }
-}
-
-struct SettingsAvatar: View {
-    let image: UIImage?
-
-    var body: some View {
-        ZStack {
-            Circle().fill(HomeColor.inset)
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                SettingsArt.nap.image(size: 46)
-            }
-        }
-        .frame(width: 64, height: 64)
-        .clipShape(Circle())
-        .accessibilityHidden(true)
-    }
-}
-
-struct SettingsSection<Content: View>: View {
-    let title: LocalizedStringKey
-    let art: SettingsArt?
-    let content: Content
-
-    init(_ title: LocalizedStringKey, art: SettingsArt? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.art = art
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                if let art { art.image(size: 28) }
-                Text(title)
-                    .tracking(1)
-                    .homeFont(11.5, weight: .bold, relativeTo: .caption)
-                    .foregroundStyle(HomeColor.accent)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .padding(.bottom, 4)
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 15)
-        .padding(.top, 15)
-        .padding(.bottom, 6)
-        .modifier(HomeCardSurface())
-    }
-}
-
-struct SettingsSymbol: View {
-    let name: String
-
-    var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(HomeColor.accent)
-            .frame(width: 32, height: 32)
-            .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 11))
-            .accessibilityHidden(true)
-    }
-}
-
-struct SettingsDivider: View {
-    var body: some View {
-        Divider().padding(.leading, 41)
-    }
 }
 
 private struct DataHandlingSheet: View {

@@ -118,8 +118,8 @@ struct ContentView: View {
             tabItem(icon: "slider.horizontal.3", label: "Settings", tab: .settings)
         }
         .padding(5)
-        .background(HomeColor.nav, in: RoundedRectangle(cornerRadius: 24))
-        .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(HomeColor.line).allowsHitTesting(false) }
+        .background(HomeColor.nav, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(HomeColor.line).allowsHitTesting(false) }
         .padding(.horizontal, 13)
         .padding(.vertical, 4)
         .background(HomeColor.stage.ignoresSafeArea(edges: .bottom))
@@ -159,12 +159,12 @@ struct HistoryPlaceholderView: View {
             VStack(spacing: 12) {
                 Image(systemName: "calendar.badge.clock")
                     .font(.system(size: 48))
-                    .foregroundStyle(.orange.opacity(0.5))
+                    .foregroundStyle(HomeColor.accent)
                 Text("History").font(.title2.weight(.bold))
-                Text("Coming soon").foregroundStyle(.secondary)
+                Text("Coming soon").foregroundStyle(HomeColor.muted)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(.systemGroupedBackground))
+            .background(HomeColor.stage.ignoresSafeArea())
             .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -177,12 +177,12 @@ struct InsightsPlaceholderView: View {
             VStack(spacing: 12) {
                 Image(systemName: "chart.line.uptrend.xyaxis")
                     .font(.system(size: 48))
-                    .foregroundStyle(.orange.opacity(0.5))
+                    .foregroundStyle(HomeColor.accent)
                 Text("Insights").font(.title2.weight(.bold))
-                Text("Coming soon").foregroundStyle(.secondary)
+                Text("Coming soon").foregroundStyle(HomeColor.muted)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(.systemGroupedBackground))
+            .background(HomeColor.stage.ignoresSafeArea())
             .navigationTitle("Insights")
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -195,12 +195,12 @@ struct SettingsPlaceholderView: View {
             VStack(spacing: 12) {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 48))
-                    .foregroundStyle(.orange.opacity(0.5))
+                    .foregroundStyle(HomeColor.accent)
                 Text("Settings").font(.title2.weight(.bold))
-                Text("Coming soon").foregroundStyle(.secondary)
+                Text("Coming soon").foregroundStyle(HomeColor.muted)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(.systemGroupedBackground))
+            .background(HomeColor.stage.ignoresSafeArea())
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
         }

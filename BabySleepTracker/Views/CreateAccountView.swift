@@ -35,36 +35,82 @@ struct CreateAccountView: View {
         case girl = "Girl"
         case boy = "Boy"
         case notSay = "Prefer not to say"
-
-        var icon: String {
-            switch self {
-            case .girl: return "👧"
-            case .boy: return "👦"
-            case .notSay: return "🙂"
-            }
-        }
     }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Color(.systemGroupedBackground).ignoresSafeArea()
-
-                VStack(spacing: 0) {
-                    // Nav bar
-                    navBar
-
-                    // Content
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button {
+                    if step == 1 { authState = .landing }
+                    else { step -= 1 }
+                } label: {
+                    AppSymbol(name: "chevron.backward").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Back")
+                ProgressView(value: Double(step), total: 3).accessibilityHidden(true)
+                Text("Step \(step) of 3")
+                    .homeFont(13, weight: .semibold, relativeTo: .footnote)
+                    .foregroundStyle(HomeColor.accent)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, 13)
+            ScrollView {
+                VStack(spacing: 16) {
                     switch step {
-                    case 1: step1View
-                    case 2: step2View
-                    case 3: step3View
-                    default: EmptyView()
+                    case 1:
+                        AppArt.night.image(size: 80)
+                        AppPageTitle("Create Your Profile")
+                        AppSection("YOUR INFORMATION") {
+                            nameField("Your Name", icon: "person", text: $fullName, error: $nameError)
+                        }
+                        AppTip(title: "Local profile", message: "No email or password is needed for your local profile.")
+                        nextButton("Continue", action: validateStep1)
+                    case 2:
+                        AppArt.nap.image(size: 68)
+                        AppPageTitle("Tell us about your baby")
+                        AppSection("BABY PROFILE") {
+                            nameField("Baby Name", icon: "face.smiling", text: $babyName, error: $babyNameError)
+                            AppDivider()
+                            DatePicker(selection: $babyBirthDate, in: ...Date(), displayedComponents: .date) {
+                                Text("Date of Birth").homeFont(15, weight: .medium)
+                            }
+                            .padding(.vertical, 10)
+                            AppDivider()
+                            LabeledContent("Gender (Optional)") {
+                                Picker("Gender (Optional)", selection: $babyGender) {
+                                    ForEach(BabyGender.allCases, id: \.self) { gender in
+                                        Text(gender.rawValue).tag(gender)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .labelsHidden()
+                            }
+                            .homeFont(15, weight: .medium)
+                            .frame(minHeight: 44)
+                        }
+                        AppTip(title: "Sleep guidance", message: "Your baby's age helps us suggest suitable sleep windows.")
+                        nextButton("Continue", action: validateStep2)
+                    default:
+                        AppArt.plan.image(size: 68)
+                        AppPageTitle("Enable Smart Features")
+                        AppSection("PREFERENCES") {
+                            AppPreference("Nap Reminders", "Preference only · Alerts aren’t available yet", icon: "bell", isOn: $napReminders)
+                            AppDivider()
+                            AppPreference("Smart Suggestions", "Get personalized nap tips", icon: "sparkles", isOn: $smartSuggestions)
+                            AppDivider()
+                            AppPreference("Nap Window Tracking", "Track wake windows.", icon: "clock", isOn: $napWindowTracking)
+                        }
+                        nextButton("Create Profile", action: completeSignup)
                     }
                 }
+                .id(step)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 18)
             }
-            .navigationBarHidden(true)
+            .scrollDismissesKeyboard(.interactively)
         }
+        .background(HomeColor.stage.ignoresSafeArea())
+        .foregroundStyle(HomeColor.ink)
         .privacySensitive()
         .alert("Couldn't save your profile", isPresented: Binding(
             get: { storageError != nil },
@@ -76,338 +122,28 @@ struct CreateAccountView: View {
         }
     }
 
-    // MARK: - Nav Bar
-
-    private var navBar: some View {
-        HStack {
-            Button {
-                if step == 1 { authState = .landing }
-                else { withAnimation { step -= 1 } }
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color(hex: "6B63D8"))
-                    .frame(width: 36, height: 36)
-            }
-
-            Spacer()
-
-            Text("Step \(step) of 3")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color(hex: "6B63D8"))
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-    }
-
-    // MARK: - Step 1: Local Profile
-
-    private var step1View: some View {
-        ScrollView {
-            VStack(spacing: 28) {
-                // Illustration
-                Text("🌙").font(.system(size: 60)).padding(.top, 8)
-
-                VStack(spacing: 8) {
-                    Text("Create Your Profile")
-                        .font(.title2.weight(.bold))
-                    Text("Let's get started with your\nprofile information.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-
-                // Form
-                VStack(alignment: .leading, spacing: 16) {
-                    sectionLabel("Your Information")
-
-                    inputField(
-                        icon: "person",
-                        placeholder: "Your Name",
-                        text: $fullName,
-                        error: $nameError,
-                        isSecure: false
-                    )
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "lock.shield")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("No email or password is needed for your local profile.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                primaryButton("Continue") { validateStep1() }
-                    .padding(.bottom, 32)
-            }
-            .padding(.horizontal, 24)
-        }
-    }
-
-    // MARK: - Step 2: Baby Info
-
-    private var step2View: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                VStack(spacing: 8) {
-                    Text("Tell us about your baby")
-                        .font(.title2.weight(.bold))
-                    Text("This helps us personalize your baby's\nsleep experience.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.top, 8)
-
-                VStack(alignment: .leading, spacing: 16) {
-                    sectionLabel("Baby Profile")
-
-                    // Baby Name
-                    inputField(
-                        icon: "face.smiling",
-                        placeholder: "Baby Name",
-                        text: $babyName,
-                        error: $babyNameError,
-                        isSecure: false
-                    )
-
-                    // Birth Date
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "calendar")
-                                .foregroundStyle(Color(hex: "6B63D8").opacity(0.6))
-                                .frame(width: 20)
-                            DatePicker("", selection: $babyBirthDate,
-                                       in: ...Date(),
-                                       displayedComponents: [.date])
-                                .labelsHidden()
-                                .environment(\.locale, Locale(identifier: "en_US"))
-                            Spacer()
-                            Image(systemName: "calendar.badge.plus")
-                                .foregroundStyle(Color(hex: "6B63D8").opacity(0.5))
-                        }
-                        .padding(14)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color(.systemBackground))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color.primary.opacity(0.1), lineWidth: 1)
-                        )
-                        Text("Date of Birth")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 4)
-                    }
-
-                    // Gender
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Gender")
-                                .font(.subheadline)
-                                .foregroundStyle(.primary)
-                            Text("(Optional)")
-                                .font(.caption)
-                                .foregroundStyle(Color(hex: "6B63D8"))
-                        }
-
-                        HStack(spacing: 10) {
-                            ForEach(BabyGender.allCases, id: \.self) { gender in
-                                let isSelected = babyGender == gender
-                                Button { babyGender = gender } label: {
-                                    VStack(spacing: 6) {
-                                        Text(gender.icon)
-                                            .font(.system(size: 24))
-                                        Text(gender.rawValue)
-                                            .font(.caption.weight(isSelected ? .semibold : .regular))
-                                            .foregroundStyle(isSelected ? Color(hex: "6B63D8") : .secondary)
-                                            .multilineTextAlignment(.center)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .fill(isSelected ? Color(hex: "6B63D8").opacity(0.08) : Color(.systemBackground))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .stroke(isSelected ? Color(hex: "6B63D8") : Color.primary.opacity(0.1),
-                                                    lineWidth: isSelected ? 1.5 : 1)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    // Privacy note
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.shield")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("We use this information to provide age-appropriate insights and recommendations.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                primaryButton("Continue") { validateStep2() }
-                    .padding(.bottom, 32)
-            }
-            .padding(.horizontal, 24)
-        }
-    }
-
-    // MARK: - Step 3: Smart Features
-
-    private var step3View: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                VStack(spacing: 8) {
-                    Text("⭐️").font(.system(size: 48)).padding(.top, 8)
-                    Text("Enable Smart Features")
-                        .font(.title2.weight(.bold))
-                    Text("Get the most out of BabySleepTracker\nwith these intelligent features.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-
-                VStack(spacing: 12) {
-                    featureToggle(
-                        icon: "bell.fill", iconColor: Color(hex: "6B63D8"),
-                        title: "Nap Reminders",
-                        subtitle: "Get notified before expected naps based on wake windows.",
-                        isOn: $napReminders
-                    )
-                    featureToggle(
-                        icon: "sparkles", iconColor: Color(hex: "6B63D8"),
-                        title: "Smart Suggestions",
-                        subtitle: "Receive personalized tips and sleep insights.",
-                        isOn: $smartSuggestions
-                    )
-                    featureToggle(
-                        icon: "clock.fill", iconColor: Color(hex: "6B63D8"),
-                        title: "Nap Window Tracking",
-                        subtitle: "Track and analyze optimal wake windows.",
-                        isOn: $napWindowTracking
-                    )
-                }
-
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.shield")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("You can change these settings anytime in the Settings page.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                primaryButton("Create Profile") { completeSignup() }
-                    .padding(.bottom, 32)
-            }
-            .padding(.horizontal, 24)
-        }
-    }
-
-    // MARK: - Reusable Components
-
-    private func sectionLabel(_ text: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "person.circle.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(Color(hex: "6B63D8"))
-            Text(text)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color(hex: "6B63D8"))
-        }
-    }
-
-    private func inputField(icon: String, placeholder: String,
-                            text: Binding<String>, error: Binding<String?>,
-                            isSecure: Bool) -> some View {
+    private func nameField(_ title: LocalizedStringKey, icon: String, text: Binding<String>,
+                           error: Binding<String?>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .foregroundStyle(Color(hex: "6B63D8").opacity(0.6))
-                    .frame(width: 20)
-
-                if isSecure {
-                    SecureField(placeholder, text: text)
-                } else {
-                    TextField(placeholder, text: text)
-                        .onChange(of: text.wrappedValue) { _ in error.wrappedValue = nil }
-                }
+            HStack(spacing: 9) {
+                AppSymbol(name: icon)
+                TextField(title, text: text)
+                    .homeFont(16)
+                    .onChange(of: text.wrappedValue) { _ in error.wrappedValue = nil }
             }
-            .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color(.systemBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(error.wrappedValue != nil ? Color.red : Color.primary.opacity(0.1), lineWidth: 1)
-            )
-
-            if let err = error.wrappedValue {
-                HStack(spacing: 4) {
-                    Image(systemName: "exclamationmark.circle.fill").font(.caption)
-                    Text(err).font(.caption)
-                }
-                .foregroundStyle(.red)
+            .frame(minHeight: 48)
+            if let message = error.wrappedValue {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .homeFont(13, relativeTo: .footnote)
+                    .messageSurface(.error)
             }
         }
+        .padding(.vertical, 8)
     }
 
-    private func featureToggle(icon: String, iconColor: Color,
-                               title: String, subtitle: String,
-                               isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(iconColor.opacity(0.10))
-                    .frame(width: 40, height: 40)
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(iconColor)
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            Toggle("", isOn: isOn).labelsHidden().tint(Color(hex: "6B63D8"))
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color(.systemBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
-        )
-    }
-
-    private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .background(
-                    RoundedRectangle(cornerRadius: 16)
-                        .fill(Color(hex: "6B63D8"))
-                )
-        }
-        .buttonStyle(.plain)
+    private func nextButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(HomeActionStyle(primary: true, minHeight: 52))
     }
 
     // MARK: - Validation

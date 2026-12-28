@@ -15,15 +15,9 @@ struct TodaySleepHeroCard: View {
     @ScaledMetric(relativeTo: .body) private var readyCopyWidth: CGFloat = 157
     @State private var explainsEstimates = false
 
-    private var warm: Bool { model.mode == .morningConfirmed || model.mode == .morningUnconfirmed }
-    private var accent: Color { RecordingColor.accent }
-    private var ink: Color {
-        colorScheme == .dark ? .white : Color(red: 9.0 / 255, green: 9.0 / 255, blue: 19.0 / 255)
-    }
-    private var secondaryInk: Color {
-        colorScheme == .dark ? Color(red: 160.0 / 255, green: 156.0 / 255, blue: 169.0 / 255) : RecordingColor.secondary
-    }
-    private var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: 20, style: .continuous) }
+    private var accent: Color { HomeColor.accent }
+    private var ink: Color { HomeColor.ink }
+    private var secondaryInk: Color { HomeColor.muted }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -37,7 +31,7 @@ struct TodaySleepHeroCard: View {
             if let open = model.reviewRecord {
                 if model.assessment.unresolvedRecords.count == 1 {
                     Text("\(open.kind == .nightSleep ? "Night sleep" : "Nap") end unconfirmed · Started \(time(open.date))")
-                        .recordingFont(12, weight: .medium)
+                        .homeFont(12, weight: .medium)
                         .foregroundStyle(secondaryInk)
                     action("Review end", symbol: "clock", id: "hero.reviewEnd", primary: false) { reviewEnd(open) }
                 } else {
@@ -49,7 +43,7 @@ struct TodaySleepHeroCard: View {
                         }
                     } label: {
                         Label("Review unconfirmed ends", systemImage: "clock")
-                            .recordingFont(13, weight: .semibold)
+                            .homeFont(13, weight: .semibold)
                             .frame(minHeight: 44)
                     }
                     .accessibilityIdentifier("hero.reviewEnd")
@@ -58,12 +52,7 @@ struct TodaySleepHeroCard: View {
         }
         .foregroundStyle(ink)
         .padding(16)
-        .background { cardSurface }
-        .overlay {
-            cardShape.stroke(CoachColor.purple.opacity(0.15), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-        .shadow(color: CoachColor.purpleDeep.opacity(0.09), radius: 9, x: 0, y: 4)
+        .modifier(HomeCardSurface())
         .alert("About estimates", isPresented: $explainsEstimates, actions: {
             Button("OK", role: .cancel) {}
         }, message: {
@@ -76,45 +65,25 @@ struct TodaySleepHeroCard: View {
             HStack(spacing: 6) {
                 Circle().fill(CoachColor.purple).frame(width: 6, height: 6)
                     .accessibilityHidden(true)
-                Text("TODAY'S SLEEP").tracking(0.1).recordingFont(10, weight: .bold)
+                Text("TODAY'S SLEEP").tracking(0.1).homeFont(10, weight: .bold)
             }
             .foregroundStyle(accent)
             Spacer()
             if model.mode == .nightActive {
                 HStack(spacing: 6) {
                     Circle().frame(width: 8, height: 8).accessibilityHidden(true)
-                    Text("Live").recordingFont(10, weight: .semibold)
+                    Text("Live").homeFont(10, weight: .semibold)
                 }
-                .foregroundStyle(Color(uiColor: .systemGreen))
+                .foregroundStyle(HomeColor.live)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .frame(minWidth: 58, minHeight: 23)
-                .background(CoachColor.green.opacity(0.12), in: Capsule())
+                .background(HomeColor.liveBackground, in: Capsule())
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Live, confirmed ongoing night sleep")
             }
         }
         .frame(minHeight: 13)
-    }
-
-    private var cardSurface: some View {
-        cardShape.fill(Color(.systemBackground))
-            .overlay {
-                if model.mode == .ready && colorScheme == .light {
-                    Image(decorative: "TodaySleepHeroCardBackground")
-                        .renderingMode(.original).resizable().scaledToFill()
-                } else {
-                    LinearGradient(
-                        colors: [CoachColor.purple.opacity(0.025),
-                                 (warm ? CoachColor.sun : CoachColor.purple)
-                                     .opacity(model.mode == .nightActive ? 0.19 : 0.11)],
-                        startPoint: .leading, endPoint: .topTrailing
-                    )
-                }
-            }
-            .clipShape(cardShape)
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
     }
 
     @ViewBuilder private var summaryRow: some View {
@@ -133,8 +102,8 @@ struct TodaySleepHeroCard: View {
         HStack(alignment: .top, spacing: 12) {
             leadingArtwork
             VStack(alignment: .leading, spacing: 6) {
-                Text(model.title).tracking(-0.45).recordingFont(21, weight: .bold, rounded: true)
-                summary.recordingFont(12, weight: .medium).foregroundStyle(secondaryInk)
+                Text(model.title).tracking(-0.45).homeFont(21, weight: .bold)
+                summary.homeFont(12, weight: .medium).foregroundStyle(secondaryInk)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(idealWidth: cloudWidth > 0 ? readyCopyWidth : nil, maxWidth: .infinity, alignment: .leading)
@@ -276,8 +245,8 @@ struct TodaySleepHeroCard: View {
                 .foregroundStyle(accent)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).recordingFont(10)
-                Text(value).recordingFont(14, weight: .bold, rounded: true)
+                Text(title).homeFont(10)
+                Text(value).homeFont(14, weight: .bold)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,7 +262,7 @@ struct TodaySleepHeroCard: View {
                 .foregroundStyle(accent)
                 .accessibilityLabel("About estimates")
             } else if showsRoutine {
-                Text("Routine").recordingFont(10, weight: .semibold)
+                Text("Routine").homeFont(10, weight: .semibold)
                     .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(accent)
                     .padding(7)
@@ -344,34 +313,17 @@ struct TodaySleepHeroCard: View {
         }
     }
     private func action(_ title: LocalizedStringKey, symbol: String, id: String, primary: Bool, _ perform: @escaping () -> Void) -> some View {
-        let primaryStart = model.mode == .ready ? CoachColor.purpleDeep : CoachColor.purple
-        let colors = primary ? [primaryStart, RecordingColor.actionFill] :
-            [(warm ? CoachColor.sun : CoachColor.purple).opacity(0.08), CoachColor.purple.opacity(0.035)]
         return Button(action: perform) {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.system(size: symbol == "stop.fill" ? 11 : 15))
                     .accessibilityHidden(true)
-                Text(title).recordingFont(13, weight: .semibold)
+                Text(title).homeFont(13, weight: .semibold)
                     .multilineTextAlignment(.center)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(primary ? Color.white : ink)
-            .background {
-                Capsule().fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-            }
-            .overlay {
-                if !primary {
-                    Capsule().stroke(CoachColor.purple.opacity(0.20), lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HomeActionStyle(primary: primary))
         .accessibilityIdentifier(id)
     }
 }

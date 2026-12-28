@@ -42,7 +42,8 @@ struct InsightsView: View {
             .accessibilityElement(children: .contain)
             .accessibilityHidden(!isTabActive)
         }
-        .background(HomeColor.stage)
+        .accessibilityIdentifier("coach.scroll")
+        .background(HomeColor.stage.ignoresSafeArea())
         .foregroundStyle(HomeColor.ink)
         .fontDesign(.rounded)
         .tint(HomeColor.accent)
@@ -106,17 +107,20 @@ struct InsightsView: View {
     }
 
     private func notice(_ message: String) -> some View {
-        Label(message, systemImage: "info.circle").font(.footnote).foregroundStyle(HomeColor.warm)
+        Label(message, systemImage: "info.circle")
+            .homeFont(13, relativeTo: .footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .messageSurface()
     }
 
     private var headerSection: some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
-                Text("AI Coach").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                AppPageTitle("AI Coach")
                 Text(headerSubtitle).font(.subheadline).foregroundStyle(HomeColor.muted)
             }
             Spacer()
-            HomeArt.coach.image(size: 56)
+            AppArt.coach.image(size: 56)
         }
         .padding(.horizontal, 6)
     }
@@ -160,7 +164,7 @@ struct InsightsView: View {
         let limitation = isBedtime ? snapshot?.night.recommendation.limitation : snapshot?.daytime.recommendation.limitation
 
         return card(isBedtime ? "TONIGHT’S PLAN" : "TODAY’S PLAN",
-                    isBedtime ? HomeArt.bedtime.rawValue : "TodaySleepNapActive") {
+                    isBedtime ? AppArt.night.rawValue : AppArt.nap.rawValue) {
             adaptiveRow {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(current != nil ? "Current sleep" : (isBedtime ? "Bedtime" : "Next nap")).bold()
@@ -213,7 +217,7 @@ struct InsightsView: View {
     }
 
     private var takeActionCard: some View {
-        card(actionCardTitle, HomeArt.plan.rawValue) {
+        card(actionCardTitle, AppArt.plan.rawValue) {
             Text(minutesToGoText).font(.caption.bold()).foregroundStyle(HomeColor.warm)
                 .padding(.horizontal, 10).padding(.vertical, 5).background(HomeColor.breakTile, in: Capsule())
             ForEach(actionItems) { item in
@@ -256,19 +260,18 @@ struct InsightsView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(ready ? Color.white : Color.black, ready ? Color.green : Color.yellow)
+                    .foregroundStyle(ready ? HomeColor.live : HomeColor.warm)
                     .font(.title3).accessibilityHidden(true)
                 Text(title).bold().foregroundStyle(ready ? HomeColor.live : HomeColor.warm)
             }
             Text(signs).font(.footnote).lineSpacing(3)
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-        .background(ready ? HomeColor.liveBackground : HomeColor.breakTile, in: RoundedRectangle(cornerRadius: 15))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .messageSurface(ready ? .success : .guidance)
     }
 
     private var aiCoachNoteCard: some View {
-        card("AI COACH NOTE", HomeArt.coach.rawValue) {
+        card("AI COACH NOTE", AppArt.coach.rawValue) {
             Text(coachTipText).lineSpacing(3)
         }
         .overlay(alignment: .topTrailing) {
@@ -282,7 +285,7 @@ struct InsightsView: View {
 
     private var learningProgressOverviewCard: some View {
         let tracked = min(trackedDays, 14)
-        return card("RECORDING ACTIVITY", "HomeSleepOverview") {
+        return card("RECORDING ACTIVITY", AppArt.overview.rawValue) {
             adaptiveRow {
                 ring("\(tracked)/14", label: "days", fraction: CGFloat(tracked) / 14)
                 VStack(alignment: .leading, spacing: 8) {
@@ -371,7 +374,7 @@ struct InsightsView: View {
         [
             PreSleepActionItem(
                 id: "dim_lights",
-                icon: "lamp.desk.fill", iconColor: .orange, iconBackground: Color.orange.opacity(0.15),
+                icon: "lamp.desk.fill", iconColor: HomeColor.warm, iconBackground: HomeColor.breakTile,
                 title: "Start dimming lights",
                 subtitle: actionTargetTime.map { "Begin by \(time($0.addingMinutes(-45)))" } ?? "Dim the lights before sleep",
                 offsetMinutesBeforeTarget: 45
@@ -399,7 +402,7 @@ struct InsightsView: View {
             ),
             PreSleepActionItem(
                 id: "routine",
-                icon: "book.fill", iconColor: .orange, iconBackground: Color.orange.opacity(0.15),
+                icon: "book.fill", iconColor: HomeColor.warm, iconBackground: HomeColor.breakTile,
                 title: "Begin bedtime routine",
                 subtitle: "Bath, book, and cuddles",
                 offsetMinutesBeforeTarget: 0
@@ -425,7 +428,7 @@ struct InsightsView: View {
             ),
             PreSleepActionItem(
                 id: "dim_room",
-                icon: "lamp.desk.fill", iconColor: .orange, iconBackground: Color.orange.opacity(0.15),
+                icon: "lamp.desk.fill", iconColor: HomeColor.warm, iconBackground: HomeColor.breakTile,
                 title: "Dim the room",
                 subtitle: actionTargetTime.map { "Begin by \(time($0.addingMinutes(-10)))" } ?? "Start the usual nap routine",
                 offsetMinutesBeforeTarget: 10
@@ -439,7 +442,7 @@ struct InsightsView: View {
             ),
             PreSleepActionItem(
                 id: "nap_routine",
-                icon: "book.fill", iconColor: .orange, iconBackground: Color.orange.opacity(0.15),
+                icon: "book.fill", iconColor: HomeColor.warm, iconBackground: HomeColor.breakTile,
                 title: "Begin nap routine",
                 subtitle: "Sound and cuddles",
                 offsetMinutesBeforeTarget: 0
@@ -455,7 +458,7 @@ struct InsightsView: View {
             let report = snapshot.dataQualityReport
             let decision = CoachDecision(snapshot)
             medicalEvidenceCard(ageMonths: snapshot.ageMonths)
-            card("PLANNING SOURCE", HomeArt.plan.rawValue) {
+            card("PLANNING SOURCE", AppArt.plan.rawValue) {
                 adaptiveRow {
                     fact("Baby’s age", "\(snapshot.ageMonths) months")
                     if let start = decision.start {
@@ -466,7 +469,7 @@ struct InsightsView: View {
                 }
                 if let reason = decision.limitation { notice(reason.rawValue) }
             }
-            card("RECORDING COVERAGE", "HomeSleepOverview") {
+            card("RECORDING COVERAGE", AppArt.overview.rawValue) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(report.trackedDays) / 14").font(.title2.bold())
                     Text("days with records").font(.footnote)
@@ -491,7 +494,7 @@ struct InsightsView: View {
 
     private func medicalEvidenceCard(ageMonths: Int) -> some View {
         let profile = DefaultAgeBasedSleepProfileProvider().profile(forAgeMonths: ageMonths)
-        return card("MEDICAL EVIDENCE", HomeArt.overview.rawValue) {
+        return card("MEDICAL EVIDENCE", AppArt.overview.rawValue) {
             Text("For \(ageMonths)-month-old babies").bold()
             evidence("Naps", napCountText(profile.expectedNapCount))
             evidence("Wake window", hoursMinutesRangeText(profile.wakeWindowRange))
@@ -524,7 +527,7 @@ struct InsightsView: View {
            let records = SleepRecordPersistence().load(),
            let previous = SleepAccounting(records: records, now: snapshot.generatedAt,
                                           calendar: snapshot.evaluationCalendar).completedSubtotal(on: previousDay).comparableMinutes {
-            card("TODAY VS YESTERDAY", HomeArt.overview.rawValue) {
+            card("TODAY VS YESTERDAY", AppArt.overview.rawValue) {
                 Text("Today \(TimeFormat.minutes(today)) · Yesterday \(TimeFormat.minutes(previous))")
             }
         }

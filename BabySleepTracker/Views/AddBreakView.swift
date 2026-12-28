@@ -78,7 +78,7 @@ struct AddBreakView: View {
         let dates = interval(draft.parent, now: now)
         return Button { showsParent = true } label: {
             HStack(spacing: 10) {
-                HistoryArt(draft.parent.kind == .nightSleep ? "TodaySleepNightActive" : "TodaySleepNapActive", 44)
+                HistoryArt(draft.parent.kind == .nightSleep ? AppArt.night.rawValue : AppArt.nap.rawValue, 44)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(parentTitle).homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
                     Text(dates).homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
@@ -267,7 +267,7 @@ private struct SleepSessionContent: View {
                              : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             HStack(spacing: 10) {
-                HistoryArt(night ? "TodaySleepNightActive" : "TodaySleepNapActive", 54)
+                HistoryArt(night ? AppArt.night.rawValue : AppArt.nap.rawValue, 54)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(night ? "Night Sleep" : "Nap").homeFont(18, weight: .semibold)
                         .foregroundStyle(HomeColor.heading)
@@ -354,7 +354,7 @@ private struct SleepSessionContent: View {
     private var savedBreaks: some View {
         VStack(spacing: 10) {
             HStack(spacing: 9) {
-                HomeArt.morningWake.image(size: 34)
+                AppArt.wake.image(size: 34)
                 Text(session.breaks.isEmpty ? "No awake breaks saved yet" : "Saved awake breaks")
                     .homeFont(14, weight: .semibold, relativeTo: .subheadline)
                     .foregroundStyle(HomeColor.heading)
