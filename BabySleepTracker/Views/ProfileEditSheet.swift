@@ -52,10 +52,10 @@ struct ProfileAvatar: View {
         .overlay(alignment: .bottomTrailing) {
             Image(systemName: "camera.fill")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color(red: 0.34, green: 0.22, blue: 0.09))
+                .foregroundStyle(HomeColor.warm)
                 .frame(width: 24, height: 24)
-                .background(Color(red: 1, green: 0.79, blue: 0.36).gradient, in: Circle())
-                .overlay(Circle().strokeBorder(HomeColor.card, lineWidth: 2))
+                .background(HomeColor.coach, in: Circle())
+                .overlay(Circle().strokeBorder(HomeColor.coachLine))
         }
         .contentShape(Circle())
     }
