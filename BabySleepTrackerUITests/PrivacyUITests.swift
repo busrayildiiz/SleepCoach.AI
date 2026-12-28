@@ -430,10 +430,7 @@ final class PrivacyUITests: XCTestCase {
         XCTAssertFalse(app.textFields["Email"].exists)
         XCTAssertFalse(app.secureTextFields["Password"].exists)
     }
-}
 
-@MainActor
-final class SettingsPreferencesUITests: XCTestCase {
     func testLiveAppearanceAndQuietHoursSurviveRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
