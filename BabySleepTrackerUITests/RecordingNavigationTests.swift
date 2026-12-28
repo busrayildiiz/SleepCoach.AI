@@ -220,10 +220,23 @@ final class RecordingNavigationTests: XCTestCase {
         app.buttons["History"].tap()
         let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
         XCTAssertTrue(selected.existsOrWait(timeout: 5))
-        selected.tap()
+        let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
+        // A tap during the History transition can be consumed by the scroll view.
+        // Only retry the date selection, never a recording action.
+        for _ in 0..<2 {
+            if selected.isSelected { break }
+            history.reveal(selected)
+            selected.tap()
+            let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: selected)
+            if XCTWaiter.wait(for: [chosen], timeout: 5) == .completed { break }
+        }
+        guard selected.isSelected else {
+            XCTFail("History did not select the requested past day.\n\(app.debugDescription)")
+            return
+        }
+        // The night action can be below the compact viewport until we scroll.
         let night = app.buttons["history.records.night"]
-        XCTAssertTrue(night.waitForExistence(timeout: 5))
-        TestScrollViewport(app: app, scroll: app.scrollViews["history.root"]).tap(night)
+        history.tap(night)
 
         let editor = app.navigationBars["Record Night Sleep"]
         XCTAssertTrue(editor.existsOrWait(timeout: 5))

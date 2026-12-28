@@ -186,7 +186,19 @@ enum HeroUITestFixture {
         return Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: Date())!
     }
     static let parentID = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
+    // Save flows use Date() throughout. Keep the live clock, but put this
+    // simulator process near noon so a 72-minute nap or 1-hour night starts today.
+    static func sameDayTimeZone(at instant: Date) -> TimeZone {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let offsetHours = 12 - utc.component(.hour, from: instant)
+        return TimeZone(secondsFromGMT: offsetHours * 3600)!
+    }
+
     static func prepare() {
+        if ProcessInfo.processInfo.environment["SLEEP_HERO_SAME_DAY_SAVE"] == "1" {
+            NSTimeZone.default = sameDayTimeZone(at: Date())
+        }
         guard ProcessInfo.processInfo.environment["SLEEP_HERO_RESET"] != "0" else { return }
         let defaults = UserDefaults.standard
         do { try SecureDataStore.shared.eraseAll() }
