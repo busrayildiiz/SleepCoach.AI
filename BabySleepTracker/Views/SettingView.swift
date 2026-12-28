@@ -15,8 +15,12 @@ enum AppAppearance: String {
 
 struct AppearanceSchedule {
     // Store local wall-clock minutes so a saved time follows the device when traveling.
-    let darkStart: Int
-    let lightStart: Int
+    var darkStart: Int
+    var lightStart: Int
+
+    var darkInterval: String {
+        String(format: "%02d:%02d – %02d:%02d", darkStart / 60, darkStart % 60, lightStart / 60, lightStart % 60)
+    }
 
     var isValid: Bool {
         (0..<1440).contains(darkStart) && (0..<1440).contains(lightStart) && darkStart != lightStart
@@ -97,6 +101,7 @@ struct SettingsView: View {
     @State private var selectedPhoto: PhotosPickerItem? = nil
     @State private var avatarImage: UIImage? = nil
     @State private var showProfileEdit = false
+    @State private var showDarkInterval = false
     @State private var showDataHandling = false
     @State private var showDeleteConfirmation = false
     @State private var showCloudAIConsent = false
@@ -186,6 +191,13 @@ struct SettingsView: View {
         #endif
         .sheet(isPresented: $showProfileEdit) {
             ProfileEditSheet()
+        }
+        .sheet(isPresented: $showDarkInterval) {
+            DarkIntervalEditor(draft: appearance.schedule) { interval in
+                appearance.darkStart = interval.darkStart
+                appearance.lightStart = interval.lightStart
+                appearance.mode = .custom
+            }
         }
         .sheet(isPresented: $showDataHandling) {
             DataHandlingSheet()
@@ -355,13 +367,24 @@ struct SettingsView: View {
                 }
             }
             let custom = appearance.mode == .custom
-            Button { appearance.mode = .custom } label: {
+            Button { showDarkInterval = true } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "clock")
                         .foregroundStyle(HomeColor.accent)
                         .accessibilityHidden(true)
-                    Text("Custom schedule")
-                        .homeFont(15, weight: custom ? .semibold : .medium, relativeTo: .subheadline)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Custom schedule")
+                            .homeFont(15, weight: custom ? .semibold : .medium, relativeTo: .subheadline)
+                        if appearance.schedule.isValid {
+                            Text("Dark mode · \(appearance.schedule.darkInterval)")
+                                .monospacedDigit()
+                                .homeFont(14, relativeTo: .subheadline)
+                                .foregroundStyle(custom ? HomeColor.accent : HomeColor.muted)
+                        } else {
+                            Text("Set dark mode hours").homeFont(14, relativeTo: .subheadline)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Image(systemName: custom ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(custom ? HomeColor.primary : HomeColor.muted)
@@ -375,37 +398,9 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityAddTraits(custom ? .isSelected : [])
-            .accessibilityHint("Choose when to switch between dark and light each day.")
+            .accessibilityHint("Set the daily time range for dark mode.")
             .accessibilityIdentifier("settings.appearance.custom")
-            if custom {
-                scheduleTime("Dark from", minutes: appearance.$darkStart, id: "darkStart")
-                scheduleTime("Light from", minutes: appearance.$lightStart, id: "lightStart")
-                if !appearance.schedule.isValid {
-                    note("Choose two different times. Until then, the app follows your system appearance.")
-                }
-            }
         }
-    }
-
-    private func scheduleTime(_ title: LocalizedStringKey, minutes: Binding<Int>, id: String) -> some View {
-        // A fixed reference day avoids losing a selectable hour during a daylight-saving change.
-        var clock = Calendar(identifier: .gregorian)
-        clock.timeZone = TimeZone(secondsFromGMT: 0)!
-        let selection = Binding<Date>(
-            get: { Date(timeIntervalSinceReferenceDate: Double(minutes.wrappedValue) * 60) },
-            set: { [clock] date in minutes.wrappedValue = AppearanceSchedule.minutes(at: date, calendar: clock) }
-        )
-        let layout = stackDetails ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
-        return layout {
-            Text(title).homeFont(15, weight: .medium, relativeTo: .subheadline).accessibilityHidden(true)
-            if !stackDetails { Spacer() }
-            DatePicker(title, selection: selection, displayedComponents: .hourAndMinute)
-                .datePickerStyle(.compact)
-                .labelsHidden()
-                .environment(\.timeZone, clock.timeZone)
-                .accessibilityIdentifier("settings.appearance." + id)
-        }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 
     private func appearanceOption(_ choice: AppAppearance, selected: Bool) -> some View {
@@ -694,6 +689,96 @@ struct SettingsView: View {
         if months == 1 { return "1 month" }
         if months < 24 { return "\(months) months" }
         return "\(months / 12) years"
+    }
+}
+
+private struct DarkIntervalEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var type
+    @State var draft: AppearanceSchedule
+    let save: (AppearanceSchedule) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                Text("Dark mode")
+                    .homeFont(21, weight: .bold, relativeTo: .title2)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 0) {
+                    Text("From").frame(maxWidth: .infinity)
+                    Text("Until").frame(maxWidth: .infinity)
+                }
+                .homeFont(14, weight: .medium)
+                .foregroundStyle(HomeColor.muted)
+                HStack(spacing: 0) {
+                    clock($draft.darkStart, hour: "Start hour", minute: "Start minute")
+                    Text("–").frame(width: 24).accessibilityHidden(true)
+                    clock($draft.lightStart, hour: "End hour", minute: "End minute")
+                }
+                .frame(height: 150)
+                .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 18))
+                Group {
+                    if !draft.isValid {
+                        Text("Choose different start and end times.")
+                    } else if draft.lightStart < draft.darkStart {
+                        Text("Ends the next day. Light mode applies outside this range.")
+                    } else {
+                        Text("Light mode applies outside this range.")
+                    }
+                }
+                .homeFont(13, relativeTo: .footnote)
+                .foregroundStyle(HomeColor.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Cancel") { dismiss() }.buttonStyle(HomeActionStyle())
+                    Button("Save") {
+                        save(draft)
+                        dismiss()
+                    }
+                    .buttonStyle(HomeActionStyle(primary: true))
+                    .disabled(!draft.isValid)
+                    .opacity(draft.isValid ? 1 : 0.5)
+                    .accessibilityIdentifier("settings.appearance.saveInterval")
+                }
+            }
+            .foregroundStyle(HomeColor.ink)
+            .padding(18)
+            .padding(.top, 8)
+        }
+        .background(HomeColor.stage.ignoresSafeArea())
+        .presentationDetents(type.isAccessibilitySize ? [.large] : [.height(410), .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func clock(_ time: Binding<Int>, hour: LocalizedStringKey, minute: LocalizedStringKey) -> some View {
+        HStack(spacing: 0) {
+            wheel(hour, count: 24, selection: Binding(
+                get: { time.wrappedValue / 60 },
+                set: { time.wrappedValue = $0 * 60 + time.wrappedValue % 60 }
+            ))
+            Text(":").accessibilityHidden(true)
+            wheel(minute, count: 60, selection: Binding(
+                get: { time.wrappedValue % 60 },
+                set: { time.wrappedValue = time.wrappedValue / 60 * 60 + $0 }
+            ))
+        }
+    }
+
+    private func wheel(_ label: LocalizedStringKey, count: Int, selection: Binding<Int>) -> some View {
+        GeometryReader { size in
+            Picker(label, selection: selection) {
+                ForEach(0..<count, id: \.self) { value in
+                    Text(String(format: "%02d", value)).monospacedDigit().tag(value)
+                }
+            }
+            .pickerStyle(.wheel)
+            .labelsHidden()
+            .frame(width: size.size.width, height: size.size.height)
+            .compositingGroup()
+            .clipped()
+            .contentShape(Rectangle())
+        }
     }
 }
 

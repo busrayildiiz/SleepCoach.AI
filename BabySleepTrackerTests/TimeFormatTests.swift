@@ -144,6 +144,11 @@ final class AppearanceScheduleTests: XCTestCase {
         Date(timeIntervalSinceReferenceDate: Double(hour * 60 + minute) * 60)
     }
 
+    func testDarkIntervalShowsBothEndsAsOneDailyRange() {
+        let schedule = AppearanceSchedule(darkStart: 20 * 60 + 5, lightStart: 7 * 60)
+        XCTAssertEqual(schedule.darkInterval, "20:05 – 07:00")
+    }
+
     func testOvernightScheduleIncludesDarkStartAndExcludesLightStart() {
         let schedule = AppearanceSchedule(darkStart: 20 * 60 + 15, lightStart: 7 * 60)
         XCTAssertEqual(schedule.scheme(at: time(20, 14), calendar: utc), .light)
