@@ -112,6 +112,8 @@ Solid lines summarize current runtime responsibilities. Dotted connections show 
 
 ## Privacy and local storage
 
+**Cloud & Family** in Settings can review local records without uploading them. The separate Debug prototype uses Supabase Auth, PostgreSQL and OfflineSync. Two caregivers with test accounts can share a synthetic profile by invitation. The [encrypted checkpoint](https://github.com/busrayildiiz/SleepCoach.AI/blob/1990471eae3b160ad523d2fcef6ec6216755ab6f/BabySleepTracker/Services/VaultSyncCheckpoint.swift) keeps pending edits, server revisions and conflicts separate for each account and profile. If a caregiver loses access and later rejoins, the server rejects writes queued under the old membership.
+
 Personal profiles, sleep records, observation metadata, recovery information, and cached coaching use an authenticated **AES-GCM encrypted vault** with its key stored in **Keychain**. Vault writes are atomic, and the iOS storage implementation requests Complete file protection.
 
 - Locked, unreadable, or corrupt storage is surfaced as unavailable rather than replaced with an empty history.
@@ -146,6 +148,11 @@ open BabySleepTracker.xcodeproj
 1. Allow Xcode to resolve the Swift packages.
 2. Select the **BabySleepTracker** scheme and an installed iOS simulator.
 3. Run the app and create a local profile.
+4. Explore the profile and daily routine.
+   - **Settings → Edit Profile** lets you update names, choose a photo from the camera or library, and set optional wake and bedtime routines. Save applies the changes together. Leaving a time unset keeps it out of the routine.
+   - **Appearance** offers System, Light, Dark and a custom daily dark mode interval. Save both times together, including ranges that cross midnight. The app checks the schedule again when it returns to the foreground.
+   - **Reminders** can alert you 15 minutes before the next nap window and 30 minutes before the bedtime shown on Home. Quiet Hours suppress reminders and custom alarms. Routine reminders use a soft chime. You can choose a silent alarm and check sound and Lock Screen permissions separately in Settings.
+   - **Sleep tracking** uses a pillow and sun to mark daytime naps. Ending an evening sleep can preserve a morning wake already recorded for that day.
 
 Local tracking and deterministic guidance do not require a cloud-provider credential. Optional Debug cloud coaching follows the configuration and consent boundaries in [SECURITY.md](docs/SECURITY.md); provider credentials must not be embedded in the distributed app.
 
@@ -166,6 +173,8 @@ xcodebuild test \
 ```
 
 Substitute an available destination when using another simulator/runtime. Native app and simulator tests require macOS and Xcode.
+
+[Reminder tests](BabySleepTrackerTests/SmartReminderTests.swift) cover notification timing and Quiet Hours. For Debug family sync, [OfflineSync tests](https://github.com/busrayildiiz/SleepCoach.AI/tree/1990471eae3b160ad523d2fcef6ec6216755ab6f/Packages/OfflineSync/Tests/OfflineSyncTests) simulate network responses, [checkpoint tests](https://github.com/busrayildiiz/SleepCoach.AI/blob/1990471eae3b160ad523d2fcef6ec6216755ab6f/BabySleepTrackerTests/VaultSyncCheckpointTests.swift) exercise the encrypted vault, and [PostgreSQL tests](https://github.com/busrayildiiz/SleepCoach.AI/blob/1990471eae3b160ad523d2fcef6ec6216755ab6f/supabase/tests/access.sql) check access after a new invitation.
 
 Regression coverage includes accounting across midnight, awake intervals, unresolved sessions, morning-wake synchronization, evidence invalidation, historical corrections, storage failures, privacy permissions, and important recording/review interactions.
 
@@ -192,6 +201,7 @@ Cloud synchronization, expanded reporting, and broader longitudinal analytics re
 
 - [Security and data handling](docs/SECURITY.md)
 - [CI workflows and validation](docs/CI.md)
+- [Cloud migration preview](https://github.com/busrayildiiz/SleepCoach.AI/blob/1990471eae3b160ad523d2fcef6ec6216755ab6f/docs/BULUT_GECISI.md) and [cloud data contract](https://github.com/busrayildiiz/SleepCoach.AI/blob/1990471eae3b160ad523d2fcef6ec6216755ab6f/docs/BULUT_VERI_SOZLESMESI.md) (English)
 - [Product decisions](docs/PRODUCT_DECISIONS.md)
 - [Architecture map](docs/ARCHITECTURE.md)
 - [Dashboard extraction notes](docs/architecture/sleep-list-view-refactor.md)
