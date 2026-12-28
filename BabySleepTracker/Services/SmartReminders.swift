@@ -79,7 +79,24 @@ enum ReminderKind: String, CaseIterable, Identifiable {
 
 struct ReminderSchedule {
     var dates: [ReminderKind: Date] = [:]
-    var sleeping = false
+    private var openSleeps: Set<UUID> = []
+    var sleeping: Bool { !openSleeps.isEmpty }
+
+    // A confirmation belongs to the current open logs, never to a future sleep.
+    struct AlarmPrompt: Identifiable, Equatable {
+        let id = UUID()
+    }
+    private(set) var alarmPrompt: AlarmPrompt?
+
+    mutating func confirmAlarm(_ prompt: AlarmPrompt) -> Bool {
+        guard sleeping, alarmPrompt == prompt else { return false }
+        alarmPrompt = nil
+        return true
+    }
+
+    mutating func revokeAlarm() {
+        if sleeping { alarmPrompt = AlarmPrompt() }
+    }
 
     init() {}
 
@@ -88,20 +105,26 @@ struct ReminderSchedule {
     static func refreshed(_ previous: Self?, plan: HomePlanPresentation, store: any PrivateDataStore) -> Self? {
         guard store.isAvailable else { return previous }
         guard plan.readable, store.bool(forKey: "profileSetupComplete_v1") else { return nil }
-        return Self(plan: plan)
+        var next = Self(plan: plan)
+        if let previous, next.openSleeps == previous.openSleeps {
+            next.alarmPrompt = previous.alarmPrompt
+        }
+        return next
     }
 
     init(plan: HomePlanPresentation) {
         let calendar = plan.calendar
         let routine = plan.evaluation.routine
         if let active = plan.assessment.active {
-            sleeping = true
+            openSleeps = [active.record.id]
+            revokeAlarm()
             dates[.review] = SleepStateCalculator.reviewDeadline(active.record, routine: routine, calendar: calendar)
             return
         }
         switch plan.assessment.state {
         case .conflicting, .unconfirmed:
-            sleeping = plan.assessment.unresolvedRecords.contains(where: \.isOngoing)
+            openSleeps = Set(plan.assessment.unresolvedRecords.filter(\.isOngoing).map(\.id))
+            revokeAlarm()
             return
         default: break
         }
@@ -136,11 +159,11 @@ struct ReminderSchedule {
             guard let fire = calendar.date(from: parts), fire > now else { continue }
             result[kind] = parts
         }
-        if !sleeping {
-            for (kind, minute) in [(ReminderKind.daily, 20 * 60), (.alarm, alarm)] {
-                guard enabled.contains(kind), (0..<1440).contains(minute), !quiet.contains(minute: minute) else { continue }
-                result[kind] = DateComponents(hour: minute / 60, minute: minute % 60)
-            }
+        for (kind, minute) in [(ReminderKind.daily, 20 * 60), (.alarm, alarm)] {
+            guard !sleeping || (kind == .alarm && alarmPrompt == nil),
+                  enabled.contains(kind), (0..<1440).contains(minute),
+                  !quiet.contains(minute: minute) else { continue }
+            result[kind] = DateComponents(hour: minute / 60, minute: minute % 60)
         }
         return result
     }
@@ -167,8 +190,13 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     @Published private(set) var failed = false
     @Published private(set) var nextAlarm: Date?
     @Published private(set) var notificationCenterDisabled = false
-    @Published private(set) var alarmPaused = false
-    private var schedule: ReminderSchedule?
+    @Published private var schedule: ReminderSchedule?
+    var alarmPrompt: ReminderSchedule.AlarmPrompt? { schedule?.alarmPrompt }
+
+    func confirmAlarm(_ prompt: ReminderSchedule.AlarmPrompt) {
+        guard schedule?.confirmAlarm(prompt) == true else { return }
+        set(.alarm, enabled: true)
+    }
     private var lastTriggers: [ReminderKind: DateComponents]?
     private var permissionCheck: Task<Void, Never>?
     private var weeklyDate: Date?
@@ -197,6 +225,10 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     }
 
     func set(_ kind: ReminderKind, enabled value: Bool) {
+        if kind == .alarm {
+            if value && alarmPrompt != nil { return }
+            if !value { schedule?.revokeAlarm() }
+        }
         defaults.set(value, forKey: kind.key)
         if value {
             enabled.insert(kind)
@@ -213,7 +245,6 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
 
     func update(_ plan: HomePlanPresentation) {
         schedule = ReminderSchedule.refreshed(schedule, plan: plan, store: SecureDataStore.shared)
-        alarmPaused = schedule?.sleeping == true
         guard schedule != nil else {
             cancelAll()
             return

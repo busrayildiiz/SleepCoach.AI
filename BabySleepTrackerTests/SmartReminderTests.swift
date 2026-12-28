@@ -100,6 +100,35 @@ final class SmartReminderTests: XCTestCase {
         XCTAssertEqual(overnight.dates[.review], at(7, 30, day: 5))
     }
 
+    func testAlarmConsentAppliesOnlyToCurrentSleepAndRespectsQuietHours() throws {
+        let store = TestPrivateDataStore()
+        store.set(true, forKey: "profileSetupComplete_v1")
+        let nap = SleepRecord(date: at(10), duration: 0, isOngoing: true)
+        let current = plan(now: at(11), wake: true, records: [nap])
+        var schedule = ReminderSchedule(plan: current)
+        func alarms(_ value: ReminderSchedule, quiet: QuietHours = QuietHours()) -> Set<ReminderKind> {
+            Set(value.triggers(enabled: [.alarm, .daily], quiet: quiet, alarm: 720,
+                               now: at(11), calendar: calendar).keys)
+        }
+        let prompt = try XCTUnwrap(schedule.alarmPrompt)
+        XCTAssertTrue(alarms(schedule).isEmpty)
+        XCTAssertTrue(schedule.confirmAlarm(prompt))
+        XCTAssertEqual(alarms(schedule), [.alarm])
+        XCTAssertTrue(alarms(schedule, quiet: QuietHours(enabled: true, start: 720, end: 800)).isEmpty)
+        let refreshed = try XCTUnwrap(ReminderSchedule.refreshed(schedule, plan: current, store: store))
+        XCTAssertEqual(alarms(refreshed), [.alarm])
+        let another = SleepRecord(date: at(10), duration: 0, isOngoing: true)
+        var next = try XCTUnwrap(ReminderSchedule.refreshed(refreshed,
+            plan: plan(now: at(11), wake: true, records: [another]), store: store))
+        XCTAssertFalse(next.confirmAlarm(prompt))
+        XCTAssertTrue(alarms(next).isEmpty)
+        schedule.revokeAlarm()
+        XCTAssertFalse(schedule.confirmAlarm(prompt))
+        XCTAssertTrue(alarms(schedule).isEmpty)
+        let awake = try XCTUnwrap(ReminderSchedule.refreshed(schedule, plan: plan(now: at(11)), store: store))
+        XCTAssertEqual(alarms(awake), [.alarm, .daily])
+    }
+
     func testLockPreservesAlarmUntilAccessibleProfileIsRemoved() throws {
         let store = TestPrivateDataStore()
         store.set(true, forKey: "profileSetupComplete_v1")

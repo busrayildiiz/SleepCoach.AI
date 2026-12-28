@@ -951,9 +951,19 @@ private struct ReminderSettings: View {
     @AppStorage("reminderAlarmMinute") private var alarm = 9 * 60
     @AppStorage("quietHours") private var quiet = QuietHours()
 
+    @State private var pendingAlarm: ReminderSchedule.AlarmPrompt?
+
     private func option(_ kind: ReminderKind, _ description: String) -> some View {
-        Toggle(isOn: Binding(get: { reminders.enabled.contains(kind) },
-                             set: { reminders.set(kind, enabled: $0) })) {
+        Toggle(isOn: Binding(
+            get: { reminders.enabled.contains(kind) },
+            set: { enabled in
+                if kind == .alarm, enabled, let prompt = reminders.alarmPrompt {
+                    pendingAlarm = prompt
+                } else {
+                    reminders.set(kind, enabled: enabled)
+                }
+            }
+        )) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(kind.title)
                 Text(description).font(.footnote).foregroundStyle(.secondary)
@@ -983,7 +993,7 @@ private struct ReminderSettings: View {
                     }
                     LabeledContent("Quiet Hours", value: quiet.summary)
                 } footer: {
-                    Text("Reminders appear silently in Notification Center. During logged sleep only a sleep log check can appear. Quiet Hours skip all reminders.")
+                    Text("Reminders appear silently in Notification Center. During sleep, only a sleep log check or a custom alarm you confirm can appear. Quiet Hours skip all reminders.")
                 }
                 Section("Sleep routine") {
                     option(.morning, "30 minutes after your usual wake time if no wake is logged.")
@@ -1017,8 +1027,8 @@ private struct ReminderSettings: View {
                         Group {
                             if quiet.contains(minute: alarm) {
                                 Text("This time falls within Quiet Hours. Choose another time to receive the reminder.")
-                            } else if reminders.alarmPaused {
-                                Text("Paused while a sleep log is open.")
+                            } else if reminders.alarmPrompt != nil {
+                                Text("Paused to keep your baby’s sleep undisturbed.")
                             } else if let next = reminders.nextAlarm {
                                 Text("Scheduled by iOS · \(next.formatted(date: .abbreviated, time: .shortened))")
                             } else {
@@ -1027,6 +1037,10 @@ private struct ReminderSettings: View {
                         }
                         .font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("reminders.alarmStatus")
+                        if let prompt = reminders.alarmPrompt, !quiet.contains(minute: alarm) {
+                            Button("Allow during this sleep") { pendingAlarm = prompt }
+                                .accessibilityIdentifier("reminders.allowDuringSleep")
+                        }
                     }
                 }
             }
@@ -1034,6 +1048,12 @@ private struct ReminderSettings: View {
             .background(HomeColor.stage.ignoresSafeArea())
             .tint(HomeColor.accent)
             .onAppear { reminders.refreshPermission() }
+            .alert(item: $pendingAlarm) { prompt in
+                Alert(title: Text("Allow a silent alarm during this sleep?"),
+                      message: Text("To avoid disturbing your baby, we pause alarms during sleep. If you allow this reminder, it will appear silently in Notification Center. Quiet Hours still apply."),
+                      primaryButton: .default(Text("Allow for This Sleep")) { reminders.confirmAlarm(prompt) },
+                      secondaryButton: .cancel(Text("Cancel")))
+            }
             .navigationTitle("Smart Reminders")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
