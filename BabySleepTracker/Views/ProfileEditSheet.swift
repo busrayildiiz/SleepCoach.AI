@@ -2,6 +2,37 @@ import SwiftUI
 import PhotosUI
 import AVFoundation
 
+private struct BabySilhouette: View {
+    var body: some View {
+        ZStack {
+            // Keep the outline legible at avatar size with no facial features.
+            Path { path in
+                path.addEllipse(in: CGRect(x: 8, y: 6, width: 32, height: 30))
+                path.addEllipse(in: CGRect(x: 4, y: 18, width: 8, height: 9))
+                path.addEllipse(in: CGRect(x: 36, y: 18, width: 8, height: 9))
+                path.move(to: CGPoint(x: 22, y: 8))
+                path.addQuadCurve(to: CGPoint(x: 29, y: 1), control: CGPoint(x: 22, y: 1))
+                path.addQuadCurve(to: CGPoint(x: 27, y: 8), control: CGPoint(x: 25, y: 4))
+                path.closeSubpath()
+                path.move(to: CGPoint(x: 13, y: 35))
+                path.addQuadCurve(to: CGPoint(x: 35, y: 35), control: CGPoint(x: 24, y: 42))
+                path.addCurve(to: CGPoint(x: 41, y: 44), control1: CGPoint(x: 39, y: 37), control2: CGPoint(x: 41, y: 41))
+                path.addQuadCurve(to: CGPoint(x: 38, y: 47), control: CGPoint(x: 41, y: 47))
+                path.addLine(to: CGPoint(x: 10, y: 47))
+                path.addQuadCurve(to: CGPoint(x: 7, y: 44), control: CGPoint(x: 7, y: 47))
+                path.addQuadCurve(to: CGPoint(x: 13, y: 35), control: CGPoint(x: 7, y: 39))
+                path.closeSubpath()
+            }
+            .fill(HomeColor.accent.opacity(0.72))
+            Capsule().fill(HomeColor.inset).frame(width: 14, height: 6).offset(y: 1)
+            Circle().stroke(HomeColor.inset, lineWidth: 2).frame(width: 7, height: 7).offset(y: 5)
+            Circle().fill(HomeColor.accent.opacity(0.75)).frame(width: 3, height: 3).offset(y: 1)
+        }
+        .frame(width: 48, height: 48)
+        .accessibilityHidden(true)
+    }
+}
+
 struct ProfileAvatar: View {
     let avatarImage: UIImage?
 
@@ -14,7 +45,7 @@ struct ProfileAvatar: View {
                     .frame(width: 68, height: 68)
                     .clipShape(Circle())
             } else {
-                HomeArt.profileAvatar.image(size: 64)
+                BabySilhouette()
             }
         }
         .frame(width: 68, height: 68)

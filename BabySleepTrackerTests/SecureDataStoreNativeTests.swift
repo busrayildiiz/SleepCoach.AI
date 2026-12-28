@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 import Security
 import UIKit
+import SwiftUI
 @testable import BabySleepTracker
 
 /// These tests require the hosted iOS XCTest target. Portable crypto tests do not
@@ -136,7 +137,8 @@ final class ProfileEditDraftTests: XCTestCase {
 
     @MainActor
     func testProfileAvatarAndCameraPhotoConversion() throws {
-        XCTAssertNotNil(UIImage(named: HomeArt.profileAvatar.rawValue))
+        let fallback = try XCTUnwrap(ImageRenderer(content: ProfileAvatar(avatarImage: nil)).uiImage)
+        XCTAssertEqual(fallback.size, CGSize(width: 68, height: 68))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let size = CGSize(width: 1200, height: 900)

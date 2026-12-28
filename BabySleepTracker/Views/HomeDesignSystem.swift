@@ -43,7 +43,6 @@ enum HomeArt: String {
     case plan = "TodayPlanHeader"
     case morningWake = "TodayPlanWakeTime"
     case nap = "TodaySleepNapActive"
-    case profileAvatar = "ProfileSleepyBear"
     case bedtime = "TodayPlanBedtime"
     case bedtimePlanned = "TodayPlanBedtimePlanned"
     case coach = "HomeAICoach"
