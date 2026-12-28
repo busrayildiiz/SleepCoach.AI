@@ -7,7 +7,6 @@ struct AddRecordView: View {
     private let napOnly: Bool
     private let isNewSleep: Bool
     private let recordingCalendar: Calendar?
-    private var usesEntryCard: Bool { draft.backfillCalendar == nil }
     private var endUnconfirmed: Bool {
         (draft.isOngoing && (editingRecord?.isOngoing == true || editingRecord?.kind == .nightSleep)) ||
             (draft.requiresEndConfirmation && !draft.hasConfirmedEnd)
@@ -86,14 +85,19 @@ struct AddRecordView: View {
         return "\(action) \(vm.kind == .nightSleep ? "Night Sleep" : "Nap")"
     }
 
+    private var saveTitle: String? {
+        guard !timing else { return nil }
+        if editingRecord != nil { return "Save Changes" }
+        return vm.kind == .nightSleep ? "Save Night Sleep" : "Save Nap"
+    }
+
     var body: some View {
         NavigationStack {
             RecordingScreen(title: timing ? "Settling" : title,
-                            saveTitle: editingRecord == nil ? (vm.kind == .nightSleep ? "Save Night Sleep" : "Save Nap") : "Save Changes",
+                            saveTitle: saveTitle,
                             saveEnabled: validSettling && !submission.isSubmitted && draft.isReadyToSubmit && draft.validationMessage(now: Date()) == nil,
-                            onCancel: cancel, onSave: save, spacing: usesEntryCard ? 16 : 28, usesEntryCard: usesEntryCard,
-                            cancelTitle: timing ? "Close" : (reviewUnconfirmed && !draft.requiresExplicitCancellation ? "Review later" : "Cancel"),
-                            showsSave: !timing) {
+                            onCancel: cancel, onSave: save, spacing: 16, usesEntryCard: true,
+                            cancelTitle: timing ? "Close" : (reviewUnconfirmed && !draft.requiresExplicitCancellation ? "Review later" : "Cancel")) {
                 if let clock, timing {
                     liveTimer(clock)
                 } else {
@@ -120,7 +124,7 @@ struct AddRecordView: View {
                 AddBreakView(parent: parent, existingBreaks: existingBreaks, records: records, onSave: onSave)
             }
         }
-        .tint(usesEntryCard ? HomeColor.accent : RecordingColor.accent)
+        .tint(HomeColor.accent)
     }
 
     @ViewBuilder private var sleepForm: some View {
@@ -135,16 +139,17 @@ struct AddRecordView: View {
         if !napOnly && draft.completionCalendar == nil && draft.backfillCalendar == nil {
             SleepTypeSelector(selection: $vm.kind)
         }
-        VStack(spacing: usesEntryCard ? 12 : 24) {
+        // Historical nights use the same card, with settling details after their time confirmation.
+        VStack(spacing: 12) {
             let tracksOngoing = (isNewSleep && recordingCalendar == nil) || vm.kind == .nightSleep ||
                 editingRecord?.isOngoing == true || draft.isOngoing
             let liveWindow = draft.napWindow.map { $0.nextSleep == nil && $0.calendar.isDateInToday($0.start) } ?? false
-            if draft.completionCalendar == nil && usesEntryCard {
+            if draft.completionCalendar == nil && draft.backfillCalendar == nil {
                 settlingControls
             }
             RecordingIntervalCard(start: $draft.start, end: $draft.end,
                                   ongoing: (liveWindow || (!napOnly && tracksOngoing)) ? $draft.isOngoing : nil,
-                                  entryKind: usesEntryCard ? vm.kind : nil,
+                                  entryKind: vm.kind,
                                   editingSleep: editingRecord != nil, endUnconfirmed: endUnconfirmed,
                                   lockedStartCalendar: draft.completionCalendar,
                                   recordingCalendar: draft.backfillCalendar ?? recordingCalendar,
@@ -173,18 +178,17 @@ struct AddRecordView: View {
             }
             if draft.backfillCalendar != nil {
                 if !draft.isOngoing {
-                    Toggle("This night ended at morning wake", isOn: $linkMorningWake)
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("recording.backfill.linkWake")
+                    RecordingSwitchRow(title: "This night ended at morning wake", art: .morningWake,
+                                       isOn: $linkMorningWake, identifier: "recording.backfill.linkWake",
+                                       hint: EmptyView())
                 }
                 Button {
                     draft.confirmBackfilledNightTimes(now: Date())
                 } label: {
                     Text(draft.hasConfirmedBackfillTimes ? "Observed times confirmed" :
                         (draft.isOngoing ? "Confirm observed start" : "Confirm observed start and end"))
-                        .multilineTextAlignment(.center)
-                        .frame(minHeight: 44)
                 }
+                .buttonStyle(HomeActionStyle(borderColor: draft.hasConfirmedBackfillTimes ? HomeColor.line : HomeColor.accent))
                 .disabled(draft.hasConfirmedBackfillTimes || draft.validationMessage(now: Date()) != nil)
                 .accessibilityIdentifier("recording.backfill.confirm")
                 settlingControls
@@ -192,11 +196,7 @@ struct AddRecordView: View {
             if let message = draft.validationMessage(now: Date()) {
                 RecordingValidation(message: message)
             }
-            if !usesEntryCard {
-                SleepRecordingFeedback(draft: draft, kind: vm.kind)
-            }
         }
-        .padding(.horizontal, usesEntryCard ? 0 : -4)
         if let parent = editingRecord {
             let calendar = draft.completionCalendar ?? recordingCalendar ?? .current
             let changed = draft.start != parent.date || draft.isOngoing != parent.isOngoing ||

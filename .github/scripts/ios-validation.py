@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -68,6 +69,25 @@ def finish_log(tee, grace_seconds, cancellation_deadline):
         except subprocess.TimeoutExpired:
             pass
     return tee.returncode
+
+
+def ui_timings(log_path):
+    # Diagnostic only. The result bundle and the xcodebuild status determine success.
+    pattern = re.compile(
+        r"Test Case '-\[BabySleepTrackerUITests\.(\w+) (\w+)\]' (?:passed|failed) \((\d+\.\d+) seconds\)"
+    )
+    try:
+        with log_path.open(errors="replace") as log:
+            cases = [(float(m[3]), m[1], m[2]) for line in log if (m := pattern.search(line))]
+    except OSError:
+        return ""
+    if not cases:
+        return ""
+    seconds = sum(case[0] for case in cases)
+    lines = [f"\n{len(cases)} UI tests took {seconds:.1f} seconds in total. Slowest cases"]
+    for duration, suite, name in sorted(cases, reverse=True)[:3]:
+        lines.append(f"- {duration:.1f}s `{suite}/{name}`")
+    return "\n".join(lines)
 
 
 def run_validation(args, runner_temp, artifacts):
@@ -154,6 +174,8 @@ def run_validation(args, runner_temp, artifacts):
     label = f"{os.environ['TIER']} / {os.environ['SIMULATOR_CLASS']}"
     if args.phase:
         label += f" / {args.phase}"
+    elif os.environ.get("SHARD"):
+        label += f" / {os.environ['SHARD']}"
     summary = f"{label} build and test: {time.monotonic() - started:.0f} seconds (exit {status})"
     if interruption:
         summary += f"\nValidation interrupted: {interruption} (xcodebuild exit {xcodebuild_exit})"
@@ -161,6 +183,8 @@ def run_validation(args, runner_temp, artifacts):
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary_path, "a") as output:
             print(summary, file=output)
+            if not args.phase and processes_stopped and os.environ["TIER"] == "full":
+                print(ui_timings(runner_temp / "xcodebuild.log"), file=output)
     return status
 
 
@@ -241,13 +265,52 @@ def collect_evidence(runner_temp, artifacts):
         return 0
 
 
+def compact_ax_failure(status, runner_temp, artifacts):
+    # Never retry an actual test failure, cancelled process, or incomplete log.
+    if status not in (65, 124):
+        return False
+    state = json.loads((artifacts / "validation-status.json").read_text())
+    if not state["processes_stopped"] or state["log_capture_exit_code"] != 0:
+        return False
+    log = (runner_temp / "xcodebuild.log").read_text(errors="replace")
+    if "Test Case '" in log or "Test Suite '" in log:
+        return False
+    # Xcode 16.4 reports two different timeouts before XCTest can start.
+    signatures = (
+        ("XCTDaemonErrorDomain Code=18", "Timed out waiting for AX loaded notification"),
+        ("com.apple.dt.XCTest.XCTFuture Code=1000", "Timed out while loading Accessibility."),
+    )
+    return any(
+        f"Failed to initialize for UI testing: Error Domain={error} " in line and message in line
+        for line in log.splitlines() for error, message in signatures
+    )
+
+
+def recover_compact_startup(args, runner_temp, artifacts):
+    # Preserve the interrupted attempt separately so the same result path can be reused.
+    previous = artifacts / "ax-failure"
+    previous.mkdir()
+    for path in (runner_temp / "xcodebuild.log", runner_temp / "TestResults.xcresult",
+                 artifacts / "validation-status.json"):
+        if path.exists():
+            path.rename(previous / path.name)
+    print("::warning::XCTest could not initialize AX. Rebooting the selected simulator once.", flush=True)
+    # The previous supervisor has finished. Do not swallow cancellation during reboot.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    device = os.environ["SIMULATOR_UDID"]
+    subprocess.run(["xcrun", "simctl", "shutdown", device], check=True, timeout=45)
+    subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=240)
+    return run_validation(args, runner_temp, artifacts)
+
+
 def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_subparsers(dest="mode", required=True)
     run = modes.add_parser("run")
     run.add_argument("--timeout-seconds", type=float, required=True)
     run.add_argument("--grace-seconds", type=float, required=True)
-    run.add_argument("--phase", choices=["startup"])
+    run.add_argument("--phase", choices=["startup", "prebuild"])
     run.add_argument("command", nargs=argparse.REMAINDER)
     collect = modes.add_parser("collect")
     collect.add_argument("--phase", choices=["startup"])
@@ -262,7 +325,14 @@ def main():
     if args.mode == "run":
         if args.command in ([], ["--"]):
             run.error("missing xcodebuild command")
-        return run_validation(args, runner_temp, artifacts)
+        status = run_validation(args, runner_temp, artifacts)
+        if args.phase == "prebuild":
+            shutil.copyfile(runner_temp / "xcodebuild.log", artifacts / "xcodebuild.log")
+        if (args.phase == "startup" and os.environ["TIER"] == "full"
+                and os.environ["SIMULATOR_CLASS"] == "compact"
+                and compact_ax_failure(status, runner_temp, artifacts)):
+            return recover_compact_startup(args, runner_temp, artifacts)
+        return status
     return collect_evidence(runner_temp, artifacts)
 
 

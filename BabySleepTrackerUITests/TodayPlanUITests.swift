@@ -25,9 +25,9 @@ final class TodayPlanUITests: XCTestCase {
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
         if !["empty", "missing-night", "historical-empty", "nap-without-bedtime", "coach-bedtime"].contains(scenario) {
-            XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].existsOrWait(timeout: 10))
         }
-        XCTAssertTrue(app.staticTexts["home.plan.status"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["home.plan.status"].existsOrWait(timeout: 5))
         return app
     }
 
@@ -86,18 +86,19 @@ final class TodayPlanUITests: XCTestCase {
         let app = launch("empty")
         XCTAssertEqual(app.staticTexts["home.overview.total"].label, "No sleep recorded")
         assertEmptyDayArc(app)
+        capture("empty-light", app: app)
 
         let home = TestScrollViewport.home(app)
         home.tap(event("morningWake", app: app))
         let wakeEditor = app.navigationBars["Today's Wake-up"]
-        XCTAssertTrue(wakeEditor.waitForExistence(timeout: 5))
+        XCTAssertTrue(wakeEditor.existsOrWait(timeout: 5))
         XCTAssertTrue(app.datePickers["home.wake.time"].exists)
         app.buttons["home.wake.cancel"].tap()
         waitForDismissal(wakeEditor)
 
         home.tap(event("bedtime", app: app))
         let nightEditor = app.navigationBars["Add Night Sleep"]
-        XCTAssertTrue(nightEditor.waitForExistence(timeout: 5))
+        XCTAssertTrue(nightEditor.existsOrWait(timeout: 5))
         XCTAssertTrue(app.buttons["recording.start.edit"].exists)
         app.buttons["recording.cancel"].tap()
         waitForDismissal(nightEditor)
@@ -125,7 +126,7 @@ final class TodayPlanUITests: XCTestCase {
 
             let home = TestScrollViewport.home(app)
             let details = app.buttons["home.overview.details"]
-            XCTAssertTrue(status.waitForExistence(timeout: 5))
+            XCTAssertTrue(status.existsOrWait(timeout: 5))
             XCTAssertEqual(status.label, "No sleep records for this day")
             XCTAssertNotEqual(date.label, liveDate)
             let historicalDate = date.label
@@ -150,18 +151,42 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(back.label.contains("Today · Awake now"), back.label)
             capture(dark ? "historical-empty-dark" : "historical-empty-light", app: app)
 
-            if !dark {
-                home.tap(event("morningWake", app: app))
-                let historicalWake = app.navigationBars["Historical Morning Wake"]
-                XCTAssertTrue(historicalWake.waitForExistence(timeout: 5))
-                let displayDate = Date.FormatStyle(date: .long, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
-                XCTAssertTrue(app.staticTexts[expectedDay.formatted(displayDate)].exists)
-                app.buttons["history.wake.cancel"].tap()
-                waitForDismissal(historicalWake)
+            home.tap(event("morningWake", app: app))
+            let wakeEditor = app.navigationBars["Historical Morning Wake"]
+            XCTAssertTrue(wakeEditor.waitForExistence(timeout: 5))
+            let displayDate = Date.FormatStyle(date: .long, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
+            XCTAssertTrue(app.staticTexts[expectedDay.formatted(displayDate)].exists)
+            XCTAssertFalse(app.datePickers["history.wake.date"].exists)
+            let wheels = app.datePickers["history.wake.dateTime"].pickerWheels
+            let hour = wheels.element(boundBy: 0)
+            let minute = wheels.element(boundBy: 1)
+            XCTAssertTrue(minute.waitForExistence(timeout: 5))
+            XCTAssertEqual(wheels.count, 2)
+            let paddedHour = (hour.value as? String)?.hasPrefix("00") == true
+            hour.adjust(toPickerWheelValue: paddedHour ? "07" : "7")
+            minute.adjust(toPickerWheelValue: "30")
+            let saveWake = app.buttons["history.wake.save"]
+            XCTAssertFalse(saveWake.isEnabled)
+            XCTAssertGreaterThanOrEqual(saveWake.frame.height, 52)
+            let observed = app.switches["history.wake.confirmation"]
+            let toggle = observed.switches.firstMatch
+            (toggle.exists ? toggle : observed).tap()
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: saveWake)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+            XCTAssertTrue(saveWake.isHittable)
+            capture(dark ? "historical-wake-confirmed-dark" : "historical-wake-confirmed-light", app: app)
+            minute.adjust(toPickerWheelValue: "15")
+            let reset = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: saveWake)
+            XCTAssertEqual(XCTWaiter.wait(for: [reset], timeout: 5), .completed)
+            XCTAssertEqual(observed.value as? String, "0")
+            capture(dark ? "historical-wake-dark" : "historical-wake-light", app: app)
+            app.buttons["history.wake.cancel"].tap()
+            waitForDismissal(wakeEditor)
 
+            if !dark {
                 home.tap(event("bedtime", app: app))
                 let historicalNight = app.navigationBars["Record Night Sleep"]
-                XCTAssertTrue(historicalNight.waitForExistence(timeout: 5))
+                XCTAssertTrue(historicalNight.existsOrWait(timeout: 5))
                 let recordingDate = app.buttons["recording.date.edit"].value as? String
                 XCTAssertTrue(recordingDate?.contains(recordingDateFormat.string(from: expectedDay)) == true)
                 XCTAssertFalse(app.buttons["recording.save"].isEnabled)
@@ -170,7 +195,7 @@ final class TodayPlanUITests: XCTestCase {
 
                 home.tap(app.buttons["home.plan.addSleep"])
                 let sleepEditor = app.navigationBars["Add Nap"]
-                XCTAssertTrue(sleepEditor.waitForExistence(timeout: 5))
+                XCTAssertTrue(sleepEditor.existsOrWait(timeout: 5))
                 XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
                 let sleepDate = app.buttons["recording.date.edit"].value as? String
                 XCTAssertTrue(sleepDate?.contains(recordingDateFormat.string(from: expectedDay)) == true)
@@ -183,14 +208,14 @@ final class TodayPlanUITests: XCTestCase {
             capture(dark ? "historical-empty-overview-dark" : "historical-empty-overview-light", app: app)
             home.tap(details)
             let detail = app.navigationBars["Day detail"]
-            XCTAssertTrue(detail.waitForExistence(timeout: 5))
+            XCTAssertTrue(detail.existsOrWait(timeout: 5))
             XCTAssertEqual(app.staticTexts["history.day.date"].label, expectedDay.formatted(detailFormat))
             detail.buttons["Done"].tap()
             waitForDismissal(detail)
             if !dark {
                 home.tap(app.buttons["home.wake.open"])
                 let historicalWake = app.navigationBars["Historical Morning Wake"]
-                XCTAssertTrue(historicalWake.waitForExistence(timeout: 5))
+                XCTAssertTrue(historicalWake.existsOrWait(timeout: 5))
                 let confirmation = app.switches["history.wake.confirmation"]
                 let save = app.buttons["history.wake.save"]
                 XCTAssertFalse(save.isEnabled)
@@ -206,7 +231,7 @@ final class TodayPlanUITests: XCTestCase {
                 XCTAssertEqual(app.staticTexts["home.overview.total"].label, "No sleep recorded")
                 XCTAssertFalse(note.exists)
             }
-            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            XCTAssertTrue(back.existsOrWait(timeout: 5))
             home.tap(back)
             XCTAssertEqual(date.label, liveDate)
             XCTAssertEqual(status.label, "Awake now")
@@ -231,7 +256,7 @@ final class TodayPlanUITests: XCTestCase {
         capture("historical-empty-dark-accessibility", app: app)
         home.tap(details)
         let detail = app.navigationBars["Day detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.existsOrWait(timeout: 5))
         detail.buttons["Done"].tap()
         home.tap(app.buttons["home.plan.backToToday"])
         XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Awake now")
@@ -241,7 +266,7 @@ final class TodayPlanUITests: XCTestCase {
         for dark in [false, true] {
             let app = launch("missing-night", dark: dark)
             let theme = dark ? "dark" : "light"
-            XCTAssertTrue(app.staticTexts["Needs a check"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Needs a check"].existsOrWait(timeout: 5))
             XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Night sleep not recorded")
             XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "15:20")
             XCTAssertEqual(app.staticTexts["home.plan.arc.order"].label, "Events in order · night start unknown · not to scale")
@@ -267,7 +292,7 @@ final class TodayPlanUITests: XCTestCase {
         reveal(nap, app: app)
         let arc = app.descendants(matching: .any)["home.plan.arc"].firstMatch
         let right = app.buttons["home.plan.awake.record:\(parentID)"]
-        XCTAssertTrue(right.waitForExistence(timeout: 5))
+        XCTAssertTrue(right.existsOrWait(timeout: 5))
         let point = arc.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0))
             .withOffset(CGVector(dx: 0, dy: 41))
         point.tap()
@@ -282,7 +307,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertFalse(app.buttons["home.plan.coach"].exists)
         TestScrollViewport.home(app).tap(add)
         let editor = app.navigationBars["Add Nap"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.existsOrWait(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["recording.awakeWindow"].firstMatch.exists)
         XCTAssertEqual(app.staticTexts["recording.duration.caption"].label, "Nap duration")
         XCTAssertFalse(app.buttons["recording.kind.night"].exists)
@@ -304,14 +329,14 @@ final class TodayPlanUITests: XCTestCase {
             let app = launch("nap-without-bedtime", dark: dark, arcReferenceNow: reference)
             app.buttons["History"].tap()
             let day = app.buttons["history.strip.\(Int(yesterday.timeIntervalSince1970))"]
-            XCTAssertTrue(day.waitForExistence(timeout: 5))
+            XCTAssertTrue(day.existsOrWait(timeout: 5))
             day.tap()
             let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
             let addRecord = app.buttons["history.records.add"]
             history.tap(addRecord)
             let nap = app.buttons["history.records.nap"]
             let night = app.buttons["history.records.night"]
-            XCTAssertTrue(nap.waitForExistence(timeout: 5))
+            XCTAssertTrue(nap.existsOrWait(timeout: 5))
             XCTAssertTrue(night.isHittable)
             XCTAssertFalse(app.buttons["history.records.wake"].exists)
             XCTAssertFalse(app.buttons["Day details"].exists)
@@ -319,9 +344,9 @@ final class TodayPlanUITests: XCTestCase {
             app.buttons["history.records.close"].tap()
             waitForDismissal(nap)
             history.tap(addRecord)
-            XCTAssertTrue(night.waitForExistence(timeout: 5))
+            XCTAssertTrue(night.existsOrWait(timeout: 5))
             night.tap()
-            XCTAssertTrue(app.navigationBars["Record Night Sleep"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.navigationBars["Record Night Sleep"].existsOrWait(timeout: 5))
             app.terminate()
         }
     }
@@ -332,49 +357,60 @@ final class TodayPlanUITests: XCTestCase {
         let day = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: Date()))
         let now = try XCTUnwrap(calendar.date(bySettingHour: 20, minute: 21, second: 0, of: day))
         for dark in [false, true] {
-            let app = launch("nap-without-bedtime", dark: dark, arcReferenceNow: now)
             let theme = dark ? "dark" : "light"
+            let app = XCTContext.runActivity(named: "\(theme) · Launch and seed plan") { _ in
+                launch("nap-without-bedtime", dark: dark, arcReferenceNow: now)
+            }
             let planDate = app.buttons["home.plan.date"].label
-            assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
-            capture("nap-arc-no-night-\(theme)", app: app)
-
             let recordNight = app.buttons["home.plan.recordNight"]
-            let editor = openNightEditor(using: recordNight, for: day, in: app)
-            app.buttons["recording.cancel"].tap()
-            waitForDismissal(editor)
-            XCTAssertFalse(app.staticTexts["home.update.status"].exists)
-            assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
+            try XCTContext.runActivity(named: "\(theme) · Check nap and cancel night editor") { _ in
+                try assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
+                capture("nap-arc-no-night-\(theme)", app: app)
+                let editor = openNightEditor(using: recordNight, for: day, in: app)
+                app.buttons["recording.cancel"].tap()
+                waitForDismissal(editor)
+                XCTAssertFalse(app.staticTexts["home.update.status"].exists)
+                try assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
+            }
 
-            let nightID = addNight(using: recordNight, to: day, in: app)
-            capture("nap-arc-night-added-\(theme)", app: app)
-            deleteNight(nightID, in: app)
-            assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
-            capture("nap-arc-night-deleted-\(theme)", app: app)
-
-            let home = TestScrollViewport.home(app)
-            home.tap(event("record:\(parentID)", app: app))
-            XCTAssertFalse(recordNight.exists)
-            home.tap(app.buttons["home.plan.editNap"])
-            let napEditor = app.navigationBars["Edit Nap"]
-            XCTAssertTrue(napEditor.waitForExistence(timeout: 5))
-            app.buttons["recording.cancel"].tap()
-            waitForDismissal(napEditor)
-            home.tap(app.buttons["home.plan.coach"])
-            let napCoach = app.staticTexts["About this nap"]
-            XCTAssertTrue(napCoach.waitForExistence(timeout: 5))
-            app.buttons["home.coach.close"].tap()
-            waitForDismissal(napCoach)
-
-            app.launchEnvironment["TODAY_PLAN_RESET"] = "0"
-            app.terminate()
-            app.launch()
-            assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
-            capture("nap-arc-night-deleted-relaunch-\(theme)", app: app)
-
-            let replacement = addNight(using: event("bedtime", app: app), to: day, in: app)
-            XCTAssertNotEqual(replacement, nightID)
-            XCTAssertEqual(app.buttons["home.plan.date"].label, planDate)
-            capture("nap-arc-night-readded-\(theme)", app: app)
+            let nightID = try XCTContext.runActivity(named: "\(theme) · Add night") { _ in
+                let id = try addNight(using: recordNight, to: day, in: app)
+                capture("nap-arc-night-added-\(theme)", app: app)
+                return id
+            }
+            try XCTContext.runActivity(named: "\(theme) · Delete night and verify nap") { _ in
+                deleteNight(nightID, in: app)
+                try assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
+                capture("nap-arc-night-deleted-\(theme)", app: app)
+            }
+            XCTContext.runActivity(named: "\(theme) · Open nap editor and coach") { _ in
+                let home = TestScrollViewport.home(app)
+                home.tap(event("record:\(parentID)", app: app))
+                XCTAssertFalse(recordNight.exists)
+                home.tap(app.buttons["home.plan.editNap"])
+                let napEditor = app.navigationBars["Edit Nap"]
+                XCTAssertTrue(napEditor.existsOrWait(timeout: 5))
+                app.buttons["recording.cancel"].tap()
+                waitForDismissal(napEditor)
+                home.tap(app.buttons["home.plan.coach"])
+                let napCoach = app.staticTexts["About this nap"]
+                XCTAssertTrue(napCoach.existsOrWait(timeout: 5))
+                app.buttons["home.coach.close"].tap()
+                waitForDismissal(napCoach)
+            }
+            try XCTContext.runActivity(named: "\(theme) · Relaunch and verify deletion") { _ in
+                app.launchEnvironment["TODAY_PLAN_RESET"] = "0"
+                app.terminate()
+                app.launch()
+                try assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
+                capture("nap-arc-night-deleted-relaunch-\(theme)", app: app)
+            }
+            try XCTContext.runActivity(named: "\(theme) · Add replacement night") { _ in
+                let replacement = try addNight(using: event("bedtime", app: app), to: day, in: app)
+                XCTAssertNotEqual(replacement, nightID)
+                XCTAssertEqual(app.buttons["home.plan.date"].label, planDate)
+                capture("nap-arc-night-readded-\(theme)", app: app)
+            }
             app.terminate()
         }
     }
@@ -400,29 +436,47 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(recordNight.exists)
     }
 
-    private func assertNapArcWithoutBedtime(in app: XCUIApplication, dateLabel: String) {
-        let nap = event("record:\(parentID)", app: app)
-        XCTAssertTrue(nap.waitForExistence(timeout: 5))
-        let date = app.buttons["home.plan.date"]
-        reveal(date, app: app)
-        XCTAssertEqual(date.label, dateLabel)
-        XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Awake now")
-        XCTAssertEqual(app.staticTexts["home.plan.arc.order"].label, "Events in order · not to scale")
+    // Read static attributes together. Take a fresh snapshot after each scroll or edit.
+    private func planElements(in app: XCUIApplication) throws -> [any XCUIElementSnapshot] {
+        let root = try app.snapshot()
+        var pending = root.children
+        var elements: [any XCUIElementSnapshot] = []
+        while let element = pending.popLast() {
+            if element.identifier.hasPrefix("home.plan.") { elements.append(element) }
+            pending.append(contentsOf: element.children)
+        }
+        return elements
+    }
+
+    private func assertNapArcWithoutBedtime(in app: XCUIApplication, dateLabel: String) throws {
+        let napID = "home.plan.event.record:\(parentID)"
+        XCTAssertTrue(event("record:\(parentID)", app: app).existsOrWait(timeout: 5))
+        reveal(app.buttons["home.plan.date"], app: app)
+        let arc = try planElements(in: app)
+        XCTAssertEqual(arc.first { $0.identifier == "home.plan.date" && $0.elementType == .button }?.label, dateLabel)
+        XCTAssertEqual(arc.first { $0.identifier == "home.plan.status" && $0.elementType == .staticText }?.label, "Awake now")
+        XCTAssertEqual(arc.first { $0.identifier == "home.plan.arc.order" && $0.elementType == .staticText }?.label,
+                       "Events in order · not to scale")
+        let nap = try XCTUnwrap(arc.first { $0.identifier == napID })
         XCTAssertTrue(nap.label.contains("Nap 1, 12:25–13:25"), nap.label)
-        XCTAssertEqual(nap.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 3)
-        XCTAssertTrue(event("record:\(wakeID)", app: app).label.contains("08:30"))
-        let bedtime = event("bedtime", app: app)
-        XCTAssertTrue(bedtime.exists && bedtime.isHittable && bedtime.isEnabled)
+        let window = app.windows.firstMatch.frame
+        XCTAssertEqual(nap.frame.midX, window.midX, accuracy: 3)
+        let wake = try XCTUnwrap(arc.first { $0.identifier == "home.plan.event.record:\(wakeID)" })
+        XCTAssertTrue(wake.label.contains("08:30"))
+        let bedtime = try XCTUnwrap(arc.first { $0.identifier == "home.plan.event.bedtime" })
+        XCTAssertTrue(bedtime.isEnabled && event("bedtime", app: app).isHittable)
         XCTAssertTrue(bedtime.label.contains("Not recorded, Tap to add"), bedtime.label)
-        let addNap = app.buttons["home.plan.addNap"]
-        let recordNight = app.buttons["home.plan.recordNight"]
-        reveal(recordNight, app: app)
-        XCTAssertTrue(addNap.exists && addNap.isEnabled && recordNight.isEnabled)
+
+        reveal(app.buttons["home.plan.recordNight"], app: app)
+        let actions = try planElements(in: app)
+        let addNap = try XCTUnwrap(actions.first { $0.identifier == "home.plan.addNap" && $0.elementType == .button })
+        let recordNight = try XCTUnwrap(actions.first { $0.identifier == "home.plan.recordNight" && $0.elementType == .button })
+        XCTAssertTrue(addNap.isEnabled && recordNight.isEnabled)
         XCTAssertEqual(recordNight.label, "Record night sleep")
         XCTAssertGreaterThanOrEqual(recordNight.frame.height, 44)
         XCTAssertEqual(addNap.frame.height, recordNight.frame.height, accuracy: 1)
         XCTAssertEqual(addNap.frame.width, recordNight.frame.width, accuracy: 1)
-        if app.windows.firstMatch.frame.width >= 390 {
+        if window.width >= 390 {
             XCTAssertEqual(addNap.frame.midY, recordNight.frame.midY, accuracy: 1)
             XCTAssertLessThan(addNap.frame.maxX, recordNight.frame.minX)
         }
@@ -431,7 +485,7 @@ final class TodayPlanUITests: XCTestCase {
     private func openNightEditor(using button: XCUIElement, for day: Date, in app: XCUIApplication) -> XCUIElement {
         TestScrollViewport.home(app).tap(button)
         let editor = app.navigationBars["Record Night Sleep"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.existsOrWait(timeout: 5))
         let formatter = DateFormatter()
         formatter.dateFormat = "d MMM yyyy"
         let recordDate = app.buttons["recording.date.edit"].value as? String
@@ -440,12 +494,12 @@ final class TodayPlanUITests: XCTestCase {
         return editor
     }
 
-    private func addNight(using button: XCUIElement, to day: Date, in app: XCUIApplication) -> String {
+    private func addNight(using button: XCUIElement, to day: Date, in app: XCUIApplication) throws -> String {
         let editor = openNightEditor(using: button, for: day, in: app)
         for (endpoint, hour) in [("start", 19), ("end", 20)] {
             app.buttons["recording.\(endpoint).edit"].tap()
             let picker = app.datePickers["recording.\(endpoint).time"]
-            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            XCTAssertTrue(picker.existsOrWait(timeout: 5))
             let wheels = picker.pickerWheels
             let isTwelveHour = wheels.count == 3
             wheels.element(boundBy: 0).adjust(toPickerWheelValue: String(isTwelveHour ? hour - 12 : hour))
@@ -454,26 +508,21 @@ final class TodayPlanUITests: XCTestCase {
             app.buttons["recording.time.done"].tap()
             waitForDismissal(picker)
         }
-        let confirmation = app.buttons["recording.backfill.confirm"]
-        if !confirmation.isHittable {
-            app.scrollViews.containing(.button, identifier: "recording.backfill.confirm").firstMatch.swipeUp()
-        }
-        XCTAssertTrue(confirmation.isHittable)
-        XCTAssertTrue(confirmation.isEnabled)
-        confirmation.tap()
+        confirmBackfilledNight(in: app)
         app.buttons["recording.save"].tap()
         waitForDismissal(editor)
         dismissSavedPlanUpdate(in: app)
 
         reveal(app.buttons["home.plan.date"], app: app)
         let prefix = "home.plan.event.record:"
-        let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
-                                                     prefix, "Night sleep, 19:00–20:00")).firstMatch
-        XCTAssertTrue(saved.exists)
-        XCTAssertFalse(event("bedtime", app: app).exists)
-        XCTAssertFalse(app.buttons["home.plan.recordNight"].exists)
-        XCTAssertFalse(app.staticTexts["home.plan.arc.order"].exists)
-        let nap = event("record:\(parentID)", app: app)
+        let plan = try planElements(in: app)
+        let saved = try XCTUnwrap(plan.first {
+            $0.elementType == .button && $0.identifier.hasPrefix(prefix) && $0.label.contains("Night sleep, 19:00–20:00")
+        })
+        XCTAssertFalse(plan.contains { $0.identifier == "home.plan.event.bedtime" })
+        XCTAssertFalse(plan.contains { $0.identifier == "home.plan.recordNight" })
+        XCTAssertFalse(plan.contains { $0.identifier == "home.plan.arc.order" })
+        let nap = try XCTUnwrap(plan.first { $0.identifier == prefix + parentID })
         XCTAssertTrue(nap.label.contains("Nap 1, 12:25–13:25"), nap.label)
         return String(saved.identifier.dropFirst(prefix.count))
     }
@@ -481,12 +530,12 @@ final class TodayPlanUITests: XCTestCase {
     private func deleteNight(_ recordID: String, in app: XCUIApplication) {
         TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         let detail = app.navigationBars["Day detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.existsOrWait(timeout: 5))
         let record = app.descendants(matching: .any)["history.sleep.record.\(recordID)"].firstMatch
         TestScrollViewport.dayDetail(app).reveal(record)
         record.press(forDuration: 0.6)
         let delete = app.buttons["Delete"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        XCTAssertTrue(delete.existsOrWait(timeout: 5))
         delete.tap()
         dismissSavedPlanUpdate(in: app)
         waitForDismissal(record)
@@ -514,7 +563,7 @@ final class TodayPlanUITests: XCTestCase {
         let coach = app.buttons["home.plan.coach"]
         reveal(coach, app: app)
         coach.tap()
-        XCTAssertTrue(app.staticTexts["About this nap"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["About this nap"].existsOrWait(timeout: 5))
         app.buttons["home.coach.close"].tap()
 
         let back = app.buttons["home.plan.resetSelection"]
@@ -528,7 +577,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["home.update.status"].exists)
         reveal(coach, app: app)
         coach.tap()
-        XCTAssertTrue(app.staticTexts["About tonight’s plan"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["About tonight’s plan"].existsOrWait(timeout: 5))
         XCTAssertTrue(app.staticTexts["How a missing record affects guidance"].exists)
         app.buttons["home.coach.close"].tap()
 
@@ -537,24 +586,22 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(recordNight.frame.height, 44)
         capture("missing-night-dark-accessibility-confirmed-awake", app: app)
         recordNight.tap()
-        XCTAssertTrue(app.navigationBars["Record Night Sleep"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Record Night Sleep"].existsOrWait(timeout: 5))
         XCTAssertFalse(app.buttons["recording.save"].isEnabled)
         XCTAssertTrue(app.buttons["recording.start.edit"].exists)
         XCTAssertTrue(app.buttons["recording.end.edit"].exists)
         app.buttons["recording.cancel"].tap()
-        XCTAssertTrue(recordNight.waitForExistence(timeout: 5))
+        XCTAssertTrue(recordNight.existsOrWait(timeout: 5))
         XCTAssertEqual(app.staticTexts["home.plan.context"].label, "Awake confirmed at 00:18")
     }
 
     func testHistoricalWakeEditorGatesSaveAndReturnsToSavedDayAtAccessibilitySize() {
         let app = launch("completed", large: true)
-        let details = app.buttons["home.overview.details"]
-        reveal(details, app: app)
-        details.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         let detail = app.navigationBars["Day detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.waitForExistence(timeout: 15))
         let selectedDate = app.staticTexts["history.day.date"]
-        XCTAssertTrue(selectedDate.waitForExistence(timeout: 5))
+        XCTAssertTrue(selectedDate.existsOrWait(timeout: 5))
         let todayLabel = selectedDate.label
         XCTAssertTrue(todayLabel.contains("Today"), todayLabel)
         let calendar = Calendar.current
@@ -567,22 +614,22 @@ final class TodayPlanUITests: XCTestCase {
         func openEditor() {
             app.buttons["history.day.add"].tap()
             let open = app.buttons["history.wake.open"]
-            XCTAssertTrue(open.waitForExistence(timeout: 5))
+            XCTAssertTrue(open.existsOrWait(timeout: 5))
             open.tap()
-            XCTAssertTrue(app.navigationBars["Historical Morning Wake"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.navigationBars["Historical Morning Wake"].existsOrWait(timeout: 5))
         }
 
         openEditor()
         let save = app.buttons["history.wake.save"]
         let confirmation = app.switches["history.wake.confirmation"]
         let datePicker = app.descendants(matching: .any).matching(identifier: "history.wake.dateTime").firstMatch
-        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
-        XCTAssertTrue(save.exists)
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
         XCTAssertTrue(confirmation.exists)
         XCTAssertTrue(datePicker.exists)
+        XCTAssertTrue(app.datePickers["history.wake.date"].exists)
         app.buttons["history.wake.cancel"].tap()
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.existsOrWait(timeout: 5))
         XCTAssertEqual(selectedDate.label, todayLabel)
 
         openEditor()
@@ -597,26 +644,46 @@ final class TodayPlanUITests: XCTestCase {
         }
 
         let switchControl = confirmation.switches.firstMatch
-        for _ in 0..<4 where !switchControl.exists || !switchControl.isHittable { app.swipeUp() }
-        XCTAssertTrue(switchControl.exists && switchControl.isHittable,
+        // At AX XXXL the row is much taller than the nested switch. A partially
+        // visible switch can be hittable while its center is still clipped.
+        let window = app.windows.firstMatch
+        let screen = window.frame
+        let contentTop = app.navigationBars["Historical Morning Wake"].frame.maxY
+        let viewport = CGRect(x: screen.minX, y: contentTop, width: screen.width,
+                              height: save.frame.minY - contentTop)
+        let dateFrame = app.datePickers["history.wake.date"].frame
+        XCTAssertGreaterThanOrEqual(dateFrame.minX, screen.minX)
+        XCTAssertLessThanOrEqual(dateFrame.maxX, screen.maxX)
+        func switchIsVisible() -> Bool {
+            guard switchControl.exists, switchControl.isHittable else { return false }
+            let frame = switchControl.frame
+            return viewport.contains(frame)
+        }
+        // Drag along the sheet margin so the time wheel cannot consume the swipe.
+        let start = window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: 8, dy: viewport.maxY - screen.minY - 24))
+        let end = start.withOffset(CGVector(dx: 0, dy: -viewport.height * 0.65))
+        for _ in 0..<4 where !switchIsVisible() {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(switchIsVisible(),
                       failureDetails("The nested confirmation switch could not be reached."))
         XCTAssertTrue(confirmation.isEnabled && switchControl.isEnabled,
                       failureDetails("The confirmation switch was disabled."))
         XCTAssertEqual(confirmation.value as? String, "0", failureDetails("A reopened editor must start unconfirmed."))
-        // At AX XXXL, the labelled switch spans the row. Tap the nested control's center.
-        switchControl.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let confirmed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: confirmation)
-        XCTAssertEqual(XCTWaiter.wait(for: [confirmed], timeout: 5), .completed,
-                       failureDetails("The confirmation switch did not turn on."))
+        guard setVisibleSwitch(confirmation, to: true, in: viewport) else {
+            XCTFail(failureDetails("The confirmation switch did not turn on."))
+            return
+        }
 
-        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
         let saveEnabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
         XCTAssertEqual(XCTWaiter.wait(for: [saveEnabled], timeout: 5), .completed,
                        failureDetails("Save did not enable after confirmation."))
         XCTAssertTrue(save.isEnabled, failureDetails("Save was disabled before submission."))
+        XCTAssertTrue(save.isHittable)
         save.tap()
         dismissSavedPlanUpdate(in: app)
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.existsOrWait(timeout: 5))
         let returnedToSavedDay = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expectedLabel),
                                                            object: selectedDate)
         XCTAssertEqual(XCTWaiter.wait(for: [returnedToSavedDay], timeout: 5), .completed, selectedDate.label)
@@ -634,7 +701,7 @@ final class TodayPlanUITests: XCTestCase {
         reveal(details, app: app)
         capture("completed-selected-light", app: app)
         details.tap()
-        XCTAssertTrue(app.buttons["sleep.addBreak.\(parentID)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["sleep.addBreak.\(parentID)"].existsOrWait(timeout: 5))
     }
 
     func testStandaloneMorningWakeEditPrefillsCancelsAndSavesRecordedAndVerifiedWake() {
@@ -678,7 +745,7 @@ final class TodayPlanUITests: XCTestCase {
         selectWakeMinute("35", app: app)
         app.buttons["home.wake.save"].tap()
         let updateBoth = app.buttons["home.wake.updateBoth"]
-        XCTAssertTrue(updateBoth.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(updateBoth.existsOrWait(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "8:35")).count > 0)
         captureMorningWake("linked-explicit-update-both", app: app)
         app.buttons["home.wake.updateBoth.cancel"].tap()
@@ -693,7 +760,7 @@ final class TodayPlanUITests: XCTestCase {
         assertWakeSelection("8:20", app: app)
         selectWakeMinute("35", app: app)
         app.buttons["home.wake.save"].tap()
-        XCTAssertTrue(updateBoth.waitForExistence(timeout: 5))
+        XCTAssertTrue(updateBoth.existsOrWait(timeout: 5))
         updateBoth.tap()
         captureRecordUpdateLoading(app, resumeNotification: resumeNotification)
         waitForWakeEditorDismissal(app, saved: true, updateScreenshot: "linked-light-centered-update")
@@ -716,7 +783,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(save.isHittable && save.isEnabled)
         save.tap()
         let updateBoth = app.buttons["home.wake.updateBoth"]
-        XCTAssertTrue(updateBoth.waitForExistence(timeout: 5))
+        XCTAssertTrue(updateBoth.existsOrWait(timeout: 5))
         XCTAssertTrue(updateBoth.isHittable && updateBoth.isEnabled)
         captureMorningWake("linked-dark-accessibility-confirmation", app: app)
         updateBoth.tap()
@@ -741,7 +808,7 @@ final class TodayPlanUITests: XCTestCase {
         // B's captured clock is 12:07. The proposed 13:20 is still on the fixed day.
         app.buttons["home.wake.save"].tap()
         let error = app.alerts["Could not save wake time"]
-        XCTAssertTrue(error.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(error.existsOrWait(timeout: 5), app.debugDescription)
         XCTAssertTrue(error.staticTexts["Choose a valid wake time on this date that keeps the sleep and awake breaks consistent."].exists)
         captureMorningWake("future-time-rejected-editor-retained", app: app)
         error.buttons["OK"].tap()
@@ -756,12 +823,10 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     private func openDayDetailForWakeCorrection(_ app: XCUIApplication) -> String {
-        let details = app.buttons["home.overview.details"]
-        reveal(details, app: app)
-        details.tap()
-        XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 5))
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
+        XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 15), app.debugDescription)
         let date = app.staticTexts["history.day.date"]
-        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        XCTAssertTrue(date.existsOrWait(timeout: 5))
         let dayLabel = date.label
         XCTAssertTrue(dayLabel.contains("Today"), dayLabel)
         let edit = app.buttons["history.wake.edit"]
@@ -775,9 +840,9 @@ final class TodayPlanUITests: XCTestCase {
         let edit = app.buttons["history.wake.edit"]
         revealWakeControl(edit, app: app)
         edit.tap()
-        XCTAssertTrue(app.navigationBars["Edit Morning Wake"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Edit Morning Wake"].existsOrWait(timeout: 5))
         let date = app.staticTexts["home.wake.date"]
-        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        XCTAssertTrue(date.existsOrWait(timeout: 5))
         let formatter = DateFormatter()
         formatter.calendar = .current
         formatter.timeZone = .current
@@ -787,14 +852,14 @@ final class TodayPlanUITests: XCTestCase {
 
     private func assertWakeSelection(_ time: String, app: XCUIApplication) {
         let selected = app.staticTexts["home.wake.selection"]
-        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
         let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", time), object: selected)
         XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed, selected.label)
     }
 
     private func selectWakeMinute(_ minute: String, app: XCUIApplication) {
         let picker = app.datePickers["home.wake.time"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(picker.existsOrWait(timeout: 5), app.debugDescription)
         let minuteWheel = picker.pickerWheels.element(boundBy: 1)
         revealWakeControl(minuteWheel, app: app, editor: true)
         XCTAssertTrue(minuteWheel.isEnabled && minuteWheel.isHittable)
@@ -809,7 +874,7 @@ final class TodayPlanUITests: XCTestCase {
         }
         waitForDismissal(app.navigationBars["Edit Morning Wake"])
         let progress = app.descendants(matching: .any)["home.update.progress"].firstMatch
-        XCTAssertTrue(progress.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(progress.existsOrWait(timeout: 5), app.debugDescription)
         XCTAssertEqual(progress.label, "Recalculating all details…")
         XCTAssertTrue(app.staticTexts["home.update.status"].label.hasPrefix("Updating"))
         XCTAssertFalse(app.descendants(matching: .any)["home.update.change"].firstMatch.exists)
@@ -819,7 +884,12 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     private func waitForWakeEditorDismissal(_ app: XCUIApplication, saved: Bool = false, updateScreenshot: String? = nil) {
-        waitForDismissal(app.navigationBars["Edit Morning Wake"])
+        let editor = app.navigationBars["Edit Morning Wake"]
+        guard !editor.exists || editor.waitForNonExistence(timeout: saved ? 15 : 5) else {
+            captureMorningWake("editor-not-dismissed", app: app)
+            XCTFail("Morning wake editor remained open after \(saved ? "save" : "cancel").\n\(app.debugDescription)")
+            return
+        }
         if saved {
             dismissSavedPlanUpdate(in: app) {
                 guard let updateScreenshot else { return }
@@ -830,8 +900,19 @@ final class TodayPlanUITests: XCTestCase {
                 let previous = calendar.date(byAdding: .day, value: -1, to: today)!
                 let date = Date.FormatStyle(date: .omitted, time: .omitted, locale: .current,
                                             calendar: calendar, timeZone: calendar.timeZone).day().month(.abbreviated)
-                let changes = app.descendants(matching: .any).matching(identifier: "home.update.change")
-                    .allElementsBoundByIndex.map(\.label)
+                let rows = app.descendants(matching: .any).matching(identifier: "home.update.change")
+                XCTAssertEqual(rows.count, 1)
+                XCTAssertTrue(rows.firstMatch.label.contains("Morning wake"))
+                XCTAssertTrue(rows.firstMatch.label.contains("→"))
+                let related = app.buttons["home.update.related"]
+                XCTAssertTrue(related.existsOrWait(timeout: 5))
+                XCTAssertEqual(related.value as? String, "Collapsed")
+                related.tap()
+                let nightEnd = rows.matching(NSPredicate(format: "label CONTAINS %@", "Night sleep end")).firstMatch
+                XCTAssertTrue(nightEnd.existsOrWait(timeout: 5), app.debugDescription)
+                XCTAssertEqual(related.value as? String, "Expanded")
+                XCTAssertGreaterThanOrEqual(rows.count, 2)
+                let changes = rows.allElementsBoundByIndex.map(\.label)
                 XCTAssertTrue(changes.contains { $0.contains("Night sleep end") && $0.contains(previous.formatted(date)) },
                               changes.joined(separator: "\n"))
                 XCTAssertTrue(changes.contains { $0.contains("Morning wake") && $0.contains(today.formatted(date)) },
@@ -839,7 +920,8 @@ final class TodayPlanUITests: XCTestCase {
                 captureMorningWake(updateScreenshot, app: app)
             }
         }
-        XCTAssertTrue(app.navigationBars["Day detail"].buttons["Done"].isHittable)
+        let done = app.navigationBars["Day detail"].buttons["Done"]
+        XCTAssertTrue(done.isHittable || done.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
     private func assertCorrectedDayAndPlan(_ dayLabel: String, linked: Bool, app: XCUIApplication) {
@@ -849,10 +931,11 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [corrected], timeout: 5), .completed, wake.label)
         revealWakeControl(app.buttons["history.wake.edit"], app: app)
         captureMorningWake("\(linked ? "linked" : "standalone")-same-day-after-save", app: app)
-        app.navigationBars["Day detail"].buttons["Done"].tap()
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
-                                              object: app.navigationBars["Day detail"])
-        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed)
+        let detail = app.navigationBars["Day detail"]
+        let done = detail.buttons["Done"]
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        done.tap()
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 15), "Day detail remained open after tapping Done.")
         let observed = event("record:\(wakeID)", app: app)
         reveal(observed, app: app)
         XCTAssertTrue(observed.label.contains("8:35"), "Today's Plan must reload the observed correction: \(observed.label)")
@@ -877,7 +960,7 @@ final class TodayPlanUITests: XCTestCase {
         reveal(date, app: app)
         date.tap()
         let yesterday = app.buttons["home.date.yesterday"]
-        XCTAssertTrue(yesterday.waitForExistence(timeout: 5))
+        XCTAssertTrue(yesterday.existsOrWait(timeout: 5))
         yesterday.tap()
     }
 
@@ -891,7 +974,7 @@ final class TodayPlanUITests: XCTestCase {
     private func revealWakeControl(_ element: XCUIElement, app: XCUIApplication, editor: Bool = false) {
         let scroll = app.scrollViews[editor ? "home.wake.scroll" : "history.day.scroll"]
         let navigation = app.navigationBars[editor ? "Edit Morning Wake" : "Day detail"]
-        guard navigation.waitForExistence(timeout: 10), scroll.waitForExistence(timeout: 10) else {
+        guard navigation.existsOrWait(timeout: 10), scroll.existsOrWait(timeout: 10) else {
             XCTFail("The expected editor did not appear: \(app.debugDescription)")
             return
         }
@@ -903,7 +986,8 @@ final class TodayPlanUITests: XCTestCase {
                 return
             }
             let window = app.windows.firstMatch
-            let body = window.frame.intersection(scroll.frame)
+            let bounds = window.frame
+            let body = bounds.intersection(scroll.frame)
             let top = max(body.minY, navigation.frame.maxY)
             let viewport = CGRect(x: body.minX, y: top, width: body.width, height: body.maxY - top).insetBy(dx: 2, dy: 2)
             let frame = element.exists ? element.frame : .null
@@ -920,8 +1004,8 @@ final class TodayPlanUITests: XCTestCase {
             let up = distance < 0
             let step = min(max(30, abs(distance)), viewport.height * 0.72)
             let start = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
-                dx: viewport.minX + 8 - window.frame.minX,
-                dy: viewport.minY + viewport.height * (up ? 0.12 : 0.88) - window.frame.minY))
+                dx: viewport.minX + 8 - bounds.minX,
+                dy: viewport.minY + viewport.height * (up ? 0.12 : 0.88) - bounds.minY))
             let end = start.withOffset(CGVector(dx: 0, dy: up ? step : -step))
             // Drag the content margin, away from the wheel and full-width AX actions.
             start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0)
@@ -956,8 +1040,8 @@ final class TodayPlanUITests: XCTestCase {
             reveal(coach, app: app)
             XCTAssertTrue(coach.label.contains("See coach guidance for this nap"), coach.label)
             coach.tap()
-            XCTAssertTrue(app.staticTexts["About this nap"].waitForExistence(timeout: 5))
-            XCTAssertTrue(app.staticTexts["Your next step"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["About this nap"].existsOrWait(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Your next step"].existsOrWait(timeout: 5))
             XCTAssertFalse(app.descendants(matching: .any)["home.coach.estimate"].firstMatch.exists)
             assertCoachSheetDocked(in: app)
             capture("selected-nap-coach-\(theme)", app: app)
@@ -965,19 +1049,19 @@ final class TodayPlanUITests: XCTestCase {
 
             selectYesterday(app)
             let historic = app.buttons["home.plan.backToToday"]
-            XCTAssertTrue(historic.waitForExistence(timeout: 5))
+            XCTAssertTrue(historic.existsOrWait(timeout: 5))
             XCTAssertFalse(app.buttons["home.plan.finishNap"].exists)
             capture("historical-\(theme)", app: app)
             reveal(overview, app: app)
             overview.tap()
             let dayCoach = app.buttons["history.day.coach"]
             let detail = TestScrollViewport.dayDetail(app)
-            XCTAssertTrue(detail.scroll.waitForExistence(timeout: 5))
+            XCTAssertTrue(detail.scroll.existsOrWait(timeout: 5))
             // Coach is the last action. Scroll to the footer before targeting it
             // so a short edge drag cannot activate the adjacent Review link.
             detail.scroll.swipeUp()
             detail.tap(dayCoach)
-            XCTAssertTrue(app.staticTexts["About this day"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["About this day"].existsOrWait(timeout: 5))
             capture("historical-day-coach-\(theme)", app: app)
             app.terminate()
         }
@@ -994,13 +1078,21 @@ final class TodayPlanUITests: XCTestCase {
                 predicate: NSPredicate(format: "enabled == true AND label CONTAINS %@", "See coach guidance for bedtime"),
                 object: coach)
             XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
-            TestScrollViewport.home(app).tap(coach)
+            // Let XCTest choose a hit point on the visible button at tap time.
+            TestScrollViewport.home(app).reveal(coach)
+            let frame = coach.frame
+            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44)
+            coach.tap()
 
             let title = app.staticTexts["About this bedtime"]
-            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            guard title.existsOrWait(timeout: 15) else {
+                capture("bedtime-coach-did-not-open", app: app)
+                XCTFail("Bedtime coach did not open after tapping the ready button.\n\(app.debugDescription)")
+                return
+            }
             XCTAssertTrue(app.staticTexts["Expected bedtime · Today"].exists)
             let estimate = app.staticTexts["home.coach.estimateTime"]
-            XCTAssertTrue(estimate.waitForExistence(timeout: 5))
+            XCTAssertTrue(estimate.existsOrWait(timeout: 5))
             XCTAssertEqual(app.staticTexts["home.coach.summaryLabel"].label, "Suggested bedtime window")
             XCTAssertEqual(estimate.label, "18:55–19:25")
             XCTAssertEqual(app.staticTexts["home.coach.estimateSource"].label, "Age-based")
@@ -1030,7 +1122,8 @@ final class TodayPlanUITests: XCTestCase {
                 let closeY = close.frame.minY
                 let doneY = done.frame.maxY
                 scroll.swipeUp()
-                for _ in 0..<5 where !basis.exists || basis.frame.maxY > scroll.frame.maxY {
+                for _ in 0..<5 {
+                    if basis.exists && basis.frame.maxY <= scroll.frame.maxY { break }
                     scroll.swipeUp()
                 }
                 XCTAssertTrue(nextStep.exists)
@@ -1048,48 +1141,45 @@ final class TodayPlanUITests: XCTestCase {
             waitForDismissal(title)
             XCTAssertEqual(date.label, selectedDay)
             XCTAssertTrue(coach.label.contains("See coach guidance for bedtime"))
+            if !large && !long {
+                assertRecordedNapCoach(in: app, dark: dark)
+            }
             app.terminate()
         }
     }
 
-    func testRecordedNapCoachShowsSelectedTimesAndNetSleepInBothAppearances() {
-        for dark in [false, true] {
-            let app = launch("coach-bedtime", dark: dark)
-            let date = app.buttons["home.plan.date"]
-            let selectedDay = date.label
-            let nap = event("record:\(parentID)", app: app)
-            let home = TestScrollViewport.home(app)
-            home.tap(nap)
-            home.tap(app.buttons["home.plan.coach"])
-
-            let title = app.staticTexts["About this nap"]
-            XCTAssertTrue(title.waitForExistence(timeout: 5))
-            XCTAssertTrue(app.staticTexts["Nap 1 · Today"].exists)
-            let interval = app.staticTexts["home.coach.summaryValue"]
-            XCTAssertTrue(interval.waitForExistence(timeout: 5))
-            XCTAssertEqual(app.staticTexts["home.coach.summaryLabel"].label, "Recorded nap")
-            XCTAssertEqual(interval.label, "12:25–13:25")
-            XCTAssertEqual(app.staticTexts["home.coach.summaryDetail"].label, "1h net sleep")
-            XCTAssertFalse(app.staticTexts["home.coach.summaryStatus"].exists)
-            XCTAssertFalse(app.staticTexts["home.coach.estimateSource"].exists)
-            XCTAssertFalse(app.staticTexts["home.coach.estimateTime"].exists)
-
-            let interpretation = app.staticTexts["What this nap shows"]
-            let explanation = app.staticTexts.matching(
-                NSPredicate(format: "label BEGINSWITH %@", "This nap contributed 1h of recorded sleep.")).firstMatch
-            let nextStep = app.staticTexts["Your next step"]
-            let basis = app.staticTexts["home.coach.basis"]
-            XCTAssertEqual(basis.label, "Based on recorded sleep times and any recorded awake breaks.")
-            let done = app.buttons["home.coach.done"]
-            assertCoachSheetDocked(in: app)
-            assertCoachSectionOrder([title, interval, interpretation, explanation, nextStep, basis, done])
-            capture(dark ? "recorded-nap-coach-dark" : "recorded-nap-coach-light", app: app)
-            done.tap()
-            waitForDismissal(title)
-            XCTAssertEqual(date.label, selectedDay)
-            XCTAssertTrue(nap.isSelected)
-            app.terminate()
-        }
+    private func assertRecordedNapCoach(in app: XCUIApplication, dark: Bool) {
+        let date = app.buttons["home.plan.date"]
+        let selectedDay = date.label
+        let nap = event("record:\(parentID)", app: app)
+        let home = TestScrollViewport.home(app)
+        home.tap(nap)
+        home.tap(app.buttons["home.plan.coach"])
+        let title = app.staticTexts["About this nap"]
+        XCTAssertTrue(title.existsOrWait(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Nap 1 · Today"].exists)
+        let interval = app.staticTexts["home.coach.summaryValue"]
+        XCTAssertTrue(interval.existsOrWait(timeout: 5))
+        XCTAssertEqual(app.staticTexts["home.coach.summaryLabel"].label, "Recorded nap")
+        XCTAssertEqual(interval.label, "12:25–13:25")
+        XCTAssertEqual(app.staticTexts["home.coach.summaryDetail"].label, "1h net sleep")
+        XCTAssertFalse(app.staticTexts["home.coach.summaryStatus"].exists)
+        XCTAssertFalse(app.staticTexts["home.coach.estimateSource"].exists)
+        XCTAssertFalse(app.staticTexts["home.coach.estimateTime"].exists)
+        let interpretation = app.staticTexts["What this nap shows"]
+        let explanation = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "This nap contributed 1h of recorded sleep.")).firstMatch
+        let nextStep = app.staticTexts["Your next step"]
+        let basis = app.staticTexts["home.coach.basis"]
+        XCTAssertEqual(basis.label, "Based on recorded sleep times and any recorded awake breaks.")
+        let done = app.buttons["home.coach.done"]
+        assertCoachSheetDocked(in: app)
+        assertCoachSectionOrder([title, interval, interpretation, explanation, nextStep, basis, done])
+        capture(dark ? "recorded-nap-coach-dark" : "recorded-nap-coach-light", app: app)
+        done.tap()
+        waitForDismissal(title)
+        XCTAssertEqual(date.label, selectedDay)
+        XCTAssertTrue(nap.isSelected)
     }
 
     func testOngoingNightCoachShowsElapsedAndGuidesRecordingTheEnd() {
@@ -1099,9 +1189,9 @@ final class TodayPlanUITests: XCTestCase {
             predicate: NSPredicate(format: "label == %@", "Sleeping now · Night sleep"), object: status)
         XCTAssertEqual(XCTWaiter.wait(for: [active], timeout: 5), .completed)
         TestScrollViewport.home(app).tap(app.buttons["home.plan.coach"])
-        XCTAssertTrue(app.staticTexts["About this night"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["About this night"].existsOrWait(timeout: 5))
         let time = app.staticTexts["home.coach.summaryValue"]
-        XCTAssertTrue(time.waitForExistence(timeout: 5))
+        XCTAssertTrue(time.existsOrWait(timeout: 5))
         XCTAssertEqual(app.staticTexts["home.coach.summaryLabel"].label, "Night sleep started")
         XCTAssertEqual(time.label, "19:05")
         XCTAssertEqual(app.staticTexts["home.coach.summaryDetail"].label, "1h 26m elapsed since start")
@@ -1117,8 +1207,9 @@ final class TodayPlanUITests: XCTestCase {
         for element in elements {
             XCTAssertTrue(element.exists, element.debugDescription, file: file, line: line)
         }
-        for (above, below) in zip(elements, elements.dropFirst()) {
-            XCTAssertLessThan(above.frame.minY, below.frame.minY, file: file, line: line)
+        let positions = elements.map { $0.frame.minY }
+        for (above, below) in zip(positions, positions.dropFirst()) {
+            XCTAssertLessThan(above, below, file: file, line: line)
         }
     }
 
@@ -1133,8 +1224,8 @@ final class TodayPlanUITests: XCTestCase {
                 home.tap(event("record:\(id)", app: app))
                 home.tap(app.buttons["home.plan.coach"])
                 let heading = app.staticTexts[title]
-                XCTAssertTrue(heading.waitForExistence(timeout: 5))
-                XCTAssertTrue(app.staticTexts["Your next step"].waitForExistence(timeout: 5))
+                XCTAssertTrue(heading.existsOrWait(timeout: 5))
+                XCTAssertTrue(app.staticTexts["Your next step"].existsOrWait(timeout: 5))
                 XCTAssertFalse(app.descendants(matching: .any)["home.coach.estimate"].firstMatch.exists)
                 assertCoachSheetDocked(in: app)
                 if id == completedNightID {
@@ -1157,14 +1248,17 @@ final class TodayPlanUITests: XCTestCase {
         let fitted = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
                 guard sheet.exists, close.isHittable, done.isHittable else { return false }
-                let exposedHeight = sheet.frame.minY - window.minY
-                let topGap = close.frame.minY - sheet.frame.minY
+                // Resolve the sheet once per poll so both gaps use the same position.
+                let sheetTop = sheet.frame.minY
+                let exposedHeight = sheetTop - window.minY
+                let topGap = close.frame.minY - sheetTop
                 let bottomGap = window.maxY - done.frame.maxY
                 return exposedHeight >= window.height * 0.16 && topGap <= 72 && (26...72).contains(bottomGap)
             },
             object: sheet
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [fitted], timeout: 5), .completed, app.debugDescription, file: file, line: line)
+        // A single accessibility pass can take five seconds on the compact runner.
+        XCTAssertEqual(XCTWaiter.wait(for: [fitted], timeout: 15), .completed, app.debugDescription, file: file, line: line)
         XCTAssertGreaterThanOrEqual(close.frame.height, 44, file: file, line: line)
         XCTAssertGreaterThanOrEqual(done.frame.height, 44, file: file, line: line)
         let homeDate = app.buttons["home.plan.date"]
@@ -1186,12 +1280,12 @@ final class TodayPlanUITests: XCTestCase {
             reveal(edit, app: app)
             capture("recorded-wake-near-bedtime-\(theme)", app: app)
             edit.tap()
-            XCTAssertTrue(app.navigationBars["Edit Morning Wake"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.navigationBars["Edit Morning Wake"].existsOrWait(timeout: 5))
             app.terminate()
         }
     }
 
-    func testAwakeForecastNightAndEmptyStatesInLightAndDark() {
+    func testAwakeForecastAndNightInLightAndDark() {
         for dark in [false, true] {
             let theme = dark ? "dark" : "light"
             let awake = launch("approved-awake", dark: dark)
@@ -1213,12 +1307,13 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(nap.exists, "The overnight plan retains the nap from the night’s owning day.")
             capture("active-night-\(theme)", app: night)
             night.terminate()
-
-            let empty = launch("empty", dark: dark)
-            assertEmptyDayArc(empty)
-            capture("empty-\(theme)", app: empty)
-            empty.terminate()
         }
+    }
+
+    func testEmptyPlanInDarkMode() {
+        let app = launch("empty", dark: true)
+        assertEmptyDayArc(app)
+        capture("empty-dark", app: app)
     }
 
     func testMultipleNapLabelsAndCoachStayReachableAtAccessibilitySize() {
@@ -1232,7 +1327,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(coach.label.contains("See coach guidance for this nap"))
         capture("multi-nap-dark-accessibility", app: app)
         coach.tap()
-        XCTAssertTrue(app.staticTexts["About this nap"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["About this nap"].existsOrWait(timeout: 5))
     }
 }
 
@@ -1246,7 +1341,7 @@ func selectHomeSleepDay(_ date: Date, in app: XCUIApplication, calendar: Calenda
     XCTAssertTrue(dateButton.isHittable)
     dateButton.tap()
     let yesterday = app.buttons["home.date.yesterday"]
-    XCTAssertTrue(yesterday.waitForExistence(timeout: 5))
+    XCTAssertTrue(yesterday.existsOrWait(timeout: 5))
     if calendar.isDateInYesterday(date) {
         yesterday.tap()
         return
@@ -1254,7 +1349,7 @@ func selectHomeSleepDay(_ date: Date, in app: XCUIApplication, calendar: Calenda
 
     if !calendar.isDate(date, equalTo: today, toGranularity: .month) {
         let previous = app.buttons["DatePicker.PreviousMonth"].firstMatch
-        XCTAssertTrue(previous.waitForExistence(timeout: 5))
+        XCTAssertTrue(previous.existsOrWait(timeout: 5))
         previous.tap()
     }
     let formatter = DateFormatter()
@@ -1262,7 +1357,7 @@ func selectHomeSleepDay(_ date: Date, in app: XCUIApplication, calendar: Calenda
     formatter.timeZone = calendar.timeZone
     formatter.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
     let target = app.buttons[formatter.string(from: date)].firstMatch
-    XCTAssertTrue(target.waitForExistence(timeout: 5))
+    XCTAssertTrue(target.existsOrWait(timeout: 5))
     target.tap()
     app.buttons["home.date.show"].tap()
 }

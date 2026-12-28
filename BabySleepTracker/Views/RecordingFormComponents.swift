@@ -88,15 +88,19 @@ extension EnvironmentValues {
 
 struct RecordingScreen<Content: View>: View {
     let title: String
-    let saveTitle: String
+    let saveTitle: String?
     let saveEnabled: Bool
     let onCancel: () -> Void
     let onSave: () -> Void
     var spacing: CGFloat = 34
     var usesEntryCard = false
     var cancelTitle = "Cancel"
-    var showsSave = true
-    private var background: Color { usesEntryCard ? HomeColor.stage : RecordingColor.background }
+    var identifierPrefix = "recording"
+    var backgroundColor = RecordingColor.background
+    var saveCornerRadius: CGFloat? = nil
+    var saveHorizontalPadding: CGFloat = 20
+    var cancelColor = RecordingColor.accent
+    private var background: Color { usesEntryCard ? HomeColor.stage : backgroundColor }
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -113,15 +117,16 @@ struct RecordingScreen<Content: View>: View {
         }
         .background(background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsSave {
+            if let saveTitle {
                 Group {
                     if usesEntryCard {
                         SleepEntrySave(title: saveTitle, enabled: saveEnabled, action: onSave)
                     } else {
-                        RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave)
+                        RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave,
+                                            identifier: "\(identifierPrefix).save", cornerRadius: saveCornerRadius)
                     }
                 }
-                .padding(.horizontal, usesEntryCard ? 16 : 20)
+                .padding(.horizontal, usesEntryCard ? 16 : saveHorizontalPadding)
                 .padding(.top, 12)
                 .padding(.bottom, 16)
                 .background(background)
@@ -133,7 +138,8 @@ struct RecordingScreen<Content: View>: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button(cancelTitle, action: onCancel)
-                    .accessibilityIdentifier("recording.cancel")
+                    .tint(usesEntryCard ? HomeColor.accent : cancelColor)
+                    .accessibilityIdentifier("\(identifierPrefix).cancel")
             }
         }
         .tint(usesEntryCard ? HomeColor.accent : RecordingColor.accent)
@@ -569,6 +575,8 @@ struct RecordingSaveButton: View {
     let title: String
     let enabled: Bool
     let action: () -> Void
+    var identifier = "recording.save"
+    var cornerRadius: CGFloat? = nil
 
     var body: some View {
         Button(action: action) {
@@ -578,11 +586,18 @@ struct RecordingSaveButton: View {
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .foregroundStyle(enabled ? Color.white : RecordingColor.secondary)
-                .background(Capsule().fill(enabled ? RecordingColor.actionFill : RecordingColor.inset))
+                .background {
+                    let fill = enabled ? RecordingColor.actionFill : RecordingColor.inset
+                    if let cornerRadius {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill)
+                    } else {
+                        Capsule().fill(fill)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityIdentifier("recording.save")
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -683,7 +698,10 @@ struct RecordingEntryCard<Header: View>: View {
             }
             .padding(16)
             .modifier(HomeCardSurface())
-            if let ongoingBinding { stillSleeping(ongoingBinding) }
+            if let ongoingBinding {
+                RecordingSwitchRow(title: "Still Sleeping", art: .coach, isOn: ongoingBinding,
+                                   identifier: "recording.ongoing", hint: sleepingHint)
+            }
         }
     }
 
@@ -759,31 +777,36 @@ struct RecordingEntryCard<Header: View>: View {
             .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
             .fixedSize(horizontal: false, vertical: true)
     }
+}
 
-    private func stillSleeping(_ binding: Binding<Bool>) -> some View {
+struct RecordingSwitchRow<Hint: View>: View {
+    let title: LocalizedStringKey
+    let art: HomeArt
+    @Binding var isOn: Bool
+    let identifier: String
+    let hint: Hint
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sleepingSwitch(binding)
-            if type.isAccessibilitySize { sleepingHint }
+            Toggle(isOn: $isOn) {
+                HStack(spacing: 10) {
+                    if !type.isAccessibilitySize { art.image(size: 40) }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(title).homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !type.isAccessibilitySize { hint }
+                    }
+                }
+            }
+            .toggleStyle(.switch)
+            .tint(HomeColor.live)
+            .accessibilityIdentifier(identifier)
+            if type.isAccessibilitySize { hint }
         }
         .padding(16)
         .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 21))
         .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
-    }
-
-    private func sleepingSwitch(_ binding: Binding<Bool>) -> some View {
-        Toggle(isOn: binding) {
-            HStack(spacing: 10) {
-                if !type.isAccessibilitySize { HomeArt.coach.image(size: 40) }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Still Sleeping").homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !type.isAccessibilitySize { sleepingHint }
-                }
-            }
-        }
-        .toggleStyle(.switch)
-        .tint(HomeColor.live)
-        .accessibilityIdentifier("recording.ongoing")
     }
 }
 

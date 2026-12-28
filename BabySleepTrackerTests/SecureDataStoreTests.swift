@@ -13,6 +13,94 @@ final class SecureDataStoreTests: XCTestCase {
         SecureDataStore(files: files, keys: keys, legacyDefaults: defaults)
     }
 
+    @MainActor func testMigrationPreviewRequiresLocalRequestAndPreservesIdentityAcrossLaunches() throws {
+        let files = VaultTestFiles()
+        let keys = VaultTestKeys()
+        let store = makeStore(files, keys)
+        let now = Date(timeIntervalSince1970: 1_800_057_600)
+        let sleeps = try JSONEncoder().encode([SleepRecord(date: now, duration: 30, createdAt: now)])
+        let wakes = try JSONEncoder().encode([DailyWakeRecord(day: now, wakeTime: now)])
+        try store.write(["profileSetupComplete_v1": true, "sleepRecords": sleeps, "dailyWakeRecords_v1": wakes])
+        let before = files.replacements
+        XCTAssertNil(try store.prepareCloudMigration(.disabled))
+        XCTAssertEqual(files.replacements, before)
+        let request = CloudMigrationPreview.Request.reviewLocally(generation: store.generation)
+        let first = try XCTUnwrap(store.prepareCloudMigration(request))
+        XCTAssertEqual(first.sleepRecordCount, 1)
+        XCTAssertEqual(first.morningWakeCount, 1)
+        let next = makeStore(files, keys)
+        XCTAssertThrowsError(try next.prepareCloudMigration(request))
+        XCTAssertEqual(try next.prepareCloudMigration(.reviewLocally(generation: next.generation)), first)
+        XCTAssertEqual(files.replacements, before + 1)
+        XCTAssertEqual(next.data(forKey: "sleepRecords"), sleeps)
+        XCTAssertEqual(next.data(forKey: "dailyWakeRecords_v1"), wakes)
+        try next.eraseAll()
+        XCTAssertThrowsError(try next.prepareCloudMigration(.reviewLocally(generation: next.generation)))
+        try next.write(["profileSetupComplete_v1": true])
+        let fresh = try XCTUnwrap(next.prepareCloudMigration(.reviewLocally(generation: next.generation)))
+        XCTAssertNotEqual(fresh.profileID, first.profileID)
+        XCTAssertEqual(fresh.sleepRecordCount, 0)
+    }
+
+    @MainActor func testMigrationPreviewRejectsUnfinishedOrDamagedDataWithoutOverwritingIt() throws {
+        let files = VaultTestFiles()
+        let store = makeStore(files)
+        let request = CloudMigrationPreview.Request.reviewLocally(generation: store.generation)
+        try store.write(["profileSetupComplete_v1": true, ObservationCompletionPending.key: Data()])
+        XCTAssertThrowsError(try store.prepareCloudMigration(request))
+        try store.write(["sleepRecords": Data([0])], removing: [ObservationCompletionPending.key])
+        XCTAssertThrowsError(try store.prepareCloudMigration(request))
+        XCTAssertNil(store.object(forKey: SecureDataStore.babyProfileIDKey))
+        try store.write([SecureDataStore.babyProfileIDKey: "invalid"], removing: ["sleepRecords"])
+        XCTAssertThrowsError(try store.prepareCloudMigration(request))
+        XCTAssertEqual(store.string(forKey: SecureDataStore.babyProfileIDKey), "invalid")
+        try store.write([:], removing: [SecureDataStore.babyProfileIDKey])
+        files.failWrites = true
+        XCTAssertThrowsError(try store.prepareCloudMigration(request))
+        files.failWrites = false
+        store.reload()
+        XCTAssertNil(store.object(forKey: SecureDataStore.babyProfileIDKey))
+        store.lock()
+        XCTAssertThrowsError(try store.prepareCloudMigration(.reviewLocally(generation: store.generation)))
+    }
+
+    @MainActor func testMigrationPreviewRejectsDuplicateIDsWithoutChangingTheVault() throws {
+        let now = Date(timeIntervalSince1970: 1_800_057_600)
+        let sleep = SleepRecord(date: now, duration: 30, createdAt: now)
+        let wake = DailyWakeRecord(day: now, wakeTime: now)
+        let duplicates = [
+            "sleepRecords": try JSONEncoder().encode([sleep, sleep]),
+            "dailyWakeRecords_v1": try JSONEncoder().encode([wake, wake])
+        ]
+        for (key, data) in duplicates {
+            let files = VaultTestFiles()
+            let store = makeStore(files)
+            try store.write(["profileSetupComplete_v1": true, key: data])
+            let before = files.replacements
+            XCTAssertThrowsError(try store.prepareCloudMigration(.reviewLocally(generation: store.generation))) {
+                guard case SecureStorageFailure.corruptData = $0 else { return XCTFail("Unexpected error for \(key)") }
+            }
+            XCTAssertEqual(files.replacements, before)
+            XCTAssertEqual(store.data(forKey: key), data)
+            XCTAssertNil(store.object(forKey: SecureDataStore.babyProfileIDKey))
+        }
+    }
+
+    @MainActor func testMigrationPreviewWaitsForStandaloneWakeWithoutReplacingIdentity() throws {
+        let files = VaultTestFiles()
+        let store = makeStore(files)
+        let id = UUID()
+        try store.write(["profileSetupComplete_v1": true, SecureDataStore.babyProfileIDKey: id.uuidString,
+                         StandaloneWakePending.key: Data()])
+        let before = files.replacements
+        XCTAssertThrowsError(try store.prepareCloudMigration(.reviewLocally(generation: store.generation))) {
+            guard case CloudMigrationPreview.Failure.pendingObservation = $0 else { return XCTFail("Unexpected error") }
+        }
+        XCTAssertEqual(files.replacements, before)
+        XCTAssertEqual(store.data(forKey: StandaloneWakePending.key), Data())
+        XCTAssertEqual(store.string(forKey: SecureDataStore.babyProfileIDKey), id.uuidString)
+    }
+
     @MainActor func testCoachUsesOnlyTheImmediatelyPrecedingLocalDateForRepeatedChanges() throws {
         let store = makeStore()
         var cal = Calendar(identifier: .gregorian)

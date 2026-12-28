@@ -1,5 +1,13 @@
 import XCTest
 
+extension XCUIElement {
+    /// Avoid XCTest's first polling delay for elements already on screen.
+    @MainActor
+    func existsOrWait(timeout: TimeInterval) -> Bool {
+        exists || waitForExistence(timeout: timeout)
+    }
+}
+
 /// Scrolls within the foreground content, with gesture endpoints kept clear
 /// of row actions and the fixed navigation controls.
 @MainActor
@@ -16,12 +24,15 @@ struct TestScrollViewport {
         Self(app: app, scroll: app.scrollViews["history.day.scroll"], navigation: app.navigationBars["Day detail"])
     }
 
-    @discardableResult
-    func reveal(_ target: XCUIElement, minimumTapSize: CGFloat? = nil,
-                file: StaticString = #filePath, line: UInt = #line) -> CGRect {
-        guard scroll.waitForExistence(timeout: 5) else {
+    func reveal(_ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        _ = visibleTarget(target, minimumTapSize: nil, file: file, line: line)
+    }
+
+    private func visibleTarget(_ target: XCUIElement, minimumTapSize: CGFloat?,
+                               file: StaticString, line: UInt) -> (viewport: CGRect, frame: CGRect)? {
+        guard scroll.existsOrWait(timeout: 5) else {
             XCTFail("Missing scroll view for \(target)\n\(app.debugDescription)", file: file, line: line)
-            return .null
+            return nil
         }
         let window = app.windows.firstMatch
         var viewport = CGRect.null
@@ -30,9 +41,9 @@ struct TestScrollViewport {
         let maximumMoves = 18
 
         for move in 0...maximumMoves {
-            guard scroll.exists, navigation?.exists != false else {
+            guard move == 0 || scroll.exists, navigation?.exists != false else {
                 XCTFail("Left the expected screen while revealing \(target).\n\(app.debugDescription)", file: file, line: line)
-                return .null
+                return nil
             }
             let screen = window.frame
             let body = screen.intersection(scroll.frame)
@@ -51,7 +62,7 @@ struct TestScrollViewport {
                 } else {
                     visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
                 }
-                if visible && target.isHittable { return viewport }
+                if visible && target.isHittable { return (viewport, frame) }
 
                 if let previousY, abs(previousY - frame.midY) < 2 { stalledMoves += 1 }
                 else { stalledMoves = 0 }
@@ -82,23 +93,42 @@ struct TestScrollViewport {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTFail("Could not reveal \(target) inside \(viewport).\n\(app.debugDescription)", file: file, line: line)
-        return .null
+        return nil
     }
 
     func tap(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        let viewport = reveal(button, minimumTapSize: 44, file: file, line: line)
-        guard !viewport.isNull else { return }
-        let frame = button.frame
+        // Use the same frame that passed the 44-point visibility and hit testing checks.
+        guard let (viewport, frame) = visibleTarget(button, minimumTapSize: 44, file: file, line: line) else { return }
         let visible = viewport.intersection(frame)
-        let hittable = button.isHittable
-        guard hittable, visible.width >= 44, visible.height >= 44 else {
-            XCTFail("No visible 44-point tap target for \(button). Frame \(frame), visible \(visible), " +
-                    "viewport \(viewport), hittable \(hittable).", file: file, line: line)
-            return
-        }
         button.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: visible.midX - frame.minX, dy: visible.midY - frame.minY)).tap()
     }
+}
+
+/// SwiftUI exposes both a labelled row and a smaller native switch.
+/// A scroll can consume the first tap. Never tap again after a state change.
+@MainActor
+func setVisibleSwitch(_ row: XCUIElement, to enabled: Bool, in viewport: CGRect) -> Bool {
+    let initial = enabled ? "0" : "1"
+    let target = enabled ? "1" : "0"
+
+    for attempt in 0..<2 {
+        let control = row.switches.firstMatch
+        guard control.exists, control.isHittable, control.isEnabled, row.isEnabled,
+              !control.frame.isEmpty, viewport.contains(control.frame) else { return false }
+        let current = row.value as? String
+        if attempt > 0 && current == target { return true }
+        guard current == initial else { return false }
+
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", target), object: row)
+        switch XCTWaiter.wait(for: [changed], timeout: 5) {
+        case .completed: return true
+        case .timedOut where attempt == 0: continue
+        default: return false
+        }
+    }
+    return false
 }
 
 @MainActor
@@ -108,7 +138,7 @@ func dismissSavedPlanUpdate(in app: XCUIApplication, file: StaticString = #fileP
     let titles = ["Changes saved", "Record saved", "Record deleted"] as NSArray
     let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label IN %@", titles), object: status)
     let done = app.buttons["home.update.done"]
-    guard XCTWaiter.wait(for: [updated], timeout: 10) == .completed, done.waitForExistence(timeout: 5) else {
+    guard XCTWaiter.wait(for: [updated], timeout: 10) == .completed, done.existsOrWait(timeout: 5) else {
         XCTFail("Expected the confirmed save before continuing.\n\(app.debugDescription)", file: file, line: line)
         return
     }

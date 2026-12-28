@@ -414,3 +414,64 @@ struct KeychainVaultKey: PrivateVaultKeys {
     }
     #endif
 }
+
+/// A local inventory, never a transport payload or a grant to upload.
+struct CloudMigrationPreview: Equatable {
+    let profileID: UUID
+    let sleepRecordCount: Int
+    let morningWakeCount: Int
+
+    enum Request {
+        case disabled
+        case reviewLocally(generation: UUID)
+    }
+
+    enum Failure: Error {
+        case incompleteProfile, pendingObservation
+    }
+}
+
+extension SecureDataStore {
+    static let babyProfileIDKey = "babyProfileID_v1"
+
+    /// The caller must capture the vault generation when offering the review.
+    /// A reload invalidates the request, but preserves the baby’s stored identity.
+    @MainActor
+    func prepareCloudMigration(_ request: CloudMigrationPreview.Request) throws -> CloudMigrationPreview? {
+        guard case .reviewLocally(let expected) = request else { return nil }
+        ObservationStorage.lock.lock()
+        defer { ObservationStorage.lock.unlock() }
+        guard isAvailable else { throw SecureStorageFailure.unavailable }
+        guard generation == expected else { throw SecureStorageFailure.staleOperation }
+        guard bool(forKey: "profileSetupComplete_v1") else { throw CloudMigrationPreview.Failure.incompleteProfile }
+        guard object(forKey: ObservationCompletionPending.key) == nil,
+              object(forKey: StandaloneWakePending.key) == nil else {
+            throw CloudMigrationPreview.Failure.pendingObservation
+        }
+
+        func count<Record: Decodable & Identifiable>(_ type: Record.Type, key: String) throws -> Int {
+            guard let raw = object(forKey: key) else { return 0 }
+            guard let data = raw as? Data,
+                  let records = try? JSONDecoder().decode([Record].self, from: data),
+                  Set(records.map(\.id)).count == records.count else {
+                throw SecureStorageFailure.corruptData
+            }
+            return records.count
+        }
+
+        let sleeps = try count(SleepRecord.self, key: "sleepRecords")
+        let wakes = try count(DailyWakeRecord.self, key: "dailyWakeRecords_v1")
+        let id: UUID
+        if let existing = object(forKey: Self.babyProfileIDKey) {
+            guard let string = existing as? String, let stored = UUID(uuidString: string) else {
+                throw SecureStorageFailure.corruptData
+            }
+            id = stored
+        } else {
+            id = UUID()
+            try write([Self.babyProfileIDKey: id.uuidString], ifGeneration: expected)
+        }
+        guard isAvailable, generation == expected else { throw SecureStorageFailure.staleOperation }
+        return CloudMigrationPreview(profileID: id, sleepRecordCount: sleeps, morningWakeCount: wakes)
+    }
+}

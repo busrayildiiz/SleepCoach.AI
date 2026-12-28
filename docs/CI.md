@@ -4,26 +4,50 @@
 
 - Draft PR updates: complete app-hosted XCTest target on iPhone 16 Pro, without coverage instrumentation or automatic XCUITest. This applies to every update, including unknown/shared and documentation-only changes. Classification records deferred UI coverage in the job summary; it never approves that coverage or starts extra simulator jobs.
 - Ready PRs: full shared scheme (XCTest and XCUITest) with coverage on both simulators after every update. No separate focused UI job runs alongside it.
-- Merge queue, main pushes, `v*` tags and manual dispatch: the same full validation.
-- PR lifecycle events include ready-for-review and conversion back to draft. Draft merge gates intentionally fail: green fast checks never approve a merge.
-- Feature pushes trigger only through `pull_request`, avoiding duplicate push/PR test runs. Branches without an open PR do not run CI. Main/tag pushes validate their resulting revisions separately.
-- Superseded PR and main push runs are cancelled within the same workflow and event; release/manual/merge-group runs are not cancelled by newer workflow runs.
+- Merge queue, `v*` tags and manual dispatch always run full validation.
+- PR lifecycle events include ready-for-review and conversion back to draft. Draft merge gates intentionally fail. Fast checks cannot approve a merge.
+- Feature pushes trigger only through `pull_request`. Superseded PR and main push runs are cancelled within the same workflow and event. Release, manual and merge-group runs remain independent.
+
+### After merging
+
+GitHub sends a separate `push` for the resulting main commit. A squash can create a different commit ID with identical files. The PR gate records the Git tree of its checked-out integration commit as a successful step, including the PR number. The main classifier uses read-only GitHub API calls to verify all of the following before reusing the result.
+
+- One same-repository PR merged to main at this SHA from the previous main revision.
+- The latest iOS CI run for that PR head was a completed, successful `pull_request` run.
+- Its successful `merge-validation` step identifies this PR and the exact main tree. All four groups on each device succeeded in the latest attempt, including any preserved successes.
+
+The main summary links to the original run. Only this main push may satisfy the gate with a skipped simulator matrix. Direct pushes, force pushes, changed trees, missing proof, renamed jobs or API errors run full validation. PR and merge-queue gates still require fresh tests. CodeQL still analyzes main independently.
 
 ## Runner queues and branch updates
 
-GitHub Actions queues one standard and one compact job at a time across the repository. Standard uses macOS 15 ARM and compact uses macOS 15 Intel. Swift CodeQL uses a separate macOS 15 Intel queue with the same Xcode 16.4 path. Linux jobs run independently. Each group uses [queue: max](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) for up to 100 waiting jobs. Order depends on arrival at each group, not PR number. A slot does not guarantee hosted capacity.
+GitHub Actions queues one job per device and group across the repository. Fast and focused runs share the remaining group queue for their device. Standard uses macOS 15 ARM and compact uses macOS 15 Intel. Swift CodeQL uses a separate macOS 15 Intel queue with the same Xcode 16.4 path. Linux jobs run independently. Each group uses [queue: max](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) for up to 100 waiting jobs. Order depends on arrival at each group, not PR number. A slot does not guarantee hosted capacity.
 
-Keep work in draft during iteration. Mark ready once the branch is ready for both devices. A failed PR device cancels the other matrix job if still pending or running. After a fix, push the new revision to run both. For a runner acquisition failure with unchanged code, retry the affected job and its dependents, checking for cancelled siblings. Never retry assertion failures as capacity errors.
+Keep work in draft during iteration. Mark ready once the branch is ready for both devices. A failed group blocks the merge while other groups finish and retain their results. A new PR revision supersedes the previous run. For a runner acquisition failure with unchanged code, retry the affected job and its dependents. Never retry assertion failures as capacity errors.
 
 After a merge, check the next PR against current main before marking ready. Update a dependent branch from main once its prerequisite lands. Resolve conflicts before running the full matrix. The queues do not merge, rebase or update branches. Existing runs keep their original workflow. For deferred PRs, incorporate the workflow change before triggering checks and avoid skip markers on the triggering commit. Remove any branch-local serial matrix override when adopting these queues.
 
 The pinned destinations are Xcode 16.4 (16F6), iOS 18.5, iPhone 16 Pro and iPhone SE (3rd generation). Missing or ambiguous devices fail validation. A runner-image change may require an explicit toolchain/device update.
 
-Full validation has no test filters and keeps the shared scheme's coverage settings and existing signing overrides. App/test source, scheme membership and screenshot scenarios are unchanged. Only Swift package downloads/checkouts are cached, keyed by OS, architecture, toolchain and committed Package.resolved hash. There is no DerivedData cache or build artifact reuse. Each job explicitly boots its selected destination and runs test execution serially (`-parallel-testing-enabled NO`) to avoid extra simulator clones and competing app hosts; both device jobs remain independent. Standard allows 75 minutes (4,500 seconds) for the full build and test within a 76-minute step and a 100-minute job. Compact on Intel allows 90 minutes (5,400 seconds) within a 91-minute step and a 115-minute job. Both reserve one minute for shutdown and log draining and 24 minutes for setup, startup checks and evidence. Fast/focused tiers retain their 45-minute job, 35-minute step and 2,040-second supervisor budgets. The startup preflight retains its 600-second supervisor and 11-minute step limits. Artifact bundles contain build/package logs, xcresult, JSON summary and exported screenshots for UI tiers, retained for 30 days. Missing result bundles, zero passing tests, failed exports and missing UI screenshots fail the job. Failures still attempt artifact upload; force cancellation can prevent complete export/upload.
+Full validation builds the shared scheme once on each architecture with `build-for-testing`, Debug signing overrides and coverage enabled. Each device starts four independent test jobs as soon as its own build succeeds. Each runs its launch preflight and assigned tests with `test-without-building -xctestrun`. All eight groups must succeed.
+
+| Group | Tests on each device |
+| --- | --- |
+| review | Daytime coverage review, privacy and the recorded awake-break scenario |
+| navigation | Today sleep hero, Home dashboard and three plan navigation tests |
+| plan | Seven long Today Plan cases and the active nap scenario |
+| remaining | Unit tests, remaining recording and plan tests, and everything added outside the explicit filters |
+
+The remaining group excludes exactly the other three selections from the shared scheme. The routing tests check for stale filters, gaps and overlap. Inspect all four result bundles per device for full coverage. Exclude repeated launch checks from test counts.
+
+Each builder resolves locked packages once. The SwiftPM cache key includes OS, architecture, Xcode and the committed Package.resolved hash. The signed Build/Products tar preserves executables and symlinks. It is shared only within the same workflow run and simulator for seven days. A failed job can reuse it across attempts. After expiration rerun the build and its dependents. Restore checks the revision, architecture, simulator class, toolchain and unique test plan. Draft and focused jobs still build locally. Simulator boot overlaps artifact download or package resolution. Each job waits for the selected device to be ready before testing and disables simulator clones.
+
+Full builds have a 900-second compilation budget. Standard allows 4,500 seconds for the selected tests and Compact allows 7,200. Fast and focused jobs retain 2,040 seconds. These limits leave time for shutdown, logging and result export. Build logs, test logs, xcresult bundles, JSON summaries and UI screenshots have 30-day retention. Missing bundles, no passing tests, failed exports and missing UI screenshots fail validation. Failures still attempt upload. Force cancellation can prevent complete export.
 
 The supervisor waits for natural log EOF within the existing shutdown grace period, while honoring cancellation deadlines. Process-group shutdown, log-capture completion and log exit status are reported separately; timeout, cancellation, unfinished log capture and nonzero exits remain failures. Evidence collection requires confirmed shutdown and retains the specific interruption diagnostic.
 
-In [CI #238](https://github.com/busrayildiiz/SleepCoach.AI/actions/runs/51630236881), the standard build and test took 3,511 seconds. Compact reached the 3,540-second cutoff after 67 of 72 UI tests passed. The [Intel compact run](https://github.com/busrayildiiz/SleepCoach.AI/actions/runs/51665936473/job/159706513115) later reached 4,500 seconds during UI testing. Only the full compact budget increased to 90 minutes. Test selection and merge requirements are unchanged.
+Compact can reboot once and retry its 600-second startup check only for known XCTest initialization failures before any suite or case starts. These include the AX notification timeout (XCTDaemonErrorDomain 18) and the [Accessibility loading timeout](https://github.com/busrayildiiz/SleepCoach.AI/actions/runs/52173151540/job/161332936211) (XCTFuture 1000). The first attempt remains in `startup/ax-failure`. Test failures are never retried automatically.
+
+In [CI #238](https://github.com/busrayildiiz/SleepCoach.AI/actions/runs/51630236881), the standard build and test took 3,511 seconds. Compact reached the 3,540-second cutoff after 67 of 72 UI tests passed. The [Intel compact run](https://github.com/busrayildiiz/SleepCoach.AI/actions/runs/51665936473/job/159706513115) later reached 4,500 seconds during UI testing. The [PR #59 compact run](https://github.com/busrayildiiz/SleepCoach.AI/actions/runs/51827284517/job/160227959901) reached the subsequent 5,400-second cutoff during TodaySleepHeroUITests. The 120-minute limit applies only to full compact validation. Test selection and merge requirements are unchanged.
 
 The previous 59-minute limit was based on [CI #147](https://github.com/busrayildiiz/SleepCoach.AI/actions/runs/47057499137), where main validation took 2,808 seconds on standard and 2,684 on compact, and [CI #148](https://github.com/busrayildiiz/SleepCoach.AI/actions/runs/47178743220), where compact reached the previous 2,940-second cutoff before the last UI case completed. The standard startup passed XCTest but reported a combined shutdown failure; its original status did not distinguish process-group shutdown from log EOF. A delayed-EOF regression reproduces a supervisor failure mode, not proof of which condition failed on that runner. Full native validation on the resulting PR revision remains required.
 
@@ -58,7 +82,7 @@ Selections combine across paths; one broad change expands the entire checkpoint 
 
 Branch protection and ruleset REST reads returned Forbidden during implementation. The available GitHub connector does not expose those settings. No protection settings were changed.
 
-Both existing status names, `build-and-test` and `build-and-test (compact)`, are retained as compatibility gates. They succeed only after `merge-validation`, which requires successful classification and successful full validation of both matrix destinations. Draft, skipped, failed and cancelled full runs cannot satisfy these gates. Fast/focused jobs cannot replace full validation.
+Both existing status names, `build-and-test` and `build-and-test (compact)`, are retained as compatibility gates. On PRs and merge groups they succeed only after `merge-validation` confirms successful classification and successful full validation of both devices. Draft, skipped, failed and cancelled full runs cannot satisfy these gates. Fast/focused jobs cannot replace full validation.
 
 Before merging this CI PR, an administrator must:
 
@@ -68,7 +92,7 @@ Before merging this CI PR, an administrator must:
 4. Require the branch to be up to date with main, or use a merge queue. With a queue, confirm these checks run and succeed on the `merge_group` integration commit.
 5. Restrict bypasses as appropriate. Do not require optional fast/focused statuses; they intentionally do not run on ready PRs.
 
-GitHub can accept skipped required jobs, so the compatibility gates and merge-validation explicitly fail when required work did not succeed. Do not replace them with a conditional job that skips on drafts.
+GitHub can accept skipped required jobs, so the compatibility gates and merge-validation explicitly fail when required PR work did not succeed. Do not replace them with a conditional job that skips on drafts.
 
 ## CodeQL setup transition
 
@@ -86,6 +110,19 @@ A tag push validates the tagged commit, but does not itself prevent publishing. 
 
 ## Timing baseline and comparison
 
+[PR #66, final revision](https://github.com/busrayildiiz/SleepCoach.AI/actions/runs/52173151540) took 120m55s including a retry. The last Standard job waited 52m57s for a runner. The first attempt finished after 74m13s. An Accessibility failure before the first Compact review test required a separate 44m36s job. Job durations use GitHub's start and completion times. Swift CodeQL ran concurrently for about 21 minutes.
+
+| Before sharing products | Standard | Compact |
+| --- | --- | --- |
+| Successful group wall times, excluding queue | 20m29s–22m11s | 40m52s–59m38s |
+| Sum of 73 successful UI cases across groups | 49m09s | 110m47s |
+| Unit test suite, 1,089 cases including one device-only skip | 33s | 153s |
+| Longest UI case, adding, deleting and restoring a night in both appearances | 3m15s | 7m01s |
+
+Compact package setup and compilation consumed about 54 runner-minutes across four successful jobs. The groups overlap, so this sum cannot be subtracted from elapsed time. Compare subsequent runs by queue delay, build and product transfer, slowest group, retries and total elapsed time. Each full job reports its UI case time and three slowest tests separately from startup.
+
+### Earlier measurements
+
 Measured from retrieved runner logs on 2026-11-15. Job wall duration is first-to-last log timestamp, excluding queue time; these are not workflow end-to-end latency or total billed minutes. UI duration is reported XCTest UI-suite execution. Different revisions and suite counts prevent a controlled speedup claim.
 
 | Pre-v2 run | State/result | Standard job | Compact job | UI execution standard / compact |
@@ -98,10 +135,6 @@ Measured from retrieved runner logs on 2026-11-15. Job wall duration is first-to
 Observed iOS workflow spans, from the classify job's first log to the final compatibility-gate logs, were approximately **29m06s for #71** (18:12:22–18:41:29 UTC) and **36m38s for #74** (18:18:07–18:54:44 UTC). These spans include time waiting between jobs but exclude any queue before classification and exclude the independent CodeQL workflow. #74's macOS jobs started around 18:35:41 UTC, over 17 minutes after classification began; queue delays can outweigh runner-time savings.
 
 Evidence job IDs for #71: standard `132907524598`, compact `132907524613`; #74: `132909257548`, `132909257576`; #72 compact: `132907700199`. Failed/cancelled or queued runs are not treated as successful timings. No recent completed three-tier draft run was available in the inspected revisions; the prior 3–8 minute estimate was not a measurement.
-
-Post-v2 measurements remain pending publication after hotfix integration. On the new PR, first leave it draft until the single `fast-xctest` job completes, record its run/HEAD/job wall and logged package/build-test durations, and verify no UI job exists. Then mark the same HEAD ready and record both full jobs, all test counts, screenshots and merge gates. Compare against #71's 28-UI-test workload with queue time and cold/warm package-cache differences stated. Do not report a percentage improvement until those runs complete. Manual checkpoint positive/stale-head checks also require the workflow to reach main.
-
-The expected cost reduction is removing two automatically scheduled UI simulator jobs per draft update. Complete XCTest still requires Xcode compilation, app-host launch, simulator boot and package resolution; there is no DerivedData cache. Requested UI checkpoints pay for UI build/execution and screenshot export on the selected devices. Ready/full validation retains both complete shared schemes with coverage and artifacts; its cost is deliberately unchanged. Existing Swift/Actions/Python CodeQL jobs remain unchanged; a JavaScript analysis covers the new checkpoint guard. CodeQL remains independent and can still dominate the time until every PR check finishes. Timings are now written to both runner logs and job summaries; artifact revision files bind the evidence to its checkout.
 
 ## Local verification
 
