@@ -7,6 +7,8 @@
 
 import Foundation
 import SwiftUI
+import UIKit
+import UserNotifications
 
 enum AppAppearance: String {
     case system, light, dark, custom
@@ -66,7 +68,10 @@ struct AppAppearanceModifier: ViewModifier {
     func body(content: Content) -> some View {
         let active = phase == .active && preferences.mode == .custom
         return content
-            .preferredColorScheme(scheme)
+            .background {
+                WindowAppearance(style: scheme.map { $0 == .dark ? .dark : .light } ?? .unspecified)
+                    .frame(width: 0, height: 0)
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
                 now = Date()
             }
@@ -94,9 +99,12 @@ struct SettingsView: View {
     @State private var showFamilyDemo = false
     #endif
     @State private var records: [SleepRecord] = []
-    // Session-only preview controls. No notification scheduling is connected.
-    @State private var napRemindersOn = true
-    @State private var smartSuggestionsOn = true
+    @ObservedObject private var reminders = SmartReminders.shared
+    @AppStorage("smartSuggestions") private var smartSuggestionsOn = true
+    @AppStorage("quietHours") private var quietHours = QuietHours()
+    @State private var showQuietHours = false
+    @State private var showReminders = false
+    @Environment(\.colorScheme) private var effectiveScheme
     @State private var importingPhoto = false
     @State private var avatarImage: UIImage? = nil
     @State private var showProfileEdit = false
@@ -177,6 +185,9 @@ struct SettingsView: View {
         .tint(HomeColor.primary)
         .onAppear { if isTabActive { loadRecords() } }
         .onChange(of: isTabActive) { if $0 { loadRecords() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            reminders.refreshPermission()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .sleepRecordsDidChange)
             .receive(on: RunLoop.main)) { _ in
             loadRecords()
@@ -207,6 +218,18 @@ struct SettingsView: View {
                     }
                     .onDisappear { self.profileSaveID = nil }
             }
+        }
+        .sheet(isPresented: $showQuietHours) {
+            QuietHoursEditor(draft: quietHours) {
+                quietHours = $0
+                #if DEBUG
+                CaregiverPush.shared.refresh()
+                #endif
+                reminders.reconcile()
+            }
+        }
+        .sheet(isPresented: $showReminders) {
+            ReminderSettings(reminders: reminders)
         }
         .sheet(isPresented: $showDarkInterval) {
             DarkIntervalEditor(draft: appearance.schedule) { interval in
@@ -358,6 +381,7 @@ struct SettingsView: View {
                     .accessibilityLabel(Text(choice.rawValue.capitalized))
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("settings.appearance." + choice.rawValue)
+                    .accessibilityValue(selected ? (effectiveScheme == .dark ? "Dark" : "Light") : "")
                 }
             }
             let custom = appearance.mode == .custom
@@ -437,7 +461,10 @@ struct SettingsView: View {
     private var remindersCard: some View {
         HistoryCard {
             SettingsHeading("Reminders")
-            Toggle(isOn: $napRemindersOn) {
+            Toggle(isOn: Binding(
+                get: { reminders.enabled.contains(.nap) },
+                set: { reminders.set(.nap, enabled: $0) }
+            )) {
                 HStack(spacing: 10) {
                     HomeArt.nap.image(size: 36)
                     Text("Nap reminders").homeFont(15, weight: .medium, relativeTo: .subheadline)
@@ -453,7 +480,16 @@ struct SettingsView: View {
             }
             .frame(minHeight: 44)
             .accessibilityIdentifier("settings.smartSuggestions")
-            note("Preview only. No notifications are sent, and these choices reset when the app restarts.")
+            .accessibilityHint("Show coach suggestions on today’s plan.")
+            SettingsDivider()
+            disclosureRow("Smart Reminders", icon: "bell") { showReminders = true }
+                .accessibilityIdentifier("settings.reminders")
+            SettingsDivider()
+            disclosureRow("Quiet Hours", icon: "moon.zzz", detail: quietHours.summary) { showQuietHours = true }
+                .accessibilityIdentifier("settings.quietHours")
+                .accessibilityLabel("Quiet Hours")
+                .accessibilityValue(quietHours.summary)
+            note("Reminders are silent. During Quiet Hours, even custom alarms are skipped.")
         }
     }
 
@@ -571,10 +607,16 @@ struct SettingsView: View {
 
     private var stackDetails: Bool { type >= .xxLarge }
 
-    private func disclosureRow(_ title: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
+    private func disclosureRow(_ title: LocalizedStringKey, icon: String, detail: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                rowLabel(title, icon: icon)
+                VStack(alignment: .leading, spacing: 2) {
+                    rowLabel(title, icon: icon)
+                    if let detail {
+                        Text(detail).homeFont(13, relativeTo: .footnote)
+                            .foregroundStyle(HomeColor.muted).padding(.leading, 48)
+                    }
+                }
                 Image(systemName: "chevron.right")
                     .homeFont(12, weight: .semibold)
                     .foregroundStyle(HomeColor.accent)
@@ -624,6 +666,10 @@ struct SettingsView: View {
         SleepCoachOrchestrator.shared.clearPrivateState()
         do {
             try SecureDataStore.shared.eraseAll()
+            reminders.reset()
+            #if DEBUG
+            FamilySharing.shared.eraseSession()
+            #endif
             records = []
             avatarImage = nil
             cloudAIEnabled = false
@@ -801,9 +847,13 @@ private struct DataHandlingSheet: View {
 
                     section("Cloud & Family", text: "Reviewing records counts them on this device and creates a private profile ID if needed. It does not upload records, invite anyone or enable sync. Cloud AI coaching has a separate permission.")
 
+                    #if DEBUG
+                    section("Caregiver Update", text: "Use only synthetic data. Shared test profiles and sleep logs sync with the development server. With alerts on, it also receives your device token, time zone and Quiet Hours. Deleting local data does not erase shared server records.")
+                    #endif
+
                     section("Deleting local data", text: "Delete All Local Data removes this app's profile, photo, sleep records, private caches, and saved coaching from this device. It also stops future cloud AI requests. It cannot recall information previously sent to Google.")
 
-                    section("Device backups", text: "Your device's backup settings may include the app's encrypted files and Keychain items. Earlier backups can retain copies after local deletion. Cloud sync and shared caregiver accounts are not available in this version.")
+                    section("Device backups", text: "Your device's backup settings may include the app's encrypted files and Keychain items. Earlier backups can retain copies after local deletion.")
                 }
                 .padding(20)
             }
@@ -825,5 +875,139 @@ private struct DataHandlingSheet: View {
             Text(text).font(.subheadline)
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct QuietHoursEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var draft: QuietHours
+    let save: (QuietHours) -> Void
+
+    private func time(_ key: WritableKeyPath<QuietHours, Int>) -> Binding<Date> {
+        Binding(get: { QuietHours.clock(draft[keyPath: key]) }, set: { date in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            draft[keyPath: key] = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+        })
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Quiet Hours", isOn: $draft.enabled)
+                        .accessibilityIdentifier("quietHours.enabled")
+                    DatePicker("Starts", selection: time(\.start), displayedComponents: .hourAndMinute)
+                    DatePicker("Ends", selection: time(\.end), displayedComponents: .hourAndMinute)
+                } footer: {
+                    if draft.start == draft.end {
+                        Text("Choose different start and end times.").foregroundStyle(.red)
+                    } else {
+                        Text("All reminders, including custom alarms, are skipped during these local hours. They won’t arrive later.")
+                    }
+                }
+            }
+            .environment(\.timeZone, .gmt)
+            .scrollContentBackground(.hidden)
+            .background(HomeColor.stage.ignoresSafeArea())
+            .tint(HomeColor.accent)
+            .navigationTitle("Quiet Hours")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        save(draft)
+                        dismiss()
+                    }
+                    .disabled(draft.start == draft.end)
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct ReminderSettings: View {
+    @ObservedObject var reminders: SmartReminders
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @AppStorage("reminderAlarmMinute") private var alarm = 9 * 60
+    @AppStorage("quietHours") private var quiet = QuietHours()
+
+    private func option(_ kind: ReminderKind, _ description: String) -> some View {
+        Toggle(isOn: Binding(get: { reminders.enabled.contains(kind) },
+                             set: { reminders.set(kind, enabled: $0) })) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(kind.title)
+                Text(description).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier(kind.id)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if reminders.authorization == .denied {
+                        Button("Allow Notifications in Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                        }
+                    } else if reminders.authorization == .notDetermined && !reminders.enabled.isEmpty {
+                        Button("Allow Notifications") { reminders.refreshPermission(request: true) }
+                    }
+                    if reminders.failed {
+                        Button("Couldn’t schedule reminders. Retry") { reminders.refreshPermission() }
+                    }
+                    LabeledContent("Quiet Hours", value: quiet.summary)
+                } footer: {
+                    Text("Reminders appear silently in Notification Center. During logged sleep only a sleep log check can appear. Quiet Hours skip all reminders.")
+                }
+                Section("Sleep routine") {
+                    option(.morning, "30 minutes after your usual wake time if no wake is logged.")
+                    option(.nap, "15 minutes before the next estimated nap window.")
+                    option(.bedtime, "30 minutes before your usual bedtime.")
+                    option(.review, "Check a long open sleep log without waking your baby.")
+                    Text("Set usual wake and bedtime in your baby’s profile. Nap reminders use today’s plan.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("Check-ins") {
+                    option(.daily, "Once each evening at 8 PM.")
+                    option(.weekly, "When a new weekly review is ready. Requires cloud coaching.")
+                        .disabled(!CloudAIPrivacy.isCloudAIAvailable && !reminders.enabled.contains(.weekly))
+                    #if DEBUG
+                    NavigationLink("Caregiver Update") { FamilySharingView() }
+                    Text("Development only · Use synthetic accounts and sleep records.").font(.footnote).foregroundStyle(.secondary)
+                    #endif
+                }
+                Section {
+                    option(.alarm, "A silent reminder at the same time each day.")
+                    if reminders.enabled.contains(.alarm) {
+                        DatePicker("Time", selection: Binding(
+                            get: { QuietHours.clock(alarm) },
+                            set: { date in
+                                var calendar = Calendar(identifier: .gregorian)
+                                calendar.timeZone = .gmt
+                                alarm = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+                                reminders.reconcile()
+                            }), displayedComponents: .hourAndMinute)
+                            .environment(\.timeZone, .gmt)
+                        if quiet.contains(minute: alarm) {
+                            Text("This time falls within Quiet Hours. Choose another time to receive the reminder.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(HomeColor.stage.ignoresSafeArea())
+            .tint(HomeColor.accent)
+            .navigationTitle("Smart Reminders")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
     }
 }

@@ -298,6 +298,7 @@ struct ProfileEditDraft: Equatable {
             if let photo { values["avatarImageData"] = photo }
             else { removed.insert("avatarImageData") }
         }
+        guard try Self(store: store) == original else { throw SecureStorageFailure.staleOperation }
         try store.write(values, removing: removed, ifGeneration: generation)
     }
 }
@@ -476,7 +477,7 @@ struct ProfileEditSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(HomeColor.coachLine))
                 .accessibilityElement(children: .combine)
             }
-            Text("These times help plan the day. They don’t add sleep records.")
+            Text("These times guide your daily plan and any wake or bedtime reminders you turn on. They don’t add sleep records.")
                 .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

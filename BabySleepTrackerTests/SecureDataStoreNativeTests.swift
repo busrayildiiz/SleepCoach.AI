@@ -182,6 +182,16 @@ final class ProfileEditDraftTests: XCTestCase {
         XCTAssertEqual(store.data(forKey: "sleepRecords"), Data([3, 4]))
     }
 
+    func testOpenDraftCannotOverwriteNewerRoutine() throws {
+        let store = try fixture()
+        let original = try ProfileEditDraft(store: store)
+        var draft = original
+        draft.wake = 450
+        try store.write(["typicalWakeHour": 8.0, "typicalWakeMinute": 15.0])
+        XCTAssertThrowsError(try draft.save(to: store, original: original, now: now, calendar: calendar))
+        XCTAssertEqual(try ProfileEditDraft(store: store).wake, 495)
+    }
+
     func testInvalidOrStaleEditCannotReplaceProfile() throws {
         let store = try fixture()
         let original = try ProfileEditDraft(store: store)

@@ -22,7 +22,7 @@ struct CreateAccountView: View {
     @State private var babyGender: BabyGender = .notSay
 
     // Step 3
-    @State private var napReminders = true
+    @State private var napReminders = false
     @State private var smartSuggestions = true
     @State private var napWindowTracking = true
 
@@ -280,13 +280,13 @@ struct CreateAccountView: View {
                     featureToggle(
                         icon: "bell.fill", iconColor: Color(hex: "6B63D8"),
                         title: "Nap Reminders",
-                        subtitle: "Get notified before expected naps based on wake windows.",
+                        subtitle: "Get notified 15 minutes before the next estimated nap window.",
                         isOn: $napReminders
                     )
                     featureToggle(
                         icon: "sparkles", iconColor: Color(hex: "6B63D8"),
                         title: "Smart Suggestions",
-                        subtitle: "Receive personalized tips and sleep insights.",
+                        subtitle: "Show coach suggestions on today’s plan.",
                         isOn: $smartSuggestions
                     )
                     featureToggle(
@@ -455,7 +455,7 @@ struct CreateAccountView: View {
                 ?? "Your profile could not be saved. Please try again."
             return
         }
-        UserDefaults.standard.set(napReminders, forKey: "napReminders")
+        SmartReminders.shared.set(.nap, enabled: napReminders)
         UserDefaults.standard.set(smartSuggestions, forKey: "smartSuggestions")
         UserDefaults.standard.set(napWindowTracking, forKey: "napWindowTracking")
         UserDefaults.standard.set(true, forKey: "onboardingComplete")

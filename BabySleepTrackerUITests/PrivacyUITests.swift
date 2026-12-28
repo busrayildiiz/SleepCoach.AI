@@ -431,3 +431,78 @@ final class PrivacyUITests: XCTestCase {
         XCTAssertFalse(app.secureTextFields["Password"].exists)
     }
 }
+
+@MainActor
+final class SettingsPreferencesUITests: XCTestCase {
+    func testLiveAppearanceAndQuietHoursSurviveRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["DAYTIME_COVERAGE_UI_TESTS"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        let viewport = TestScrollViewport(app: app, scroll: app.scrollViews["settings.scroll"])
+        let appearance = app.buttons["settings.appearance.system"]
+        let hours = app.buttons["settings.quietHours"]
+
+        func openPreferences() {
+            app.launch()
+            let settings = app.buttons["Settings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            settings.tap()
+            viewport.reveal(appearance)
+        }
+
+        func expectValue(_ element: XCUIElement, _ value: String) {
+            let match = NSPredicate(format: "value == %@", value)
+            let ready = XCTNSPredicateExpectation(predicate: match, object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+        }
+
+        func choose(_ mode: String, effective: String) {
+            let option = app.buttons["settings.appearance." + mode.lowercased()]
+            viewport.tap(option)
+            expectValue(option, effective)
+            XCTAssertTrue(option.isSelected)
+        }
+
+        openPreferences()
+        let system = (appearance.value as? String)?.hasSuffix("Dark") == true ? "Dark" : "Light"
+        expectValue(appearance, system)
+        choose("Light", effective: "Light")
+        choose("Dark", effective: "Dark")
+        choose("Light", effective: "Light")
+        choose("Dark", effective: "Dark")
+        choose("System", effective: system)
+        choose("Light", effective: "Light")
+        choose("System", effective: system)
+        choose("Dark", effective: "Dark")
+
+        viewport.tap(app.buttons["settings.appearance.custom"])
+        XCTAssertTrue(app.buttons["settings.appearance.saveInterval"].waitForExistence(timeout: 3))
+        app.buttons["Cancel"].tap()
+        expectValue(app.buttons["settings.appearance.dark"], "Dark")
+        viewport.tap(app.buttons["settings.reminders"])
+        XCTAssertTrue(app.switches["sleepcoach.reminder.nap"].waitForExistence(timeout: 3))
+        app.buttons["Done"].tap()
+        viewport.reveal(hours)
+        expectValue(hours, "Off")
+        for action in ["Cancel", "Save"] {
+            viewport.tap(hours)
+            let toggle = app.switches["quietHours.enabled"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+            XCTAssertEqual(toggle.value as? String, "0")
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            app.buttons[action].tap()
+            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                      object: app.navigationBars["Quiet Hours"])
+            XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        }
+        let summary = hours.value as? String
+        XCTAssertTrue(summary?.contains("10:00") == true && summary?.contains("7:00") == true)
+        app.terminate()
+        app.launchEnvironment["DAYTIME_COVERAGE_RESET"] = "0"
+        openPreferences()
+        expectValue(app.buttons["settings.appearance.dark"], "Dark")
+        viewport.reveal(hours)
+        expectValue(hours, summary ?? "")
+    }
+}

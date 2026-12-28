@@ -1,8 +1,13 @@
 import SwiftUI
+import UIKit
+import UserNotifications
 
 @main
 struct BabySleepTrackerApp: App {
-    init() {
+    #if DEBUG
+    @UIApplicationDelegateAdaptor(CaregiverAppDelegate.self) private var caregiverDelegate
+    #endif
+    @MainActor init() {
         #if DEBUG && targetEnvironment(simulator)
         // Explicit opt-in only in the UI-test runner's simulator app container.
         if DaytimeCoverageUITestFixture.enabled {
@@ -43,12 +48,48 @@ struct BabySleepTrackerApp: App {
             SecureDataStore.shared.removeObject(forKey: "dailyWakeRecords_v1")
         }
         #endif
+        SmartReminders.shared.install()
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .modifier(AppAppearanceModifier())
+        }
+    }
+}
+
+struct WindowAppearance: UIViewRepresentable {
+    let style: UIUserInterfaceStyle
+
+    func makeUIView(context: Context) -> AppearanceView {
+        let view = AppearanceView()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.style = style
+        return view
+    }
+
+    func updateUIView(_ uiView: AppearanceView, context: Context) {
+        uiView.style = style
+    }
+
+    final class AppearanceView: UIView {
+        var style: UIUserInterfaceStyle = .unspecified {
+            didSet { applyStyle() }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyStyle()
+        }
+
+        private func applyStyle() {
+            guard let window,
+                  window.overrideUserInterfaceStyle != style else {
+                return
+            }
+            window.overrideUserInterfaceStyle = style
         }
     }
 }
@@ -117,5 +158,145 @@ enum DaytimeCoverageUITestFixture {
             return storage.write(data, key)
         })
     }
+}
+#endif
+
+#if DEBUG
+@MainActor
+final class CaregiverAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        CaregiverPush.shared.received(deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        CaregiverPush.shared.registrationFailed()
+    }
+
+    func applicationSignificantTimeChange(_ application: UIApplication) {
+        CaregiverPush.shared.refresh()
+    }
+}
+
+@MainActor
+final class CaregiverPush: ObservableObject {
+    static let shared = CaregiverPush()
+    @Published private(set) var status = "Waiting for notification permission."
+    @Published private(set) var remoteActive = false
+    private let defaults = UserDefaults.standard
+    private var token: String?
+    private var registering = false
+    private var last: CaregiverRegistration?
+    private var pending: Task<Void, Never>?
+    private var revision = 0
+    private var retryAfter = Date.distantPast
+
+    private var installation: UUID {
+        if let raw = defaults.string(forKey: "familyPushInstallation"), let saved = UUID(uuidString: raw) {
+            return saved
+        }
+        let id = UUID()
+        defaults.set(id.uuidString, forKey: "familyPushInstallation")
+        return id
+    }
+
+    func received(_ data: Data) {
+        registering = false
+        token = data.map { String(format: "%02x", $0) }.joined()
+        refresh(force: true)
+    }
+
+    func registrationFailed() {
+        registering = false
+        token = nil
+        remoteActive = false
+        retryAfter = Date().addingTimeInterval(120)
+        status = "Apple registration failed. Check device signing and Push Notifications."
+    }
+
+    func refresh(force: Bool = false) {
+        guard defaults.bool(forKey: "familyDevAlerts") else {
+            if defaults.bool(forKey: "familyPushLinked"), pending == nil { disable() }
+            return
+        }
+        let auth = SmartReminders.shared.authorization
+        if auth == .denied {
+            if defaults.bool(forKey: "familyPushLinked"), pending == nil { disable() }
+            status = "Notifications are disabled in iOS."
+            return
+        }
+        guard auth == .authorized, let scope = FamilySharing.shared.selected,
+              let session = FamilySharing.shared.session else { return }
+        #if targetEnvironment(simulator)
+        status = "Use a physical iPhone for sandbox push. Foreground updates are available."
+        #else
+        guard let token else {
+            if !registering && (force || Date() >= retryAfter) {
+                registering = true
+                status = "Registering this device with Apple…"
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+            return
+        }
+        let quiet = QuietHours(rawValue: defaults.string(forKey: "quietHours") ?? "") ?? QuietHours()
+        let request = CaregiverRegistration(p_installation: installation, p_token: token,
+            p_profile: scope.profile, p_membership: scope.membership, p_zone: TimeZone.current.identifier,
+            p_start: quiet.enabled ? quiet.start : nil, p_end: quiet.enabled ? quiet.end : nil)
+        guard force || request != last || (pending == nil && !remoteActive && Date() >= retryAfter) else { return }
+        last = request
+        status = "Syncing notification settings…"
+        let prior = pending
+        revision += 1
+        let current = revision
+        pending = Task {
+            await prior?.value
+            guard current == revision else { return }
+            defer { if current == revision { pending = nil } }
+            do {
+                defaults.set(true, forKey: "familyPushLinked")
+                try await session.registerPush(request, account: scope.account)
+                guard current == revision else { return }
+                let ready = try await session.pushReady()
+                guard current == revision else { return }
+                remoteActive = ready
+                retryAfter = Date().addingTimeInterval(120)
+                status = ready ? "Sandbox push registered. Quiet Hours synced." :
+                    "Apple signing credentials unavailable. Foreground updates only."
+            } catch {
+                guard current == revision else { return }
+                retryAfter = Date().addingTimeInterval(30)
+                status = "Settings not confirmed. Previous hours may still apply. Retry when online."
+            }
+        }
+        #endif
+    }
+
+    func disable() {
+        let prior = pending
+        revision += 1
+        let current = revision
+        remoteActive = false
+        last = nil
+        token = nil
+        registering = false
+        retryAfter = .distantPast
+        if UIApplication.shared.isRegisteredForRemoteNotifications {
+            UIApplication.shared.unregisterForRemoteNotifications()
+        }
+        guard defaults.bool(forKey: "familyPushLinked"), let session = FamilySharing.shared.session else {
+            pending = nil
+            return
+        }
+        let id = installation
+        pending = Task {
+            await prior?.value
+            defer { if revision == current { pending = nil } }
+            do {
+                try await session.removePush(id)
+                if revision == current { defaults.removeObject(forKey: "familyPushLinked") }
+            } catch { status = "Server removal pending. Retry when online." }
+        }
+    }
+
+    func finishRemoval() async { await pending?.value }
 }
 #endif

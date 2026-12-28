@@ -15,6 +15,7 @@ struct TodayPlanCard: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @AppStorage("smartSuggestions") private var smartSuggestions = true
     @AccessibilityFocusState private var coachFocused: Bool
     var restoreCoachFocus = 0
 
@@ -65,7 +66,7 @@ struct TodayPlanCard: View {
         }
         if plan.isEmptyHistoricalDay {
             historicalEmptyNotice
-        } else if plan.isEmptyDay && plan.coachEvent(for: selection) == nil {
+        } else if smartSuggestions && plan.isEmptyDay && plan.coachEvent(for: selection) == nil {
             Label("Record a sleep to see coach guidance", systemImage: "info.circle")
                 .homeFont(12, relativeTo: .footnote)
                 .foregroundStyle(HomeColor.warm)
@@ -77,7 +78,7 @@ struct TodayPlanCard: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("home.plan.emptyCoachNote")
                 .padding(.top, 13)
-        } else if !selection.isAwakeWindow {
+        } else if smartSuggestions && !selection.isAwakeWindow {
             HomeCoachInvitation(
                 title: copy.coachTitle(selection),
                 subtitle: copy.coachSubtitle(selection),

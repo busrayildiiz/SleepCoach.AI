@@ -69,6 +69,11 @@ struct RootView: View {
             }
         }
         .onAppear { reopenPrivateData() }
+        #if DEBUG
+        .task(id: scenePhase) {
+            if scenePhase == .active { await FamilySharing.shared.monitor() }
+        }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: .secureDataStoreDidChange)
             .receive(on: RunLoop.main)) { _ in
             refreshStorageStatus()
@@ -145,6 +150,9 @@ struct RootView: View {
     }
 
     private func closePrivateData() {
+        #if DEBUG
+        FamilySharing.shared.close()
+        #endif
         SleepCoachOrchestrator.shared.clearPrivateState()
         SecureDataStore.shared.lock()
         refreshStorageStatus()

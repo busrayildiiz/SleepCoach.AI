@@ -38,6 +38,8 @@
 		D4D000000000000000000002 /* DayDetailPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4D000000000000000000001 /* DayDetailPresentationTests.swift */; };
 		FA04E4133032501500EFF932 /* DayDetailViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E4123032501500EFF932 /* DayDetailViewModelTests.swift */; };
 		FA04E415303252AC00EFF932 /* AuthFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E414303252AC00EFF932 /* AuthFlowTests.swift */; };
+		DBCAE3123DD921331AB523B0 /* SmartReminderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBCAE3123DD921331AB523B1 /* SmartReminderTests.swift */; };
+		CBAE431036541ACC930B9940 /* FamilySharingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBAE431036541ACC930B9941 /* FamilySharingTests.swift */; };
 		FA04E4173032567000EFF932 /* SleepListViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E4163032567000EFF932 /* SleepListViewModelTests.swift */; };
 		FA04E4193032585000EFF932 /* DailyWakeRecordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E4183032585000EFF932 /* DailyWakeRecordTests.swift */; };
 		FA04E41B303258E800EFF932 /* SegmentKindTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E41A303258E800EFF932 /* SegmentKindTests.swift */; };
@@ -72,6 +74,11 @@
 		FA7232E12FDCCB1D00647487 /* NightPredictionAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7232E02FDCCB1D00647487 /* NightPredictionAgent.swift */; };
 		FA7232E32FDCCC6500647487 /* Date+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7232E22FDCCC6500647487 /* Date+Extensions.swift */; };
 		FA7232E52FDCCD6000647487 /* SleepCoachOrchestrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7232E42FDCCD6000647487 /* SleepCoachOrchestrator.swift */; };
+		DBCAE3123DD921331AB523A0 /* SmartReminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBCAE3123DD921331AB523A1 /* SmartReminders.swift */; };
+		CBAE431036541ACC930B9930 /* FamilySharingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBAE431036541ACC930B9931 /* FamilySharingView.swift */; };
+		CBAE431036541ACC930B9920 /* FamilySharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBAE431036541ACC930B9921 /* FamilySharing.swift */; };
+		CBAE431036541ACC930B9910 /* FamilyTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBAE431036541ACC930B9911 /* FamilyTransport.swift */; };
+		CBAE431036541ACC930B9900 /* FamilyReplica.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBAE431036541ACC930B9901 /* FamilyReplica.swift */; };
 		FA7232E72FDD8D6D00647487 /* SleepCoachLLMAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7232E62FDD8D6D00647487 /* SleepCoachLLMAgent.swift */; };
 		FA7232EA2FDD8F2B00647487 /* APIConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7232E92FDD8F2B00647487 /* APIConfig.swift */; };
 		FA75A60D2FE60671008CA09C /* DailyWakeRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA75A60C2FE60671008CA09C /* DailyWakeRecord.swift */; };
@@ -191,6 +198,8 @@
 		D4D000000000000000000001 /* DayDetailPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayDetailPresentationTests.swift; sourceTree = "<group>"; };
 		FA04E4123032501500EFF932 /* DayDetailViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayDetailViewModelTests.swift; sourceTree = "<group>"; };
 		FA04E414303252AC00EFF932 /* AuthFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthFlowTests.swift; sourceTree = "<group>"; };
+		DBCAE3123DD921331AB523B1 /* SmartReminderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartReminderTests.swift; sourceTree = "<group>"; };
+		CBAE431036541ACC930B9941 /* FamilySharingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilySharingTests.swift; sourceTree = "<group>"; };
 		FA04E4163032567000EFF932 /* SleepListViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepListViewModelTests.swift; sourceTree = "<group>"; };
 		FA04E4183032585000EFF932 /* DailyWakeRecordTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyWakeRecordTests.swift; sourceTree = "<group>"; };
 		FA04E41A303258E800EFF932 /* SegmentKindTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentKindTests.swift; sourceTree = "<group>"; };
@@ -226,6 +235,11 @@
 		FA7232E02FDCCB1D00647487 /* NightPredictionAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NightPredictionAgent.swift; sourceTree = "<group>"; };
 		FA7232E22FDCCC6500647487 /* Date+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Date+Extensions.swift"; sourceTree = "<group>"; };
 		FA7232E42FDCCD6000647487 /* SleepCoachOrchestrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepCoachOrchestrator.swift; sourceTree = "<group>"; };
+		DBCAE3123DD921331AB523A1 /* SmartReminders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartReminders.swift; sourceTree = "<group>"; };
+		CBAE431036541ACC930B9931 /* FamilySharingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilySharingView.swift; sourceTree = "<group>"; };
+		CBAE431036541ACC930B9921 /* FamilySharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilySharing.swift; sourceTree = "<group>"; };
+		CBAE431036541ACC930B9911 /* FamilyTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyTransport.swift; sourceTree = "<group>"; };
+		CBAE431036541ACC930B9901 /* FamilyReplica.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyReplica.swift; sourceTree = "<group>"; };
 		FA7232E62FDD8D6D00647487 /* SleepCoachLLMAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepCoachLLMAgent.swift; sourceTree = "<group>"; };
 		FA7232E92FDD8F2B00647487 /* APIConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIConfig.swift; sourceTree = "<group>"; };
 		FA75A60C2FE60671008CA09C /* DailyWakeRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyWakeRecord.swift; sourceTree = "<group>"; };
@@ -358,6 +372,8 @@
 				D4D000000000000000000001 /* DayDetailPresentationTests.swift */,
 				FA04E4123032501500EFF932 /* DayDetailViewModelTests.swift */,
 				FA04E414303252AC00EFF932 /* AuthFlowTests.swift */,
+				DBCAE3123DD921331AB523B1 /* SmartReminderTests.swift */,
+				CBAE431036541ACC930B9941 /* FamilySharingTests.swift */,
 				FA04E4163032567000EFF932 /* SleepListViewModelTests.swift */,
 				FA04E4203032567000EFF932 /* SleepTimelineCalculatorTests.swift */,
 				FA04E4183032585000EFF932 /* DailyWakeRecordTests.swift */,
@@ -561,6 +577,11 @@
 				FA7232E62FDD8D6D00647487 /* SleepCoachLLMAgent.swift */,
 				AE7100000000000000000002 /* ScopedSleepGuidance.swift */,
 				FA7232E42FDCCD6000647487 /* SleepCoachOrchestrator.swift */,
+				DBCAE3123DD921331AB523A1 /* SmartReminders.swift */,
+				CBAE431036541ACC930B9931 /* FamilySharingView.swift */,
+				CBAE431036541ACC930B9921 /* FamilySharing.swift */,
+				CBAE431036541ACC930B9911 /* FamilyTransport.swift */,
+				CBAE431036541ACC930B9901 /* FamilyReplica.swift */,
 				FA9DB0A62FD49EB9000B9211 /* AuthFlow.swift */,
 				13E821A6673A484B908DDCA9 /* FamilyDemo.swift */,
 				FA5488CA2FAEB831002BC18B /* SleepAPI.swift */,
@@ -735,6 +756,8 @@
 				FA04E42930324F1100EFF932 /* SleepStateCalculatorTests.swift in Sources */,
 				FA04E40D3030E00A00EFF932 /* Llmresponseparsingpropertytests .swift in Sources */,
 				FA04E415303252AC00EFF932 /* AuthFlowTests.swift in Sources */,
+				DBCAE3123DD921331AB523B0 /* SmartReminderTests.swift in Sources */,
+				CBAE431036541ACC930B9940 /* FamilySharingTests.swift in Sources */,
 				FA04E40F30324CF100EFF932 /* SleepRecordTests.swift in Sources */,
 				FA41DF5A30326396005F63A3 /* InsightAgentTests.swift in Sources */,
 				FA41DF5C303264BF005F63A3 /* NapTransitionAgentTests.swift in Sources */,
@@ -829,6 +852,11 @@
 				FAEF10702F530D3100E76FD4 /* SleepRecordRow.swift in Sources */,
 				FA75A60D2FE60671008CA09C /* DailyWakeRecord.swift in Sources */,
 				FA7232E52FDCCD6000647487 /* SleepCoachOrchestrator.swift in Sources */,
+				DBCAE3123DD921331AB523A0 /* SmartReminders.swift in Sources */,
+				CBAE431036541ACC930B9930 /* FamilySharingView.swift in Sources */,
+				CBAE431036541ACC930B9920 /* FamilySharing.swift in Sources */,
+				CBAE431036541ACC930B9910 /* FamilyTransport.swift in Sources */,
+				CBAE431036541ACC930B9900 /* FamilyReplica.swift in Sources */,
 				FA91C5E02FDB46270089E1EE /* SleepMemoryStore.swift in Sources */,
 				FAEF10442F4E207F00E76FD4 /* BabySleepTrackerApp.swift in Sources */,
 				FA7232DF2FDCC8EC00647487 /* DaytimePredictionAgent.swift in Sources */,
@@ -1009,6 +1037,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = BabySleepTracker/CaregiverDebug.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"BabySleepTracker/Preview Content\"";

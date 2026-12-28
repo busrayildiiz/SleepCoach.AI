@@ -1,0 +1,133 @@
+import XCTest
+@testable import BabySleepTracker
+
+final class QuietHoursTests: XCTestCase {
+    func testLocalMinuteBoundariesAndDisabledState() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 3 * 3600)!
+        func includes(_ hours: QuietHours, _ hour: Int, _ minute: Int) -> Bool {
+            let date = calendar.date(from: DateComponents(year: 2026, month: 6, day: 1, hour: hour, minute: minute))!
+            return hours.contains(date, calendar: calendar)
+        }
+
+        XCTAssertFalse(includes(QuietHours(), 0, 0))
+        let night = QuietHours(enabled: true)
+        XCTAssertFalse(includes(night, 21, 59))
+        XCTAssertTrue(includes(night, 22, 0))
+        XCTAssertTrue(includes(night, 0, 0))
+        XCTAssertTrue(includes(night, 6, 59))
+        XCTAssertFalse(includes(night, 7, 0))
+
+        let day = QuietHours(enabled: true, start: 615, end: 705)
+        XCTAssertFalse(includes(day, 10, 14))
+        XCTAssertTrue(includes(day, 10, 15))
+        XCTAssertFalse(includes(day, 11, 45))
+    }
+
+    func testSavedRangeRoundTripAndInvalidPreferences() {
+        let saved = QuietHours(enabled: false, start: 1385, end: 390)
+        XCTAssertEqual(QuietHours(rawValue: saved.rawValue), saved)
+        for invalid in ["", "true:600:600", "true:-1:420", "true:0:1440", "bad:60:120"] {
+            XCTAssertNil(QuietHours(rawValue: invalid))
+        }
+    }
+}
+
+final class SmartReminderTests: XCTestCase {
+    private var calendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Europe/Istanbul")!
+        return cal
+    }
+
+    private func at(_ hour: Int, _ minute: Int = 0, day: Int = 4) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 8, day: day, hour: hour, minute: minute))!
+    }
+
+    private func plan(now: Date, wake: Bool = false, records: [SleepRecord] = [],
+                      window: Date? = nil) -> HomePlanPresentation {
+        let routine = SleepRoutine(wakeHour: 7, bedHour: 20)
+        let wakes = wake ? [DailyWakeRecord(day: at(0), wakeTime: at(7))] : []
+        let forecast = HomePlanForecast(nextNap: window.map {
+            .init(time: $0.addingTimeInterval(900), window: $0...$0.addingTimeInterval(1800), source: .recordedEstimate)
+        })
+        return .init(evidence: .init(records: records, wakeRecords: wakes),
+                     evaluation: .init(now: now, calendar: calendar, routine: routine),
+                     selectedDay: nil, forecast: forecast)
+    }
+
+    func testRoutineAndChangingNapWindowUseLocalTime() {
+        let early = ReminderSchedule(plan: plan(now: at(6)))
+        XCTAssertEqual(early.dates[.morning], at(7, 30))
+        XCTAssertEqual(early.dates[.bedtime], at(19, 30))
+        let morning = ReminderSchedule(plan: plan(now: at(7, 5), wake: true, window: at(10)))
+        XCTAssertEqual(morning.dates[.morning], at(7, 30, day: 5))
+        XCTAssertEqual(morning.dates[.nap], at(9, 45))
+        let revised = ReminderSchedule(plan: plan(now: at(8), wake: true, window: at(11)))
+        XCTAssertEqual(revised.dates[.nap], at(10, 45))
+        XCTAssertNil(ReminderSchedule(plan: plan(now: at(8), wake: true)).dates[.nap])
+    }
+
+    func testQuietHoursSkipEveryCategoryWithoutDeferring() {
+        var schedule = ReminderSchedule()
+        for kind in ReminderKind.allCases { schedule.dates[kind] = at(20) }
+        let all = Set(ReminderKind.allCases)
+        let quiet = QuietHours(enabled: true, start: 20 * 60, end: 7 * 60)
+        XCTAssertTrue(schedule.triggers(enabled: all, quiet: quiet, alarm: 6 * 60,
+                                        now: at(18), calendar: calendar).isEmpty)
+        let restored = schedule.triggers(enabled: all, quiet: QuietHours(), alarm: 420,
+                                         now: at(18), calendar: calendar)
+        XCTAssertEqual(restored.count, all.count)
+        XCTAssertEqual(restored[.daily], DateComponents(hour: 20, minute: 0))
+        XCTAssertEqual(restored[.alarm], DateComponents(hour: 7, minute: 0))
+        XCTAssertTrue(schedule.triggers(enabled: [], quiet: QuietHours(), alarm: 420,
+                                        now: at(18), calendar: calendar).isEmpty)
+        XCTAssertNil(schedule.triggers(enabled: [.nap], quiet: QuietHours(), alarm: 420,
+                                        now: at(20), calendar: calendar)[.nap])
+    }
+
+    func testOpenSleepSuppressesRoutineAndEndsCancelReview() {
+        let nap = SleepRecord(date: at(10), duration: 0, isOngoing: true)
+        let sleeping = ReminderSchedule(plan: plan(now: at(11), wake: true, records: [nap]))
+        let triggers = sleeping.triggers(enabled: Set(ReminderKind.allCases), quiet: QuietHours(),
+                                         alarm: 720, now: at(11), calendar: calendar)
+        XCTAssertEqual(Set(triggers.keys), [.review])
+        XCTAssertEqual(sleeping.dates[.review], at(14))
+        let ended = SleepRecord(id: nap.id, date: at(10), duration: 50, endDate: at(10, 50))
+        XCTAssertNil(ReminderSchedule(plan: plan(now: at(11), wake: true, records: [ended])).dates[.review])
+        let night = SleepRecord(date: at(20), duration: 0, kind: .nightSleep, isOngoing: true)
+        let overnight = ReminderSchedule(plan: plan(now: at(21), wake: true, records: [night]))
+        XCTAssertEqual(overnight.dates[.review], at(7, 30, day: 5))
+    }
+
+    func testChangingQuietHoursCancelsOnlyAffectedPendingRequests() {
+        var schedule = ReminderSchedule()
+        schedule.dates[.nap] = at(10)
+        schedule.dates[.bedtime] = at(19, 30)
+        let enabled: Set<ReminderKind> = [.nap, .bedtime, .daily, .alarm]
+        let original = schedule.triggers(enabled: enabled, quiet: QuietHours(), alarm: 600,
+                                         now: at(8), calendar: calendar)
+        let quiet = QuietHours(enabled: true, start: 600, end: 660)
+        let revised = schedule.triggers(enabled: enabled, quiet: quiet, alarm: 600,
+                                        now: at(8), calendar: calendar)
+        let change = ReminderChanges(previous: original, desired: revised)
+        XCTAssertEqual(Set(change.remove), [ReminderKind.nap.id, ReminderKind.alarm.id])
+        XCTAssertTrue(change.add.isEmpty)
+        let restored = ReminderChanges(previous: revised, desired: original)
+        XCTAssertEqual(Set(restored.add.keys), [.nap, .alarm])
+        let coldStart = ReminderChanges(previous: nil, desired: revised)
+        XCTAssertEqual(coldStart.remove.count, ReminderKind.allCases.count)
+        XCTAssertEqual(coldStart.add, revised)
+    }
+
+    func testRevisedEstimateReplacesOnlyOneIdentifier() {
+        let original: [ReminderKind: DateComponents] = [.nap: DateComponents(hour: 10, minute: 0)]
+        let revised: [ReminderKind: DateComponents] = [.nap: DateComponents(hour: 11, minute: 0)]
+        let change = ReminderChanges(previous: original, desired: revised)
+        XCTAssertEqual(change.remove, [ReminderKind.nap.id])
+        XCTAssertEqual(change.add, revised)
+        let repeated = ReminderChanges(previous: revised, desired: revised)
+        XCTAssertTrue(repeated.remove.isEmpty)
+        XCTAssertTrue(repeated.add.isEmpty)
+    }
+}

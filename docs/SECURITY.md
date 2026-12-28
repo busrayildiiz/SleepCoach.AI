@@ -70,7 +70,49 @@ User-created records remain eligible for device backups. The non-synchronizing
 `WhenUnlocked` key was chosen instead of `ThisDeviceOnly`, so the implementation
 does not knowingly pair backed-up ciphertext with a non-migrating key. This
 does not promise universal restore behavior: verify an encrypted backup/restore
-on Apple hardware before release. No cloud sync is implemented.
+on Apple hardware before release. Personal sleep records stay on device.
+
+## Development family sharing
+
+Debug builds expose Settings → Smart Reminders → Caregiver Update. Use only
+synthetic accounts and test logs on sleepcoach-dev. Release builds exclude the
+family client, configuration, UI and polling. No personal history is imported.
+Supabase receives test credentials over HTTPS and stores shared observations
+in its database. The server can read these records. Local session tokens use a
+separate WhenUnlockedThisDeviceOnly Keychain item. The encrypted vault stores
+the selected profile, cached revisions and pending operations.
+
+The owner invites a second account by its account ID. The second parent accepts
+the invitation and selects that profile. Both devices can start and end a test
+sleep. Foreground clients poll the selected profile every 15 seconds. On a
+registered Debug device, the server sends a passive APNs sandbox alert when
+the other account starts or ends sleep. If signing is unavailable, the app
+can show local updates while open. A push never carries a name, record ID,
+account ID or sleep time. An alert does not run the app or sync its vault.
+
+The server stores the APNs device token, installation ID, authenticated session,
+selected membership, time zone and Quiet Hours. The authenticated registration
+RPC validates access. Device rows expire with the session. Enqueue and claim
+both check membership and the last synced local schedule. Clock or preference
+changes require connectivity. APNs expiration zero requests immediate delivery
+without offline storage. Apple controls actual presentation time.
+
+The development webhook uses a random, single-use ticket valid for 60 seconds
+instead of a user JWT. Only the service role can consume tickets. The function
+accepts no caller-selected device, message or destination. The signing key
+belongs only in Supabase Edge Function secrets. See [sandbox setup](APNS-TR.md).
+
+Writes and reads check the current membership ID. Removal blocks server access
+immediately. An offline device can retain its last local copy until the next
+successful membership check. A new invitation gets a new membership ID and
+cannot replay the previous queue. Signing out discards local test copies and
+unsent changes. Deleting local data does not delete the Supabase account or
+the server records.
+
+The development migration depends on the existing sleepcoach schema and
+membership RPCs. Do not replay the existing schema. The rollback-only test in
+`supabase/tests/caregiver.sql` exercises the authenticated role with synthetic
+accounts. It requires a development SQL connection with test setup privileges.
 
 ## Demo reset and deletion
 
