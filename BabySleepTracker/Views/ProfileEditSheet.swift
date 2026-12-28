@@ -6,7 +6,8 @@
 import SwiftUI
 
 struct ProfileEditSheet: View {
-
+    let avatarImage: UIImage?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
 
     // MARK: - Protected profile values
@@ -59,18 +60,21 @@ struct ProfileEditSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 12) {
                     avatarHeader
                     parentSection
                     babySection
                     sleepDefaultsSection
                     infoCard
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 13)
                 .padding(.top, 12)
                 .padding(.bottom, 40)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(HomeColor.stage.ignoresSafeArea())
+            .toolbarBackground(HomeColor.stage, for: .navigationBar)
+            .foregroundStyle(HomeColor.ink)
+            .fontDesign(.rounded)
             .navigationTitle("Edit Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -80,12 +84,12 @@ struct ProfileEditSheet: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Save") { saveIfValid() }
                         .font(.headline)
-                        .foregroundStyle(Color(hex: "6B63D8"))
                         .disabled(!profileLoaded)
                 }
             }
             .overlay(savedBanner, alignment: .top)
         }
+        .tint(HomeColor.accent)
         .onAppear { loadCurrentValues() }
         .privacySensitive()
         .alert("Profile unavailable", isPresented: Binding(
@@ -99,204 +103,78 @@ struct ProfileEditSheet: View {
         }
     }
 
-    // MARK: - Avatar Header
-
     private var avatarHeader: some View {
-        VStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(Color(hex: "6B63D8").opacity(0.10))
-                    .frame(width: 72, height: 72)
-                Text(genderEmoji(editBabyGender))
-                    .font(.system(size: 40))
-            }
+        VStack(spacing: 6) {
+            SettingsAvatar(image: avatarImage)
             Text(editBabyName.isEmpty ? "Baby" : editBabyName)
-                .font(.title3.weight(.bold))
+                .homeFont(21, weight: .bold, relativeTo: .title3)
+                .foregroundStyle(HomeColor.heading)
             Text(babyAgeText)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .homeFont(14, relativeTo: .subheadline)
+                .foregroundStyle(HomeColor.muted)
         }
-        .padding(.top, 8)
+        .multilineTextAlignment(.center)
+        .padding(.vertical, 6)
     }
-
-    // MARK: - Parent Section
 
     private var parentSection: some View {
-        formSection(title: "PARENT") {
-            formRow(icon: "person.fill", label: "Your Name") {
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField("Full name", text: $editParentName)
-                        .onChange(of: editParentName) { _ in parentNameError = nil }
-                    if let err = parentNameError {
-                        Text(err).font(.caption).foregroundStyle(.red)
-                    }
-                }
+        SettingsSection("PARENT") {
+            formRow("Your Name", icon: "person") {
+                nameField("Your Name", prompt: "Full name", text: $editParentName, error: $parentNameError)
             }
         }
     }
-
-    // MARK: - Baby Section
 
     private var babySection: some View {
-        formSection(title: "BABY") {
-            formRow(icon: "face.smiling", label: "Baby's Name") {
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField("Name", text: $editBabyName)
-                        .onChange(of: editBabyName) { _ in babyNameError = nil }
-                    if let err = babyNameError {
-                        Text(err).font(.caption).foregroundStyle(.red)
-                    }
-                }
+        SettingsSection("BABY") {
+            formRow("Baby's Name", icon: "person.crop.circle") {
+                nameField("Baby's Name", prompt: "Name", text: $editBabyName, error: $babyNameError)
             }
-
-            Divider().padding(.leading, 52)
-
-            formRow(icon: "calendar", label: "Date of Birth") {
-                DatePicker(
-                    "",
-                    selection: $editBirthDate,
-                    in: ...Date(),
-                    displayedComponents: [.date]
-                )
-                .labelsHidden()
-                .environment(\.locale, Locale(identifier: "en_US"))
+            SettingsDivider()
+            formRow("Date of Birth", icon: "calendar") {
+                DatePicker("Date of Birth", selection: $editBirthDate, in: ...Date(), displayedComponents: [.date])
+                    .labelsHidden()
+                    .environment(\.locale, Locale(identifier: "en_US"))
             }
-
-            Divider().padding(.leading, 52)
-
-            // Gender picker
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color(hex: "6B63D8").opacity(0.10))
-                            .frame(width: 32, height: 32)
-                        Image(systemName: "person.2.fill")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Color(hex: "6B63D8"))
-                    }
-                    Text("Gender")
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-                HStack(spacing: 8) {
+            SettingsDivider()
+            formRow("Gender", icon: "person.2") {
+                Picker("Gender", selection: $editBabyGender) {
                     ForEach(["Girl", "Boy", "Prefer not to say"], id: \.self) { gender in
-                        let isSelected = editBabyGender == gender
-                        Button { editBabyGender = gender } label: {
-                            VStack(spacing: 4) {
-                                Text(genderEmoji(gender))
-                                    .font(.system(size: 20))
-                                Text(gender == "Prefer not to say" ? "–" : gender)
-                                    .font(.caption.weight(isSelected ? .semibold : .regular))
-                                    .foregroundStyle(isSelected ? Color(hex: "6B63D8") : .secondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .fill(isSelected
-                                          ? Color(hex: "6B63D8").opacity(0.08)
-                                          : Color(.systemBackground))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .stroke(
-                                        isSelected ? Color(hex: "6B63D8") : Color.primary.opacity(0.1),
-                                        lineWidth: isSelected ? 1.5 : 1
-                                    )
-                            )
-                        }
-                        .buttonStyle(.plain)
+                        Text(gender).tag(gender)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
-
-            Divider().padding(.leading, 52)
-
-            // Age-based nap count (read-only, otomatik)
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.orange.opacity(0.10))
-                        .frame(width: 32, height: 32)
-                    Image(systemName: "moon.fill")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.orange)
-                }
-                Text("Expected Naps")
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                Spacer()
+            SettingsDivider()
+            formRow("Expected Naps", icon: "moon.zzz") {
                 Text(expectedNapCount)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .homeFont(14, weight: .medium, relativeTo: .subheadline)
+                    .foregroundStyle(HomeColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
         }
     }
-
-    // MARK: - Sleep Defaults Section
 
     private var sleepDefaultsSection: some View {
-        formSection(title: "TYPICAL SLEEP TIMES") {
-
-            // Wake time
-            formRow(icon: "sunrise.fill", label: "Usually wakes up") {
-                DatePicker("", selection: $editWakeTime, displayedComponents: [.hourAndMinute])
-                    .labelsHidden()
-                    .environment(\.locale, Locale(identifier: "en_US"))
-            }
-
-            Divider().padding(.leading, 52)
-
-            // Bedtime
-            formRow(icon: "moon.stars.fill", label: "Usually goes to bed") {
-                DatePicker("", selection: $editBedtime, displayedComponents: [.hourAndMinute])
-                    .labelsHidden()
-                    .environment(\.locale, Locale(identifier: "en_US"))
-            }
-
-            Divider().padding(.leading, 52)
-
-            // Açıklama
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: "6B63D8").opacity(0.7))
-                    .padding(.top, 1)
-                Text("These times are used as defaults when no daily record is added. They improve nap and bedtime predictions.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+        SettingsSection("TYPICAL SLEEP TIMES") {
+            timeRow("Usually wakes up", art: .wake, selection: $editWakeTime)
+            SettingsDivider()
+            timeRow("Usually goes to bed", art: .night, selection: $editBedtime)
+            Divider()
+            Label("These times are used as defaults when no daily record is added. They improve nap and bedtime predictions.",
+                  systemImage: "info.circle")
+                .homeFont(13, relativeTo: .footnote)
+                .foregroundStyle(HomeColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 10)
         }
     }
 
-    // MARK: - Info Card
-
     private var infoCard: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text("💡")
-                .font(.system(size: 20))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Why do we ask?")
-                    .font(.subheadline.weight(.semibold))
-                Text("Typical wake and bedtimes help the AI Coach predict naps even on days you forget to log. The more data, the better the predictions.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color(hex: "6B63D8").opacity(0.06))
+        SettingsTip(
+            title: "Why do we ask?",
+            message: "Typical wake and bedtimes help the AI Coach predict naps even on days you forget to log. The more data, the better the predictions."
         )
     }
 
@@ -307,7 +185,7 @@ struct ProfileEditSheet: View {
             if showSavedBanner {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(HomeColor.live)
                     Text("Profile saved!")
                         .font(.subheadline.weight(.semibold))
                 }
@@ -315,8 +193,8 @@ struct ProfileEditSheet: View {
                 .padding(.vertical, 12)
                 .background(
                     Capsule()
-                        .fill(Color(.systemBackground))
-                        .shadow(color: .black.opacity(0.1), radius: 8, y: 4)
+                        .fill(HomeColor.card)
+                        .shadow(color: HomeColor.shadow, radius: 8, y: 4)
                 )
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -325,58 +203,53 @@ struct ProfileEditSheet: View {
         .animation(.spring(response: 0.4), value: showSavedBanner)
     }
 
-    // MARK: - Helpers
+    // MARK: - Fields
 
-    @ViewBuilder
-    private func formSection(title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 6)
-
-            VStack(spacing: 0) {
-                content()
+    private func nameField(_ label: LocalizedStringKey, prompt: LocalizedStringKey,
+                           text: Binding<String>, error: Binding<String?>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(label, text: text, prompt: Text(prompt))
+                .homeFont(16)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 12))
+                .onChange(of: text.wrappedValue) { _ in error.wrappedValue = nil }
+            if let message = error.wrappedValue {
+                Text(message).font(.caption).foregroundStyle(.red)
             }
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.systemBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(Color.primary.opacity(0.06), lineWidth: 1)
-            )
         }
     }
 
-    @ViewBuilder
-    private func formRow(icon: String, label: String, @ViewBuilder trailing: () -> some View) -> some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color(hex: "6B63D8").opacity(0.10))
-                    .frame(width: 32, height: 32)
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color(hex: "6B63D8"))
-            }
-            Text(label)
-                .font(.body)
-                .foregroundStyle(.primary)
-            Spacer()
-            trailing()
+    private func timeRow(_ label: LocalizedStringKey, art: SettingsArt, selection: Binding<Date>) -> some View {
+        fieldRow(label, icon: art.image(size: 32)) {
+            DatePicker(label, selection: selection, displayedComponents: [.hourAndMinute])
+                .labelsHidden()
+                .environment(\.locale, Locale(identifier: "en_US"))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
     }
 
-    private func genderEmoji(_ gender: String) -> String {
-        switch gender {
-        case "Girl": return "👧"
-        case "Boy":  return "👦"
-        default:     return "🙂"
+    private func formRow(_ label: LocalizedStringKey, icon: String, @ViewBuilder value: () -> some View) -> some View {
+        fieldRow(label, icon: SettingsSymbol(name: icon), value: value)
+    }
+
+    private func fieldRow(_ label: LocalizedStringKey, icon: some View, @ViewBuilder value: () -> some View) -> some View {
+        let layout = typeSize >= .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 10))
+
+        return layout {
+            HStack(spacing: 9) {
+                icon
+                Text(label)
+                    .homeFont(15, weight: .medium, relativeTo: .subheadline)
+                    .foregroundStyle(HomeColor.heading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            value()
         }
+        .frame(minHeight: 44)
+        .padding(.vertical, 9)
     }
 
     // MARK: - Load / Save
