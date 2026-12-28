@@ -86,8 +86,8 @@ struct AddRecordView: View {
                     let format = HomeDateFormat(calendar: window.calendar, locale: .current)
                     let until = window.nextSleep.map(format.time) ?? String(localized: "now")
                     Label("Awake time · \(format.time(window.start))–\(until)", systemImage: "sun.max")
-                        .homeFont(14, weight: .semibold)
-                        .foregroundStyle(HomeColor.ink)
+                        .recordingFont(14, weight: .semibold)
+                        .foregroundStyle(RecordingColor.ink)
                         .accessibilityIdentifier("recording.awakeWindow")
                 }
                 if !napOnly && draft.completionCalendar == nil && draft.backfillCalendar == nil {
@@ -128,7 +128,7 @@ struct AddRecordView: View {
                     }
                     if draft.backfillCalendar != nil {
                         if !draft.isOngoing {
-                            RecordingSwitchRow(title: "This night ended at morning wake", art: .wake,
+                            RecordingSwitchRow(title: "This night ended at morning wake", art: .morningWake,
                                                isOn: $linkMorningWake, identifier: "recording.backfill.linkWake",
                                                hint: EmptyView())
                         }
@@ -178,7 +178,7 @@ struct AddRecordView: View {
                 AddBreakView(parent: parent, existingBreaks: existingBreaks, records: records, onSave: onSave)
             }
         }
-        .tint(HomeColor.accent)
+        .tint(usesEntryCard ? HomeColor.accent : RecordingColor.accent)
     }
 
     private func preview(start: Date, end: Date) -> SleepRecordingDraft {
@@ -272,30 +272,30 @@ private struct SleepRecordingFeedback: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 16).fill(HomeColor.inset))
+                .background(RoundedRectangle(cornerRadius: 16).fill(RecordingColor.inset))
             }
             .padding(10)
-            .modifier(HomeCardSurface())
+            .background(RecordingSurface())
         }
     }
 
     private var durationLabel: some View {
         HStack(spacing: 12) {
             Image(systemName: "clock")
-                .homeFont(20, weight: .medium)
+                .recordingFont(20, weight: .medium)
                 .frame(width: 28, height: 28)
-                .background(Circle().fill(HomeColor.accent.opacity(0.06)))
+                .background(Circle().fill(RecordingColor.accent.opacity(0.06)))
                 .accessibilityHidden(true)
             Text(draft.isOngoing ? "Elapsed so far" : (kind == .nightSleep ? "Sleep duration" : "Nap duration"))
-                .homeFont(14)
+                .recordingFont(14)
         }
-        .foregroundStyle(HomeColor.accent)
+        .foregroundStyle(RecordingColor.accent)
     }
 
     private func value(_ minutes: Int) -> some View {
         Text(RecordingFormat.duration(minutes))
-            .homeFont(22, weight: .semibold)
-            .foregroundStyle(HomeColor.accent)
+            .recordingFont(22, weight: .semibold, rounded: true)
+            .foregroundStyle(RecordingColor.accent)
             .monospacedDigit()
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("recording.duration")
@@ -318,7 +318,7 @@ private struct EditSleepBreakCard: View {
         VStack(alignment: .leading, spacing: 10) {
             Button(action: add) {
                 HStack(spacing: 10) {
-                    AppArt.wake.image(size: 39)
+                    HomeArt.morningWake.image(size: 39)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Add Awake Break").homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
                         if let savedNet {

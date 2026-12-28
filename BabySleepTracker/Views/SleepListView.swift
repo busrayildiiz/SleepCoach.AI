@@ -201,9 +201,8 @@ struct SleepListView: View {
         let text = HomeGreeting.text(name: name, at: referenceNow(clock), calendar: calendar)
         return VStack(alignment: .leading, spacing: 5) {
             Text(text)
-                .homeFont(22, weight: .bold, relativeTo: .title2)
-                .foregroundStyle(HomeColor.heading)
-                .accessibilityAddTraits(.isHeader)
+                .homeFont(16, weight: .medium, relativeTo: .headline)
+                .foregroundStyle(HomeColor.ink)
                 .accessibilityIdentifier("home.greeting")
             Text("A little more in tune, every day.")
                 .homeFont(12, relativeTo: .footnote)
@@ -640,12 +639,10 @@ private struct HomeDatePicker: View {
                     .accessibilityIdentifier("home.date.show")
             }
             .foregroundStyle(HomeColor.ink)
-            .padding(15)
-            .modifier(HomeCardSurface())
-            .padding(13)
+            .padding(16)
         }
         .accessibilityIdentifier("home.date.picker")
-        .background(HomeColor.stage.ignoresSafeArea())
+        .background(HomeColor.card.ignoresSafeArea())
         .tint(HomeColor.accent)
     }
 
@@ -662,6 +659,17 @@ private struct HomeDatePicker: View {
 }
 
 extension Color {
+    static let sleepBackground = Color("sleepBackground")
+       static let sleepInk        = Color("sleepInk")
+       static let sleepMuted      = Color("sleepMuted")
+       static let sleepPurple     = Color("sleepPurple")
+       static let sleepPurpleDeep = Color("sleepPurpleDeep")
+       static let sleepLilac      = Color("sleepLilac")
+       static let sleepCloud      = Color("sleepCloud")
+       static let sleepWarmCard   = Color("sleepWarmCard")
+       static let sleepStroke = Color("sleepStroke")
+
+
     init(hex: Int, opacity: Double = 1) {
         self.init(
             .sRGB,

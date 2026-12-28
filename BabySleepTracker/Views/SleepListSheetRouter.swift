@@ -70,7 +70,7 @@ struct SleepListSheetRouter: View {
                     Text("This sleep session is no longer available.")
                         .padding(24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(HomeColor.stage)
+                        .background(RecordingColor.background)
                         .navigationTitle("Add Awake Break")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
@@ -80,7 +80,7 @@ struct SleepListSheetRouter: View {
                             }
                         }
                 }
-                .tint(HomeColor.accent)
+                .tint(RecordingColor.accent)
             }
 
         case .dayDetail(let selected):
@@ -161,10 +161,10 @@ private struct FinishNapEditorView: View {
                     VStack(spacing: 6) {
                         Text("When did the nap end?")
                             .font(.title3.weight(.bold))
-                            .foregroundStyle(HomeColor.ink)
+                            .foregroundStyle(Color.sleepInk)
                         Text("Started \(RecordingFormat.timestamp(draft.parent.date, calendar: draft.calendar))")
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(HomeColor.muted)
+                            .foregroundStyle(Color.sleepMuted)
                             .accessibilityIdentifier("home.nap.start")
                     }
                     .multilineTextAlignment(.center)
@@ -179,23 +179,21 @@ private struct FinishNapEditorView: View {
                         .frame(maxWidth: .infinity)
                     Text(RecordingFormat.timestamp(draft.end, calendar: draft.calendar))
                         .font(.footnote.weight(.medium))
-                        .foregroundStyle(HomeColor.muted)
+                        .foregroundStyle(Color.sleepMuted)
                         .accessibilityIdentifier("home.nap.end.selection")
                     if let validation { RecordingValidation(message: validation) }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(16)
-                .modifier(HomeCardSurface())
-                .padding(13)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
             }
-            .background(HomeColor.stage.ignoresSafeArea())
-            .toolbarBackground(HomeColor.stage, for: .navigationBar)
+            .background(Color.sleepBackground)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 RecordingSaveButton(title: "Save End Time", enabled: validation == nil && !draft.isSubmitted, action: save)
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
                     .padding(.bottom, 16)
-                    .background(HomeColor.stage)
+                    .background(Color.sleepBackground)
             }
             .navigationTitle("Finish Nap")
             .navigationBarTitleDisplayMode(.inline)
@@ -215,7 +213,7 @@ private struct FinishNapEditorView: View {
         }
         .environment(\.calendar, draft.calendar)
         .environment(\.timeZone, draft.calendar.timeZone)
-        .tint(HomeColor.accent)
+        .tint(RecordingColor.accent)
         .presentationDetents(dynamicType.isAccessibilitySize ? [.large] : [.height(520), .large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(draft.requiresExplicitCancellation)
@@ -329,15 +327,20 @@ struct WakeTimeEditorView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    AppArt.wake.image(size: 64)
+                    ZStack {
+                        Circle().fill(Color.orange.opacity(0.12)).frame(width: 58, height: 58)
+                        Image(systemName: "sunrise.fill")
+                            .font(.system(size: 27, weight: .semibold))
+                            .foregroundStyle(Color.orange)
+                    }
                     VStack(spacing: 6) {
                         Text("When did your baby wake up?")
                             .font(.title3.weight(.bold))
-                            .foregroundStyle(HomeColor.ink)
+                            .foregroundStyle(Color.sleepInk)
                             .multilineTextAlignment(.center)
                         explanation
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(HomeColor.muted)
+                            .foregroundStyle(Color.sleepMuted)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
                         if let morning = correctionDraft?.context.day ?? association?.morning {
@@ -356,26 +359,25 @@ struct WakeTimeEditorView: View {
                     if isCorrection {
                         Text(RecordingFormat.timestamp(selectedTime, calendar: calendar))
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(HomeColor.muted)
+                            .foregroundStyle(Color.sleepMuted)
                             .multilineTextAlignment(.center)
                             .accessibilityIdentifier("home.wake.selection")
                         if correctionDraft?.pendingTime != nil {
                             Text("This correction has not finished. Retry the same time to complete it.")
                                 .font(.footnote)
+                                .foregroundStyle(ObservationStatusColor.caution)
                                 .multilineTextAlignment(.center)
-                                .messageSurface().padding(.horizontal, 12)
                                 .accessibilityIdentifier("home.wake.pending")
                         }
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .modifier(HomeCardSurface())
-                .padding(13)
+                .padding(.top, 24)
+                .padding(.horizontal, isCorrection ? 20 : 0)
+                .padding(.bottom, 16)
             }
             .accessibilityIdentifier("home.wake.scroll")
-            .background(HomeColor.stage.ignoresSafeArea())
-            .toolbarBackground(HomeColor.stage, for: .navigationBar)
+            .background(Color.sleepBackground)
             .navigationTitle(isCorrection ? "Edit Morning Wake" : association == nil ? "Today's Wake-up" : "Morning Wake")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -440,7 +442,7 @@ struct WakeTimeEditorView: View {
         }
         .environment(\.calendar, calendar)
         .environment(\.timeZone, calendar.timeZone)
-        .tint(HomeColor.accent)
+        .tint(Color.sleepPurpleDeep)
         .presentationDetents(dynamicType.isAccessibilitySize || isCorrection ? [.large] : [.height(390), .large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(requiresExplicitCancellation)

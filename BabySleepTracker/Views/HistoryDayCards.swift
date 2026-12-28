@@ -23,11 +23,19 @@ struct HistoryCard<Content: View>: View {
         self.content = content()
     }
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 24)
         VStack(spacing: 12) { content }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 14)
-            .modifier(HomeCardSurface(overview: hero))
+            .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 14)
+            .background {
+                ZStack {
+                    HomeColor.card
+                    if hero {
+                        RadialGradient(colors: [HomeColor.wash, .clear], center: .topTrailing, startRadius: 0, endRadius: 209)
+                        RadialGradient(colors: [HomeColor.ribbon.opacity(0.09), .clear], center: .bottomLeading,
+                                       startRadius: 0, endRadius: 290)
+                    }
+                }.clipShape(shape).shadow(color: HomeColor.shadow.opacity(0.6), radius: 9, y: 4)
+            }.overlay(shape.strokeBorder(HomeColor.line, lineWidth: 0.85).allowsHitTesting(false))
     }
 }
 
@@ -37,7 +45,7 @@ struct HistoryHeading: View {
     var body: some View {
         HStack(spacing: 6) {
             HistoryArt(art, 36)
-            Text(title.uppercased()).tracking(1).homeFont(11.5, weight: .bold, relativeTo: .caption)
+            Text(title.uppercased()).tracking(1.1).homeFont(11.5, weight: .semibold, relativeTo: .caption)
                 .foregroundStyle(HomeColor.accent).accessibilityAddTraits(.isHeader)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -78,7 +86,7 @@ struct HistoryDayCards: View {
     var body: some View {
         HistoryCard(hero: true) {
             layout {
-                HistoryHeading(art: AppArt.overview.rawValue, title: "Sleep overview")
+                HistoryHeading(art: "HomeSleepOverviewSummary", title: "Sleep overview")
                 Button { action(.details) } label: {
                     HStack(spacing: 6) { Text(date); arrow }.homeFont(13, weight: .semibold)
                         .foregroundStyle(HomeColor.muted).frame(minHeight: 44)
@@ -88,7 +96,7 @@ struct HistoryDayCards: View {
                 Text(day.status.explanation).fixedSize(horizontal: false, vertical: true)
             } else {
                 if day.status == .overnight, let night = day.overnight {
-                    HistoryArt(AppArt.night.rawValue, 54)
+                    HistoryArt("TodaySleepNightActive", 54)
                     if let minutes = night.minutes {
                         HistoryAmount(minutes: minutes)
                         Text("Sleep since midnight").homeFont(14).foregroundStyle(HomeColor.muted)
@@ -101,8 +109,8 @@ struct HistoryDayCards: View {
                 if empty {
                     Text("Add any sleep you remember for \(shortDate).")
                         .homeFont(13, weight: .semibold).foregroundStyle(HomeColor.warm)
-                        .frame(maxWidth: .infinity)
-                        .messageSurface()
+                        .frame(maxWidth: .infinity).padding(12)
+                        .background(HomeColor.breakTile, in: RoundedRectangle(cornerRadius: 14))
                 } else if day.status != .overnight {
                     metrics
                     if day.status.review || day.status == .unverified { review }
@@ -116,7 +124,7 @@ struct HistoryDayCards: View {
             }
             HistoryCard {
                 HStack {
-                    HistoryHeading(art: AppArt.plan.rawValue, title: empty ? "Add a record" : "Sleep records")
+                    HistoryHeading(art: "TodayPlanHeader", title: empty ? "Add a record" : "Sleep records")
                     if !day.sleeps.isEmpty || day.overnight != nil {
                         Button { add = true } label: {
                             Label("Add", systemImage: "plus").homeFont(13, weight: .semibold)
@@ -133,7 +141,7 @@ struct HistoryDayCards: View {
                 if let night = day.overnight {
                     let dates = HomeDateFormat(calendar: accounting.calendar, locale: locale)
                     let end = night.record.completedEnd(at: accounting.now).map { dates.time($0) } ?? "Ongoing"
-                    row(AppArt.night.rawValue, "Night sleep · continued",
+                    row("TodaySleepNightActive", "Night sleep · continued",
                         dates.time(day.id) + " – " + end,
                         night.minutes.map(TimeFormat.minutes) ?? "Review",
                         "overnight") { action(.showDay(night.record.date)) }
@@ -201,11 +209,11 @@ struct HistoryDayCards: View {
                 if option != day.recordOptions.first { Divider().padding(.leading, 45) }
                 switch option {
                 case .wake:
-                    recordRow(option, AppArt.wake.rawValue, "Morning wake", "When did the day start?")
+                    recordRow(option, "TodayPlanWakeTime", "Morning wake", "When did the day start?")
                 case .nap:
-                    recordRow(option, AppArt.nap.rawValue, "Nap", "Add a daytime sleep")
+                    recordRow(option, "TodaySleepNapActive", "Nap", "Add a daytime sleep")
                 case .night:
-                    recordRow(option, AppArt.night.rawValue, "Night sleep", "Add bedtime and wake time")
+                    recordRow(option, "TodaySleepNightActive", "Night sleep", "Add bedtime and wake time")
                 }
             }
         }
@@ -295,7 +303,7 @@ struct HistoryDayCards: View {
                 }
                 Spacer()
                 arrow
-            }.messageSurface()
+            }.padding(12).background(HomeColor.breakTile, in: RoundedRectangle(cornerRadius: 17))
         }.accessibilityIdentifier("history.overview.review")
     }
 
@@ -313,7 +321,7 @@ struct HistoryDayCards: View {
         let index = (day.naps.firstIndex { $0.id == sleep.id } ?? 0) + 1
         let minutes = day.active?.id == sleep.id ? day.activeNapMinutes : accounting.completedMinutes(sleepIDs: [sleep.id])
         let amount = minutes.map(TimeFormat.minutes)
-        return row(nap ? AppArt.nap.rawValue : AppArt.night.rawValue, nap ? "Nap \(index)" : "Night sleep",
+        return row(nap ? "TodaySleepNapActive" : "TodaySleepNightActive", nap ? "Nap \(index)" : "Night sleep",
                    interval(sleep), amount ?? (day.active?.id == sleep.id ? "Ongoing" : "Review"),
                    sleep.id.uuidString) { action(.edit(sleep)) }
     }

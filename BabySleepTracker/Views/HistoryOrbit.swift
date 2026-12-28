@@ -131,10 +131,14 @@ struct SleepOrbit<Markers: View, Summary: View, Endpoint: View>: View {
     @ViewBuilder let summary: () -> Summary
     @ViewBuilder let endpoint: (Bool) -> Endpoint
 
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
     @ScaledMetric(relativeTo: .caption) private var labelWidth: CGFloat = 58
 
-    private var gradient: [Color] { [HomeColor.ribbon, HomeColor.primary] }
+    private var gradient: [Color] {
+        scheme == .dark ? [Color(red: 0.694, green: 0.545, blue: 0.878), Color(red: 0.867, green: 0.757, blue: 0.98)] :
+            [Color(red: 0.749, green: 0.612, blue: 0.933), Color(red: 0.569, green: 0.392, blue: 0.788)]
+    }
 
     var body: some View {
         let stacked = type >= .xxLarge
@@ -154,7 +158,8 @@ struct SleepOrbit<Markers: View, Summary: View, Endpoint: View>: View {
     private func orbit(_ geometry: SleepOrbitGeometry) -> some View {
         ZStack(alignment: .topLeading) {
             Canvas { context, _ in
-                let track = HomeColor.track
+                let track = scheme == .dark ? Color(red: 0.345, green: 0.29, blue: 0.388) :
+                    Color(red: 0.894, green: 0.843, blue: 0.925)
                 context.stroke(geometry.curve(0.045, 0.955), with: .color(track),
                                style: StrokeStyle(lineWidth: 2.5, lineCap: .round,
                                                   dash: dashed ? [3, 5] : []))
@@ -205,7 +210,7 @@ struct SleepOrbitEndpoint: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            HistoryArt(sun ? AppArt.wake.rawValue : AppArt.night.rawValue, 52)
+            HistoryArt(sun ? "TodayPlanWakeTime" : "TodayPlanBedtime", 52)
                 .opacity(time == nil ? 0.49 : estimated ? 0.72 : 1)
                 .overlay(alignment: .bottomTrailing) {
                     if verified {

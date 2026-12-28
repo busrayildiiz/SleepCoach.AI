@@ -76,14 +76,14 @@ struct HistoryReviewList: View {
         if !items.isEmpty {
             HistoryCard {
                 HStack {
-                    HistoryHeading(art: AppArt.plan.rawValue, title: week ? "Excluded days" : "To review")
+                    HistoryHeading(art: "TodayPlanHeader", title: week ? "Excluded days" : "To review")
                     if !week { Text(items.count == 1 ? "1 day" : "\(items.count) days").homeFont(13, weight: .semibold) }
                 }
                 ForEach(items) { item in
                     if item.id != items.first?.id { Divider().padding(.leading, 44) }
                     Button { select(item.id) } label: {
                         HStack(spacing: 10) {
-                            HistoryArt(item.status == .empty ? AppArt.overview.rawValue :
+                            HistoryArt(item.status == .empty ? "HomeSleepOverview" :
                                         (item.status == .wake ? "TodaySleepMorningUnconfirmed" : "TodaySleepLikelyNext"), 36)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.id, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
@@ -120,7 +120,7 @@ struct HistoryMonthCard: View {
         let layout = type >= .xLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 0))
         HistoryCard(hero: true) {
             layout {
-                HistoryHeading(art: AppArt.overview.rawValue, title: date.formatted(.dateTime.month(.wide).year()))
+                HistoryHeading(art: "HomeSleepOverview", title: date.formatted(.dateTime.month(.wide).year()))
                 HStack(spacing: 0) {
                     PeriodNavigation(next: !cal.isDate(date, equalTo: period.today, toGranularity: .month), move: navigate)
                     Button { select(period.today) } label: {
@@ -170,7 +170,7 @@ struct HistoryWeekCard: View {
     @Environment(\.locale) private var locale
     private var week: HistoryWeek { .init(samples: days.compactMap(\.sample), calendar: calendar) }
     private var step: Int { max(5, Int(ceil(Double(week.samples.map(\.total).max() ?? 0) / 180))) }
-    private var amber: Color { HomeColor.amber }
+    private var amber: Color { Color(red: 0.91, green: 0.72, blue: 0.45) }
     private var layout: AnyLayout {
         type >= .xxLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 8))
     }
@@ -178,7 +178,7 @@ struct HistoryWeekCard: View {
     var body: some View {
         HistoryCard(hero: true) {
             layout {
-                HistoryHeading(art: AppArt.overview.rawValue, title: "Weekly average")
+                HistoryHeading(art: "HomeSleepOverviewSummary", title: "Weekly average")
                 Button(action: pick) {
                     HStack {
                         Text((days.first?.id ?? end)..<end, format: .interval.month(.abbreviated).day())
@@ -198,7 +198,7 @@ struct HistoryWeekCard: View {
                     Text("Missing records can affect the average.").homeFont(12).foregroundStyle(HomeColor.muted)
                 }
                 Spacer()
-                if !type.isAccessibilitySize { HistoryArt(AppArt.night.rawValue, 80) }
+                if !type.isAccessibilitySize { HistoryArt("TodayPlanBedtime", 80) }
             }
             ViewThatFits(in: .horizontal) {
                 chart.frame(minWidth: 342)
@@ -211,9 +211,9 @@ struct HistoryWeekCard: View {
             }
             Divider()
             layout {
-                metric(AppArt.wake.rawValue, "Avg. wake", clock(week.clock(\.wake)))
-                metric(AppArt.nap.rawValue, "Avg. nap total", week.average(\.naps).map(TimeFormat.minutes))
-                metric(AppArt.night.rawValue, "Avg. bedtime", clock(week.clock(\.bedtime)))
+                metric("TodayPlanWakeTime", "Avg. wake", clock(week.clock(\.wake)))
+                metric("TodaySleepZzzCloud", "Avg. nap total", week.average(\.naps).map(TimeFormat.minutes))
+                metric("TodayPlanBedtime", "Avg. bedtime", clock(week.clock(\.bedtime)))
             }
             PeriodNavigation(next: end < today, move: navigate)
         }

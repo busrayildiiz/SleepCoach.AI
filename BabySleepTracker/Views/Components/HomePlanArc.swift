@@ -86,7 +86,7 @@ struct HomePlanArc: View {
         return ZStack(alignment: .topLeading) {
             if selected && upper > lower {
                 let highlight = geometry.curve(lower, upper)
-                let amber = HomeColor.amber
+                let amber = Color(red: 0.94, green: 0.66, blue: 0.25)
                 highlight.stroke(amber.opacity(0.19), style: StrokeStyle(lineWidth: 15, lineCap: .round))
                     .allowsHitTesting(false)
                 highlight.stroke(amber, style: StrokeStyle(lineWidth: 7, lineCap: .round))
@@ -262,7 +262,7 @@ struct HomePlanArc: View {
         return Button { openEndpoint(event) } label: {
             HStack(spacing: 9) {
                 switch event.kind {
-                case .wake, .night: HistoryArt(event.kind == .wake ? AppArt.wake.rawValue : AppArt.night.rawValue, 44)
+                case .wake, .night: HistoryArt(event.kind == .wake ? "TodayPlanWakeTime" : "TodayPlanBedtime", 44)
                 case .nap:
                     if event.state == .expected { forecastSymbol(selected: selected).frame(width: 44) }
                     else {

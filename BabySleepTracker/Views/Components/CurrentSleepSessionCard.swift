@@ -121,6 +121,25 @@ struct HomeWakeCardState {
     }
 }
 
+private enum HomeCardColor {
+    // Exact AI Coach accents; adaptive system surfaces/ink preserve dark mode.
+    static let purple = Color(red: 0.55, green: 0.45, blue: 0.96)
+    static let deep = Color(red: 0.45, green: 0.35, blue: 0.92)
+    static let sun = Color(red: 1.0, green: 0.68, blue: 0.12)
+}
+
+private struct HomeSessionCardSurface: ViewModifier {
+    var warm = false
+    func body(content: Content) -> some View {
+        let accent = warm ? HomeCardColor.sun : HomeCardColor.purple
+        content
+            .background(Color(.secondarySystemGroupedBackground))
+            .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(accent.opacity(0.14), lineWidth: 1) }
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: HomeCardColor.deep.opacity(0.07), radius: 9, x: 0, y: 4)
+    }
+}
+
 struct CurrentSleepSessionCard<Artwork: View>: View {
     let presentation: HomeSleepCardPresentation
     let now: Date
@@ -141,11 +160,11 @@ struct CurrentSleepSessionCard<Artwork: View>: View {
                 }
             }
             if presentation.start != nil {
-                Divider().overlay(HomeColor.accent.opacity(0.12))
+                Divider().overlay(HomeCardColor.purple.opacity(0.12))
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Label("Expected wake", systemImage: "sunrise.fill")
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(HomeColor.muted)
+                        .foregroundStyle(Color(.secondaryLabel))
                     Spacer(minLength: 0)
                     Text(presentation.expectedWake.map { presentation.time($0, relativeTo: now, calendar: .current) } ?? "Not estimated")
                         .font(.system(.subheadline, design: .rounded, weight: .bold))
@@ -157,27 +176,28 @@ struct CurrentSleepSessionCard<Artwork: View>: View {
                     Label("Add Awake Break", systemImage: "plus").font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .foregroundStyle(HomeColor.accent)
+                .foregroundStyle(HomeCardColor.deep)
                 .accessibilityIdentifier("sleep.current.addBreak")
             }
         }
         .padding(14)
-        .modifier(HomeCardSurface())
+        .background(LinearGradient(colors: [HomeCardColor.purple.opacity(0.025), HomeCardColor.purple.opacity(0.065)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        .modifier(HomeSessionCardSurface())
     }
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Circle().fill(HomeColor.accent).frame(width: 6, height: 6)
+                Circle().fill(HomeCardColor.purple).frame(width: 6, height: 6)
                 Text(presentation.section).font(.system(.caption2, design: .rounded, weight: .bold)).tracking(0.7)
-            }.foregroundStyle(HomeColor.accent)
+            }.foregroundStyle(HomeCardColor.deep)
             HStack(spacing: 10) {
                 artwork().frame(width: 40, height: 40).accessibilityHidden(true)
                 Text(presentation.title).font(.system(.title3, design: .rounded, weight: .bold))
-                    .foregroundStyle(HomeColor.heading).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Color(.label)).fixedSize(horizontal: false, vertical: true)
             }
             Label(presentation.detail(now: now, calendar: .current), systemImage: "clock")
-                .font(.caption).foregroundStyle(HomeColor.muted)
+                .font(.caption).foregroundStyle(Color(.secondaryLabel))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .ignore)
@@ -187,16 +207,16 @@ struct CurrentSleepSessionCard<Artwork: View>: View {
 
     private var ring: some View {
         ZStack {
-            Circle().stroke(HomeColor.accent.opacity(0.17), lineWidth: 6)
+            Circle().stroke(HomeCardColor.purple.opacity(0.17), lineWidth: 6)
             if let progress = presentation.progress {
                 Circle().trim(from: 0, to: progress)
-                    .stroke(HomeColor.accent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .stroke(HomeCardColor.purple, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
             VStack(spacing: 2) {
-                Image(systemName: "sparkles").font(.caption).foregroundStyle(HomeColor.accent)
+                Image(systemName: "sparkles").font(.caption).foregroundStyle(HomeCardColor.purple)
                 Text(presentation.duration).font(.system(.subheadline, design: .rounded, weight: .bold)).monospacedDigit()
-                Text(presentation.durationLabel).font(.caption2).foregroundStyle(HomeColor.muted)
+                Text(presentation.durationLabel).font(.caption2).foregroundStyle(Color(.secondaryLabel))
             }.padding(5)
         }
         .frame(width: ringSize, height: ringSize)
@@ -221,23 +241,24 @@ struct HomeWakeTimeCard: View {
         .accessibilityLabel("Add Wake Time. Record when your baby wakes up.")
         .accessibilityHint("Opens today's wake-time editor")
         .accessibilityIdentifier("home.wake.add")
-        .modifier(HomeCardSurface())
+        .background(LinearGradient(colors: [HomeCardColor.sun.opacity(0.025), HomeCardColor.sun.opacity(0.11)], startPoint: .top, endPoint: .bottom))
+        .modifier(HomeSessionCardSurface(warm: true))
     }
     private var content: some View {
         HStack(spacing: 12) {
-            AppArt.wake.image(size: 38)
-            Rectangle().fill(HomeColor.warm.opacity(0.3)).frame(width: 1, height: 32).accessibilityHidden(true)
+            Image(systemName: "sunrise.fill").font(.system(size: 30)).foregroundStyle(HomeCardColor.sun).accessibilityHidden(true)
+            Rectangle().fill(HomeCardColor.sun.opacity(0.3)).frame(width: 1, height: 32).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Add Wake Time").font(.system(.subheadline, design: .rounded, weight: .bold)).foregroundStyle(HomeColor.heading)
-                Text("Record when your baby wakes up.").font(.caption).foregroundStyle(HomeColor.muted)
+                Text("Add Wake Time").font(.system(.subheadline, design: .rounded, weight: .bold)).foregroundStyle(Color(.label))
+                Text("Record when your baby wakes up.").font(.caption).foregroundStyle(Color(.secondaryLabel))
             }.fixedSize(horizontal: false, vertical: true)
         }
     }
     private var addLabel: some View {
         Label("Add", systemImage: "plus").font(.system(.subheadline, design: .rounded, weight: .semibold))
-            .foregroundStyle(HomeColor.warm).padding(.horizontal, 14).frame(minHeight: 44)
-            .background(HomeColor.card, in: Capsule())
-            .overlay(Capsule().stroke(HomeColor.warm.opacity(0.2), lineWidth: 1))
+            .foregroundStyle(HomeCardColor.sun).padding(.horizontal, 14).frame(minHeight: 44)
+            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+            .overlay(Capsule().stroke(HomeCardColor.sun.opacity(0.2), lineWidth: 1))
     }
 }
 

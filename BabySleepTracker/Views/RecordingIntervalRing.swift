@@ -180,7 +180,7 @@ struct AwakeBreakSummary: View {
                 // Draw the wake illustration once, above all segments, even for a very short break.
                 if let selected = result.segments.first(where: { $0.kind == .proposedAwake }) {
                     let x = width * CGFloat((selected.startFraction + selected.endFraction) / 2)
-                    AppArt.wake.image(size: 34)
+                    HomeArt.morningWake.image(size: 34)
                         .shadow(color: CoachColor.sun.opacity(0.24), radius: 5, y: 2)
                         .position(x: x, y: center - 19)
                 }
@@ -203,7 +203,9 @@ struct AwakeBreakSummary: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .messageSurface(padding: 15)
+        .padding(16)
+        .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 21))
+        .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(HomeColor.coachLine) }
         .accessibilityElement(children: .combine)
     }
 }

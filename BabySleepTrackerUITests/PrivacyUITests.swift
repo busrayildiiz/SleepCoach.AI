@@ -46,13 +46,9 @@ final class PrivacyUITests: XCTestCase {
 
     /// Check the rendered surface, not just the preference used by the fixture.
     private func captureCheckIn(_ name: String, app: XCUIApplication, dark: Bool) throws {
-        try captureSurface("daily-check-in-" + (dark ? "dark-" : "light-") + name, app: app, dark: dark)
-    }
-
-    private func captureSurface(_ name: String, app: XCUIApplication, dark: Bool) throws {
         let shot = app.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
-        attachment.name = name
+        attachment.name = "daily-check-in-" + (dark ? "dark-" : "light-") + name
         attachment.lifetime = .keepAlways
         add(attachment)
 
@@ -311,114 +307,6 @@ final class PrivacyUITests: XCTestCase {
         if !addSleep.waitForExistence(timeout: 5) {
             fail("Expected Add Sleep to return after canceling Add Nap.")
         }
-    }
-
-    func testSharedAppearanceAcrossTabsAndProfileSheet() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
-        app.launchEnvironment["TODAY_PLAN_UI_TESTS"] = "1"
-        app.launchEnvironment["TODAY_PLAN_SCENARIO"] = "approved-awake"
-        for dark in [false, true] {
-            app.launchEnvironment["TODAY_PLAN_DARK"] = dark ? "1" : "0"
-            app.launch()
-            let name = dark ? "refresh-dark-" : "refresh-light-"
-            for (tab, id) in [("Home", "home.scroll"), ("History", "history.root"),
-                              ("AI Coach", "coach.scroll"), ("Settings", "settings.scroll")] {
-                let button = app.buttons[tab]
-                XCTAssertTrue(button.waitForExistence(timeout: 10))
-                button.tap()
-                let screen = app.scrollViews[id]
-                XCTAssertTrue(screen.waitForExistence(timeout: 5))
-                XCTAssertTrue(screen.isHittable)
-                try captureSurface(name + id, app: app, dark: dark)
-            }
-            let settings = TestScrollViewport(app: app, scroll: app.scrollViews["settings.scroll"])
-            settings.tap(app.buttons["settings.editProfile"])
-            let editor = app.navigationBars["Edit Profile"]
-            XCTAssertTrue(editor.waitForExistence(timeout: 5))
-            try captureSurface(name + "profile", app: app, dark: dark)
-            editor.buttons["Cancel"].tap()
-            XCTAssertTrue(app.buttons["settings.editProfile"].waitForExistence(timeout: 5))
-            app.terminate()
-        }
-    }
-
-    func testSettingsPreferencesSurviveRelaunchAndProfileRemainsReachable() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
-        app.launchEnvironment["TODAY_PLAN_UI_TESTS"] = "1"
-        app.launchEnvironment["TODAY_PLAN_SCENARIO"] = "approved-awake"
-        app.launch()
-
-        let settings = app.buttons["Settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.tap()
-        let scroll = app.scrollViews["settings.scroll"]
-        let viewport = TestScrollViewport(app: app, scroll: scroll)
-        let reminders = app.switches["settings.napReminders"]
-        let suggestions = app.switches["settings.smartSuggestions"]
-        viewport.reveal(reminders)
-        XCTAssertEqual(reminders.value as? String, "1")
-        XCTAssertTrue(setVisibleSwitch(reminders, to: false, in: scroll.frame))
-        viewport.reveal(suggestions)
-        XCTAssertEqual(suggestions.value as? String, "1")
-
-        // Reuse the same isolated profile, now with large text and the dark appearance.
-        app.terminate()
-        app.launchEnvironment["TODAY_PLAN_RESET"] = "0"
-        app.launchArguments += ["-appAppearance", "dark",
-                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.tap()
-        viewport.tap(app.buttons["settings.editProfile"])
-        let editor = app.navigationBars["Edit Profile"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        XCTAssertTrue(editor.buttons["Save"].isEnabled)
-        editor.buttons["Cancel"].tap()
-        XCTAssertTrue(app.buttons["settings.editProfile"].waitForExistence(timeout: 5))
-        viewport.reveal(reminders)
-        XCTAssertEqual(reminders.value as? String, "0")
-        viewport.reveal(suggestions)
-        XCTAssertEqual(suggestions.value as? String, "1")
-    }
-
-    func testCloudReviewRequiresATapAndSeparatesLinkedBreaks() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
-        app.launchEnvironment["RECORDING_REFERENCE_SCREENSHOTS"] = "1"
-        app.launch()
-        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
-        app.buttons["Settings"].tap()
-
-        let settings = TestScrollViewport(app: app, scroll: app.scrollViews["settings.scroll"])
-        settings.tap(app.buttons["settings.cloud"])
-        let navigation = app.navigationBars["Cloud & Family"]
-        XCTAssertTrue(navigation.waitForExistence(timeout: 5))
-        let cloud = TestScrollViewport(app: app, scroll: app.scrollViews["cloud.scroll"], navigation: navigation)
-        let review = app.buttons["cloud.review"]
-        let elements = app.descendants(matching: .any)
-        XCTAssertTrue(review.waitForExistence(timeout: 5))
-        XCTAssertFalse(elements["cloud.sessions"].firstMatch.exists)
-        cloud.tap(review)
-        for (key, count) in [("sessions", "1"), ("breaks", "1"), ("wakes", "0")] {
-            let row = elements["cloud." + key].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5))
-            XCTAssertEqual(row.value as? String, count)
-        }
-        XCTAssertEqual(review.label, "Refresh counts")
-        cloud.tap(review)
-        XCTAssertEqual(elements["cloud.breaks"].firstMatch.value as? String, "1")
-        XCTAssertFalse(elements["cloud.reviewFailure"].firstMatch.exists)
-        app.buttons["cloud.done"].tap()
-        XCTAssertTrue(navigation.waitForNonExistence(timeout: 5))
-        settings.tap(app.buttons["settings.cloud"])
-        XCTAssertTrue(review.waitForExistence(timeout: 5))
-        XCTAssertEqual(review.label, "Review local records")
-        XCTAssertFalse(elements["cloud.sessions"].firstMatch.exists)
     }
 
     func testDataHandlingExplanationIsReachableFromSettings() {

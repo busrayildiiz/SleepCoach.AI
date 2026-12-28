@@ -58,7 +58,8 @@ private struct HomeCoachSheet: View {
     }
 
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: HomeCoachSheetMetrics.spacing) {
+        let shape = RoundedRectangle(cornerRadius: 20)
+        return VStack(alignment: .leading, spacing: HomeCoachSheetMetrics.spacing) {
             header.fixedSize(horizontal: false, vertical: true).coachSheetHeight(.header)
             content()
             Button("Done") { dismiss() }
@@ -69,13 +70,14 @@ private struct HomeCoachSheet: View {
         }
         .foregroundStyle(HomeColor.ink)
         .padding(HomeCoachSheetMetrics.cardPadding)
-        .modifier(HomeCardSurface())
+        .background(HomeColor.card, in: shape)
+        .overlay { shape.strokeBorder(HomeColor.line).allowsHitTesting(false) }
     }
 
-    private var art: AppArt {
+    private var art: HomeArt {
         switch destination.request.event?.kind {
-        case .wake: return .wake
-        case .night: return .night
+        case .wake: return .morningWake
+        case .night: return .bedtime
         case .nap: return .nap
         case nil: return .coach
         }
@@ -280,8 +282,10 @@ private struct HomeCoachSheet: View {
 
     private func nextStepPanel(_ text: String) -> some View {
         paragraph("Your next step", text)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .messageSurface(padding: 14)
+            .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("home.coach.nextStep")
     }
@@ -447,7 +451,7 @@ private struct HomePlanUpdatePanel: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 26)
         ViewThatFits(in: .vertical) {
             content.fixedSize(horizontal: false, vertical: true)
             ScrollView { content }
@@ -510,7 +514,7 @@ private struct HomePlanUpdatePanel: View {
         if dynamicType.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    AppArt.coach.image(size: 38)
+                    HomeArt.coach.image(size: 38)
                     Spacer(minLength: 0)
                     if update.result == nil { close }
                 }
@@ -518,7 +522,7 @@ private struct HomePlanUpdatePanel: View {
             }
         } else {
             HStack(alignment: .top, spacing: 12) {
-                AppArt.coach.image(size: 38)
+                HomeArt.coach.image(size: 38)
                 heading.frame(maxWidth: .infinity, alignment: .leading)
                 if update.result == nil { close }
             }
@@ -624,10 +628,10 @@ private struct HomePlanUpdatePanel: View {
         return HStack(alignment: .top, spacing: 10) {
             if featured {
                 switch change.field {
-                case .morningWake, .followingWake: AppArt.wake.image(size: 38)
-                case .nightStart, .nightEnd: AppArt.night.image(size: 38)
-                case .napStart, .napEnd: AppArt.nap.image(size: 38)
-                default: AppArt.overview.image(size: 38)
+                case .morningWake, .followingWake: HomeArt.morningWake.image(size: 38)
+                case .nightStart, .nightEnd: HomeArt.bedtime.image(size: 38)
+                case .napStart, .napEnd: HomeArt.nap.image(size: 38)
+                default: HomeArt.overview.image(size: 38)
                 }
             } else {
                 Image(systemName: change.field.symbol)
@@ -680,8 +684,10 @@ private struct HomePlanUpdatePanel: View {
                 Text(detail).homeFont(12, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
             }
         }
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .messageSurface()
+        .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
         .accessibilityElement(children: .combine)
     }
 

@@ -418,12 +418,8 @@ struct KeychainVaultKey: PrivateVaultKeys {
 /// A local inventory, never a transport payload or a grant to upload.
 struct CloudMigrationPreview: Equatable {
     let profileID: UUID
-    /// All rows in sleepRecords, including the breaks linked to a nap or night.
     let sleepRecordCount: Int
-    let awakeBreakCount: Int
     let morningWakeCount: Int
-
-    var sleepSessionCount: Int { sleepRecordCount - awakeBreakCount }
 
     enum Request {
         case disabled
@@ -453,19 +449,18 @@ extension SecureDataStore {
             throw CloudMigrationPreview.Failure.pendingObservation
         }
 
-        func validatedRecords<Record: Decodable & Identifiable>(_ type: Record.Type, key: String) throws -> [Record] {
-            guard let raw = object(forKey: key) else { return [] }
+        func count<Record: Decodable & Identifiable>(_ type: Record.Type, key: String) throws -> Int {
+            guard let raw = object(forKey: key) else { return 0 }
             guard let data = raw as? Data,
                   let records = try? JSONDecoder().decode([Record].self, from: data),
                   Set(records.map(\.id)).count == records.count else {
                 throw SecureStorageFailure.corruptData
             }
-            return records
+            return records.count
         }
 
-        let sleeps = try validatedRecords(SleepRecord.self, key: "sleepRecords")
-        let breaks = sleeps.lazy.filter { $0.kind == .break }.count
-        let wakes = try validatedRecords(DailyWakeRecord.self, key: "dailyWakeRecords_v1").count
+        let sleeps = try count(SleepRecord.self, key: "sleepRecords")
+        let wakes = try count(DailyWakeRecord.self, key: "dailyWakeRecords_v1")
         let id: UUID
         if let existing = object(forKey: Self.babyProfileIDKey) {
             guard let string = existing as? String, let stored = UUID(uuidString: string) else {
@@ -477,7 +472,6 @@ extension SecureDataStore {
             try write([Self.babyProfileIDKey: id.uuidString], ifGeneration: expected)
         }
         guard isAvailable, generation == expected else { throw SecureStorageFailure.staleOperation }
-        return CloudMigrationPreview(profileID: id, sleepRecordCount: sleeps.count,
-                                     awakeBreakCount: breaks, morningWakeCount: wakes)
+        return CloudMigrationPreview(profileID: id, sleepRecordCount: sleeps, morningWakeCount: wakes)
     }
 }

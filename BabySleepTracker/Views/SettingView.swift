@@ -12,21 +12,20 @@ import PhotosUI
 @MainActor
 struct SettingsView: View {
     @Environment(\.isTabActive) private var isTabActive
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.dynamicTypeSize) private var type
 
     #if DEBUG
     @State private var familyDemo = FamilyDemo()
     @State private var showFamilyDemo = false
     #endif
     @State private var records: [SleepRecord] = []
-    @AppStorage("napReminders") private var napRemindersOn = true
-    @AppStorage("smartSuggestions") private var smartSuggestionsOn = true
+    // Session-only preview controls. No notification scheduling is connected.
+    @State private var napRemindersOn = true
+    @State private var smartSuggestionsOn = true
     @State private var selectedPhoto: PhotosPickerItem? = nil
     @State private var avatarImage: UIImage? = nil
-    @State private var showAppearanceSheet = false
     @State private var showProfileEdit = false
     @State private var showDataHandling = false
-    @State private var showCloudSettings = false
     @State private var showDeleteConfirmation = false
     @State private var showCloudAIConsent = false
     @State private var cloudAIEnabled = CloudAIPrivacy.shared.hasConsent
@@ -85,44 +84,22 @@ struct SettingsView: View {
         return Int(Double(recent - previous) / Double(previous) * 100)
     }
 
-    private var appearanceLabel: String {
-        switch appAppearance {
-        case "light": return "Light"
-        case "dark":  return "Dark"
-        default:      return "System"
-        }
-    }
-
     // MARK: - Body
 
     var body: some View {
-        let accounting = SleepAccounting(records: records, now: Date(), calendar: .current)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                AppPageTitle("Settings")
-                    .padding(.horizontal, 6)
-                profileCard
-                sleepInsightCard(change: weekVsLastWeek(accounting))
-                atAGlanceCard(averageNap: avgDailyNap(accounting), frequency: recordingFrequency(accounting))
-                napRemindersSection
-                babyProfileSection
-                cloudSection
-                preferencesAndQuickActions
-                privacySection
-                supportSection
+        ScrollView(showsIndicators: false) {
+            if isTabActive {
+                settingsContent
             }
-            .padding(.horizontal, 13)
-            .padding(.top, 18)
-            .padding(.bottom, 32)
-            .accessibilityElement(children: .contain)
-            .accessibilityHidden(!isTabActive)
         }
         .accessibilityIdentifier("settings.scroll")
+        .accessibilityHidden(!isTabActive)
         .background(HomeColor.stage.ignoresSafeArea())
         .foregroundStyle(HomeColor.ink)
-        .fontDesign(.rounded)
-        .tint(HomeColor.accent)
-        .onAppear { loadRecords() }
+        .buttonStyle(.plain)
+        .tint(HomeColor.primary)
+        .onAppear { if isTabActive { loadRecords() } }
+        .onChange(of: isTabActive) { if $0 { loadRecords() } }
         .onReceive(NotificationCenter.default.publisher(for: .sleepRecordsDidChange)
             .receive(on: RunLoop.main)) { _ in
             loadRecords()
@@ -132,21 +109,12 @@ struct SettingsView: View {
             loadRecords()
         }
         .onDisappear { avatarImportTask?.cancel() }
-        .confirmationDialog("Appearance", isPresented: $showAppearanceSheet, titleVisibility: .visible) {
-            Button("System") { appAppearance = "system" }
-            Button("Light")  { appAppearance = "light" }
-            Button("Dark")   { appAppearance = "dark" }
-            Button("Cancel", role: .cancel) { }
-        }
-        .sheet(isPresented: $showProfileEdit) {
-            ProfileEditSheet(avatarImage: avatarImage)
-        }
-        .sheet(isPresented: $showCloudSettings) {
-            CloudSettingsView()
-        }
         #if DEBUG
         .sheet(isPresented: $showFamilyDemo) { FamilyDemoView(demo: $familyDemo) }
         #endif
+        .sheet(isPresented: $showProfileEdit) {
+            ProfileEditSheet()
+        }
         .sheet(isPresented: $showDataHandling) {
             DataHandlingSheet()
         }
@@ -176,208 +144,354 @@ struct SettingsView: View {
         .privacySensitive()
     }
 
-    // MARK: - Profile and sleep summary
+    private var settingsContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Settings")
+                    .homeFont(28, weight: .bold)
+                    .foregroundStyle(HomeColor.heading)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                HomeArt.plan.image(size: 44)
+            }
+            .padding(.horizontal, 6)
+            profileCard
+            appearanceCard
+            remindersCard
+            privacySection
+            summaryCard(SleepAccounting(records: records, now: Date(), calendar: .current))
+            footer
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 16)
+        .multilineTextAlignment(.leading)
+    }
+
+    // MARK: - Profile and usual routine
 
     private var profileCard: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-            : AnyLayout(HStackLayout(spacing: 14))
+        let routine = SleepRoutine.load(defaults: SecureDataStore.shared)
+        let photo = avatar
+        let age = babyAgeText
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                                              : AnyLayout(HStackLayout(spacing: 14))
+        return HistoryCard(hero: true) {
+            layout {
+                PhotosPicker(selection: $selectedPhoto, matching: .images, photoLibrary: .shared()) {
+                    photo
+                }
+                .accessibilityLabel("Change profile photo")
+                .accessibilityIdentifier("settings.photo")
+                .onChange(of: selectedPhoto) { importAvatar($0) }
 
-        let photo = avatarImage
-        return layout {
-            PhotosPicker(selection: $selectedPhoto, matching: .images, photoLibrary: .shared()) {
-                AppAvatar(image: photo)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(HomeColor.primaryInk)
-                            .frame(width: 25, height: 25)
-                            .background(HomeColor.primary, in: Circle())
-                            .overlay { Circle().strokeBorder(HomeColor.card, lineWidth: 2) }
+                Button { showProfileEdit = true } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(babyName)
+                                .homeFont(22, weight: .bold, relativeTo: .title2)
+                                .foregroundStyle(HomeColor.heading)
+                            Text(age)
+                                .homeFont(14, relativeTo: .subheadline)
+                                .foregroundStyle(HomeColor.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "pencil")
+                            .homeFont(16, weight: .semibold)
+                            .foregroundStyle(HomeColor.accent)
+                            .frame(width: 36, height: 36)
+                            .background(HomeColor.inset, in: Circle())
+                            .accessibilityHidden(true)
                     }
+                    .frame(minHeight: 52)
                     .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Edit profile, \(babyName), \(age)")
+                .accessibilityIdentifier("settings.editProfile")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Change profile photo")
-            .accessibilityIdentifier("settings.photo")
-            .onChange(of: selectedPhoto) { importAvatar($0) }
 
             Button { showProfileEdit = true } label: {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(babyName) & You")
-                            .homeFont(19, weight: .bold, relativeTo: .headline)
-                            .foregroundStyle(HomeColor.heading)
-                        Text("Keep tracking, keep growing")
-                            .homeFont(13, relativeTo: .footnote)
-                            .foregroundStyle(HomeColor.muted)
+                let layout = stackDetails ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                                          : AnyLayout(HStackLayout(spacing: 10))
+                layout {
+                    routineTime("Usual wake", art: .morningWake, hour: routine?.wakeHour, minute: routine?.wakeMinute)
+                    if !stackDetails {
+                        HomeColor.line.frame(width: 1, height: 30)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    chevron
+                    routineTime("Usual bedtime", art: .bedtime, hour: routine?.bedHour, minute: routine?.bedMinute)
+                }
+                .padding(10)
+                .background(HomeColor.metric.opacity(0.75), in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("Edit usual times in your profile")
+            .accessibilityIdentifier("settings.routine")
+        }
+    }
+
+    private var avatar: some View {
+        ZStack {
+            Circle().fill(HomeColor.inset)
+            if let avatarImage {
+                Image(uiImage: avatarImage)
+                    .resizable().scaledToFill()
+                    .frame(width: 68, height: 68)
+                    .clipShape(Circle())
+            } else {
+                HomeArt.nap.image(size: 60)
+            }
+        }
+        .frame(width: 68, height: 68)
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(HomeColor.primaryInk)
+                .frame(width: 24, height: 24)
+                .background(HomeColor.primary, in: Circle())
+                .overlay(Circle().strokeBorder(HomeColor.card, lineWidth: 2))
+        }
+        .contentShape(Circle())
+    }
+
+    private func routineTime(_ label: LocalizedStringKey, art: HomeArt, hour: Int?, minute: Int?) -> some View {
+        HStack(spacing: 6) {
+            art.image(size: 36)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label).homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted)
+                Text(hour.map { String(format: "%02d:%02d", $0, minute ?? 0) } ?? "Not set")
+                    .homeFont(17, weight: .semibold).monospacedDigit()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Appearance
+
+    private enum Appearance: String, CaseIterable {
+        case system, light, dark
+    }
+
+    private var appearanceCard: some View {
+        HistoryCard {
+            heading("Appearance")
+            let layout = stackDetails ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                ForEach(Appearance.allCases, id: \.self) { choice in
+                    let selected = (Appearance(rawValue: appAppearance) ?? .system) == choice
+                    Button { appAppearance = choice.rawValue } label: {
+                        appearanceOption(choice, selected: selected)
+                    }
+                    .accessibilityLabel(Text(choice.rawValue.capitalized))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("settings.appearance." + choice.rawValue)
+                }
+            }
+        }
+    }
+
+    private func appearanceOption(_ choice: Appearance, selected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16)
+        let layout = stackDetails ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 4))
+        return layout {
+            ZStack {
+                if choice != .dark {
+                    HomeArt.morningWake.image(size: choice == .system ? 40 : 48)
+                        .offset(x: choice == .system ? -10 : 0, y: choice == .system ? 3 : 0)
+                }
+                if choice != .light {
+                    HomeArt.bedtime.image(size: choice == .system ? 42 : 48)
+                        .offset(x: choice == .system ? 10 : 0, y: choice == .system ? -2 : 0)
+                }
+            }
+            .frame(width: 62, height: 48)
+            Text(choice.rawValue.capitalized)
+                .homeFont(14, weight: selected ? .semibold : .medium, relativeTo: .subheadline)
+                .foregroundStyle(selected ? HomeColor.accent : HomeColor.ink)
+            if stackDetails { Spacer(minLength: 24) }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(selected ? HomeColor.inset : HomeColor.stage, in: shape)
+        .overlay(shape.strokeBorder(selected ? HomeColor.accent : HomeColor.line, lineWidth: selected ? 1.6 : 1))
+        .overlay(alignment: stackDetails ? .trailing : .topTrailing) {
+            if selected {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(HomeColor.primaryInk, HomeColor.primary)
+                    .padding(6)
+            }
+        }
+        .contentShape(shape)
+    }
+
+    // MARK: - Reminders
+
+    private var remindersCard: some View {
+        HistoryCard {
+            heading("Reminders")
+            Toggle(isOn: $napRemindersOn) {
+                rowLabel("Nap reminders", icon: "bell.fill", warm: true)
+            }
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("settings.napReminders")
+            divider
+            Toggle(isOn: $smartSuggestionsOn) {
+                rowLabel("Smart suggestions", icon: "sparkles")
+            }
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("settings.smartSuggestions")
+            note("Preview only. No notifications are sent, and these choices reset when the app restarts.")
+        }
+    }
+
+    // MARK: - Privacy
+
+    private var privacySection: some View {
+        HistoryCard {
+            heading("Privacy & data")
+            if CloudAIPrivacy.isCloudAIAvailable {
+                Toggle(isOn: Binding(
+                    get: { cloudAIEnabled },
+                    set: { allowed in
+                        if allowed { showCloudAIConsent = true }
+                        else { updateCloudAIConsent(allowed: false) }
+                    }
+                )) {
+                    rowLabel("Cloud AI coaching", icon: "sparkles")
+                }
+                .accessibilityIdentifier("settings.cloudAI")
+                note("Optional sleep summaries are shared with Google Gemini only after you allow it. You can turn this off at any time.")
+            } else {
+                rowLabel("On-device guidance", icon: "iphone")
+                note("Cloud AI coaching is off in this version. Sleep tracking and guidance work on this device.")
+            }
+            divider
+            Button { showDataHandling = true } label: {
+                HStack {
+                    rowLabel("How Your Data Is Used", icon: "checkmark.shield")
+                    Image(systemName: "chevron.right")
+                        .homeFont(12, weight: .semibold)
+                        .foregroundStyle(HomeColor.accent)
+                        .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Edit profile")
-            .accessibilityIdentifier("settings.editProfile")
-        }
-        .padding(16)
-        .modifier(HomeCardSurface())
-    }
-
-    private func sleepInsightCard(change: Int?) -> some View {
-        let message = change.map { change in
-            if change == 0 { return "Recorded sleep was the same across the last two weeks." }
-            return "Recorded sleep was \(abs(change))% \(change > 0 ? "longer" : "shorter") over the last seven days than the previous seven."
-        } ?? "Weekly comparisons need confirmed recording coverage."
-        return AppTip(title: "Sleep Insight", message: message)
-    }
-
-    private func atAGlanceCard(averageNap: (minutes: Int, days: Int)?, frequency: String) -> some View {
-        let layout = typeSize >= .xLarge
-            ? AnyLayout(VStackLayout(spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                AppArt.overview.image(size: 30)
-                Text("\(babyName) at a Glance")
-                    .homeFont(16, weight: .semibold, relativeTo: .headline)
-                    .foregroundStyle(HomeColor.heading)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            layout {
-                glanceCell("Age", value: babyAgeText)
-                glanceCell("Avg recorded naps", value: averageNap.map {
-                    "\(TimeFormat.minutes($0.minutes)) · \($0.days) d"
-                } ?? "Unknown", warm: true)
-                glanceCell("Recording frequency", value: frequency)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(15)
-        .modifier(HomeCardSurface(overview: true))
-    }
-
-    private func glanceCell(_ label: LocalizedStringKey, value: String, warm: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .homeFont(12, weight: .medium, relativeTo: .caption)
-                .foregroundStyle(warm ? HomeColor.warm : HomeColor.muted)
-            if typeSize < .xLarge { Spacer(minLength: 0) }
-            Text(value)
-                .homeFont(15, weight: .semibold, relativeTo: .subheadline)
-                .monospacedDigit()
-                .foregroundStyle(HomeColor.value)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(warm ? HomeColor.breakTile : HomeColor.metric, in: RoundedRectangle(cornerRadius: 13))
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: - Settings
-
-    private var napRemindersSection: some View {
-        AppSection("NAP & REMINDERS", art: .plan) {
-            AppPreference("Nap Reminders", "Preference only · Alerts aren’t available yet", icon: "bell", isOn: $napRemindersOn)
-                .accessibilityIdentifier("settings.napReminders")
-            AppDivider()
-            AppPreference("Smart Suggestions", "Get personalized nap tips", icon: "sparkles", isOn: $smartSuggestionsOn)
-                .accessibilityIdentifier("settings.smartSuggestions")
-            AppDivider()
-            row("Nap Window", "Set daily nap windows", icon: "calendar")
-        }
-    }
-
-    private var babyProfileSection: some View {
-        AppSection("BABY PROFILE") {
-            actionRow("\(babyName)'s Profile", "Age, sleep needs, and more", icon: "person.crop.circle") {
-                showProfileEdit = true
-            }
-            AppDivider()
-            row("Development Info", "Milestones & insights", icon: "list.clipboard")
-        }
-    }
-
-    private var cloudSection: some View {
-        AppSection("CLOUD & FAMILY") {
-            actionRow("Cloud sync", "This device only · Review records", icon: "cloud") {
-                showCloudSettings = true
-            }
-            .accessibilityIdentifier("settings.cloud")
+            .accessibilityIdentifier("privacy.dataHandling")
             #if DEBUG
-            AppDivider()
-            actionRow("Family sharing demo", "Sample accounts only", icon: "person.2") {
-                showFamilyDemo = true
+            divider
+            Button { showFamilyDemo = true } label: {
+                HStack {
+                    rowLabel("Family sharing", icon: "person.2")
+                    Text("Demo").homeFont(12, relativeTo: .caption)
+                        .foregroundStyle(HomeColor.muted)
+                    Image(systemName: "chevron.right")
+                        .homeFont(12, weight: .semibold)
+                        .foregroundStyle(HomeColor.accent)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .accessibilityHint("Try with sample accounts")
             .accessibilityIdentifier("settings.familyDemo")
             #endif
         }
     }
 
-    private var preferencesAndQuickActions: some View {
-        let column = typeSize > .large ? GridItem(.flexible()) : GridItem(.adaptive(minimum: 171), spacing: 12)
-        return LazyVGrid(columns: [column], alignment: .leading, spacing: 12) {
-            AppSection("PREFERENCES") {
-                actionRow("Appearance", appearanceLabel, icon: "circle.lefthalf.filled") {
-                    showAppearanceSheet = true
-                }
-                .accessibilityIdentifier("settings.appearance")
-                AppDivider()
-                row("Language", "English", icon: "globe")
-                AppDivider()
-                row("Quiet Hours", "10 PM – 7 AM · Off", icon: "bell.slash")
-            }
+    // MARK: - Recording summary
 
-            AppSection("QUICK ACTIONS") {
-                row("Export Sleep", "PDF / CSV", icon: "square.and.arrow.up")
-                AppDivider()
-                row("Widget Settings", "Lock & Home Screen", icon: "square.grid.2x2")
+    private func summaryCard(_ accounting: SleepAccounting) -> some View {
+        let average = avgDailyNap(accounting)
+        let change = weekVsLastWeek(accounting)
+        return HistoryCard {
+            heading("Last 7 days")
+            summaryLine("Days with records", value: recordingFrequency(accounting))
+            summaryLine("Daily nap average", value: average.map {
+                "\(TimeFormat.minutes($0.minutes)) · \($0.days) \($0.days == 1 ? "day" : "days")"
+            } ?? "Unknown")
+            HStack(spacing: 10) {
+                HomeArt.coach.image(size: 38)
+                Text(change.map { change in
+                    if change == 0 { return "Recorded sleep was the same across the last two weeks." }
+                    return "Recorded sleep was \(abs(change))% \(change > 0 ? "longer" : "shorter") over the last seven days than the previous seven."
+                } ?? "Weekly comparisons need confirmed recording coverage.")
+                .homeFont(13, relativeTo: .footnote)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
+            .padding(10)
+            .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(HomeColor.coachLine))
         }
     }
 
-    private var privacySection: some View {
-        AppSection("PRIVACY & DATA") {
-            VStack(alignment: .leading, spacing: 6) {
-                if CloudAIPrivacy.isCloudAIAvailable {
-                    Toggle("Cloud AI coaching", isOn: Binding(
-                        get: { cloudAIEnabled },
-                        set: { allowed in
-                            if allowed { showCloudAIConsent = true }
-                            else { updateCloudAIConsent(allowed: false) }
-                        }
-                    ))
-                    .homeFont(15, weight: .semibold)
-                    .foregroundStyle(HomeColor.heading)
-                    Text("Optional sleep summaries are shared with Google Gemini only after you allow it. You can turn this off at any time.")
-                } else {
-                    Text("On-device guidance")
-                        .homeFont(15, weight: .semibold)
-                        .foregroundStyle(HomeColor.heading)
-                    Text("Cloud AI coaching is not enabled in this version. Sleep tracking and on-device guidance remain available.")
-                }
-            }
-            .homeFont(13, relativeTo: .footnote)
-            .foregroundStyle(HomeColor.muted)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 10)
+    private func summaryLine(_ title: LocalizedStringKey, value: String) -> some View {
+        let layout = stackDetails ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+        return layout {
+            Text(title).foregroundStyle(HomeColor.muted)
+            if !stackDetails { Spacer() }
+            Text(value).homeFont(14, weight: .semibold, relativeTo: .subheadline).monospacedDigit()
+        }
+        .homeFont(14, relativeTo: .subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
 
-            Divider()
-            Button(role: .destructive) {
-                showDeleteConfirmation = true
-            } label: {
+    private var footer: some View {
+        VStack(spacing: 10) {
+            Button(role: .destructive) { showDeleteConfirmation = true } label: {
                 Label("Delete All Local Data", systemImage: "trash")
-                    .homeFont(15, weight: .medium)
-                    .foregroundStyle(HomeColor.error)
-                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .homeFont(14, weight: .medium, relativeTo: .subheadline)
+                    .foregroundStyle(Color(uiColor: .systemRed))
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 18))
                     .contentShape(Rectangle())
             }
             .accessibilityIdentifier("deleteAllLocalData")
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            Text(["SleepCoach.AI", version, "English"].compactMap { $0 }.joined(separator: "  ·  "))
+                .homeFont(12, relativeTo: .caption)
+                .foregroundStyle(HomeColor.muted)
         }
+    }
+
+    // MARK: - Shared styling
+
+    private var stackDetails: Bool { type >= .xxLarge }
+
+    private func heading(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .homeFont(17, weight: .semibold, relativeTo: .headline)
+            .foregroundStyle(HomeColor.heading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var divider: some View {
+        HomeColor.line.frame(height: 1).padding(.leading, 46)
+    }
+
+    private func rowLabel(_ title: LocalizedStringKey, icon: String, warm: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(warm ? HomeColor.warm : HomeColor.accent)
+                .frame(minWidth: 34, minHeight: 34)
+                .background(warm ? HomeColor.breakTile : HomeColor.inset, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            Text(title).homeFont(15, weight: .medium, relativeTo: .subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func note(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .homeFont(13, relativeTo: .footnote)
+            .foregroundStyle(HomeColor.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func updateCloudAIConsent(allowed: Bool) {
@@ -444,82 +558,19 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Support
-
-    private var supportSection: some View {
-        AppSection("SUPPORT") {
-            row("Help Center", "Articles and guides", icon: "questionmark.circle")
-            AppDivider()
-            row("Contact Us", "We're here to help", icon: "message")
-            AppDivider()
-            actionRow("How Your Data Is Used", "Storage, sharing, and deletion", icon: "checkmark.shield") {
-                showDataHandling = true
-            }
-            .accessibilityIdentifier("privacy.dataHandling")
-            AppDivider()
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            row("About", version.map { "Version \($0)" } ?? "SleepCoach.AI", icon: "info.circle")
-        }
-    }
-
-    // MARK: - Rows
-
-    private var chevron: some View {
-        Image(systemName: "chevron.forward")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(HomeColor.accent)
-            .accessibilityHidden(true)
-    }
-
-    private func actionRow(_ title: String, _ subtitle: String, icon: String,
-                           action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                row(title, subtitle, icon: icon)
-                chevron
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func row(_ title: String, _ subtitle: String, icon: String) -> some View {
-        HStack(spacing: 9) {
-            AppSymbol(name: icon)
-            rowText(title, subtitle)
-        }
-        .padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func rowText(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .homeFont(15, weight: .semibold, relativeTo: .subheadline)
-                .foregroundStyle(HomeColor.heading)
-            Text(subtitle)
-                .homeFont(12, relativeTo: .footnote)
-                .foregroundStyle(HomeColor.muted)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private var babyAgeText: String {
-           let birthDate: Date?
-           if let saved = SecureDataStore.shared.object(forKey: "babyBirthDate") as? Date {
-               birthDate = saved
-           } else if let seconds = SecureDataStore.shared.object(forKey: "babyBirthDate") as? Double {
-               birthDate = Date(timeIntervalSince1970: seconds)
-           } else {
-               birthDate = nil
-           }
-           guard let birth = birthDate else { return "—" }
-           let months = Calendar.current.dateComponents([.month], from: birth, to: Date()).month ?? 0
-           if months < 1 { return "Newborn" }
-           if months < 24 { return "\(months) months" }
-           return "\(months / 12) years"
-       }
+        let raw = SecureDataStore.shared.object(forKey: "babyBirthDate")
+        let birth = (raw as? Date) ?? (raw as? Double).map { Date(timeIntervalSince1970: $0) }
+        let now = Date()
+        guard let birth, birth.timeIntervalSince1970.isFinite, birth <= now,
+              let months = Calendar.current.dateComponents([.month], from: birth, to: now).month else {
+            return "Edit profile"
+        }
+        if months < 1 { return "Newborn" }
+        if months == 1 { return "1 month" }
+        if months < 24 { return "\(months) months" }
+        return "\(months / 12) years"
+    }
 }
 
 private struct DataHandlingSheet: View {
@@ -528,28 +579,30 @@ private struct DataHandlingSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 24) {
                     section("On this device", text: "Your profile, photo, sleep and wake records, and saved coaching are stored in encrypted files. The encryption key is kept in the device's Keychain. Photo location and camera metadata are removed before the photo is saved.")
 
                     section("App preferences", text: "Appearance and general feature preferences are saved as ordinary app settings. These settings do not contain your profile, photo, or sleep history.")
 
-                    if CloudAIPrivacy.isCloudAIAvailable {
-                        section("Cloud AI", text: "This development build can use cloud AI only after you allow sharing in Settings.\n\n" + CloudAIPrivacy.disclosureMessage)
-                    } else {
-                        section("Cloud AI", text: "Cloud AI coaching is disabled in this version. Sleep tracking and on-device guidance remain available without sending summaries to an AI provider.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Cloud AI")
+                            .font(.headline)
+                        if CloudAIPrivacy.isCloudAIAvailable {
+                            Text("This development build can use cloud AI only after you allow sharing in Settings.")
+                            Text(CloudAIPrivacy.disclosureMessage)
+                        } else {
+                            Text("Cloud AI coaching is disabled in this version. Sleep tracking and on-device guidance remain available without sending summaries to an AI provider.")
+                        }
                     }
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    section("Cloud sync and family sharing", text: "Reviewing records counts them on this device and creates a private profile ID if needed. It does not upload records or invite anyone. Cloud sync requires its own permission, separate from Cloud AI coaching.")
+                    section("Deleting local data", text: "Delete All Local Data removes this app's profile, photo, sleep records, private caches, and saved coaching from this device. It also stops future cloud AI requests. It cannot recall information previously sent to Google.")
 
-                    section("Deleting local data", text: "Delete All Local Data removes this app's profile, photo, sleep records, private caches, and saved coaching from this device. It also stops future cloud AI requests. It does not delete a cloud account, remove shared records from other devices or recall information previously sent to Google.")
-
-                    section("Device backups", text: "Your device's backup settings may include the app's encrypted files and Keychain items. Earlier backups can retain copies after local deletion. Device backups are separate from SleepCoach cloud sync.")
+                    section("Device backups", text: "Your device's backup settings may include the app's encrypted files and Keychain items. Earlier backups can retain copies after local deletion. Cloud sync and shared caregiver accounts are not available in this version.")
                 }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 16)
+                .padding(20)
             }
-            .background(HomeColor.stage.ignoresSafeArea())
-            .toolbarBackground(HomeColor.stage, for: .navigationBar)
             .navigationTitle("How Your Data Is Used")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -559,23 +612,14 @@ private struct DataHandlingSheet: View {
                 }
             }
         }
-        .tint(HomeColor.accent)
         .accessibilityIdentifier("privacy.dataHandling.sheet")
     }
 
     private func section(_ title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .homeFont(17, weight: .semibold, relativeTo: .headline)
-                .foregroundStyle(HomeColor.heading)
-                .accessibilityAddTraits(.isHeader)
-            Text(text)
-                .homeFont(15, relativeTo: .subheadline)
-                .foregroundStyle(HomeColor.ink)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(title).font(.headline)
+            Text(text).font(.subheadline)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .modifier(HomeCardSurface())
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

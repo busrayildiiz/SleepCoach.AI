@@ -8,9 +8,14 @@ struct SleepRecordRow: View {
     private var isBreak: Bool { record.kind == .break }
 
     private var pillTint: Color {
-        isBreak ? HomeColor.warm : HomeColor.accent
+        isNight ? .indigo : (isBreak ? .indigo : .orange)
     }
-    private var pillBg: Color { isBreak ? HomeColor.breakTile : HomeColor.inset }
+    private var pillBg: Color { pillTint.opacity(0.12) }
+
+    private var cardBg: Color {
+        if isNight { return Color.indigo.opacity(0.06) }
+        return Color(.secondarySystemGroupedBackground)
+    }
 
     private var end: Date {
         record.date.addingTimeInterval(TimeInterval(record.duration * 60))
@@ -40,18 +45,25 @@ struct SleepRecordRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("\(TimeFormat.ampm(record.date)) — \(TimeFormat.ampm(end))")
                     .font(.footnote)
-                    .foregroundStyle(HomeColor.muted)
+                    .foregroundStyle(.secondary)
                     .monospacedDigit()
 
                 Spacer()
 
                 Text(TimeFormat.minutes(record.duration))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HomeColor.ink)
+                    .foregroundStyle(.primary)
             }
         }
         .padding(14)
-        .modifier(HomeCardSurface())
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(cardBg)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+        )
         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)

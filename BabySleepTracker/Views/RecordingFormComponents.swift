@@ -1,5 +1,52 @@
 import SwiftUI
 
+// Recording-only values follow the approved image; AI Coach's tokens stay unchanged.
+enum RecordingColor {
+    static let actionFill = Color(red: 0.47, green: 0.28, blue: 0.82)
+    static let accent = Color(uiColor: UIColor { traits in
+        if traits.userInterfaceStyle == .dark {
+            // AI Coach purple blended with 15% white for text contrast on dark surfaces.
+            return UIColor(red: 0.55 * 0.85 + 0.15, green: 0.45 * 0.85 + 0.15,
+                           blue: 0.96 * 0.85 + 0.15, alpha: 1)
+        }
+        return UIColor(red: 0.47, green: 0.28, blue: 0.82, alpha: 1)
+    })
+    static let ink = CoachColor.ink
+    static let secondary = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .secondaryLabel : UIColor(red: 0.35, green: 0.34, blue: 0.49, alpha: 1)
+    })
+    static let background = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemGroupedBackground : UIColor(red: 0.975, green: 0.956, blue: 0.997, alpha: 1)
+    })
+    static let surface = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .secondarySystemGroupedBackground : UIColor.white.withAlphaComponent(0.74)
+    })
+    static let inset = accent.opacity(0.055)
+    static let border = accent.opacity(0.07)
+}
+
+private struct RecordingFont: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    let weight: Font.Weight
+    let rounded: Bool
+
+    init(size: CGFloat, weight: Font.Weight, rounded: Bool) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: .body)
+        self.weight = weight
+        self.rounded = rounded
+    }
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size, weight: weight, design: rounded ? .rounded : .default))
+    }
+}
+
+extension View {
+    func recordingFont(_ size: CGFloat, weight: Font.Weight = .regular, rounded: Bool = false) -> some View {
+        modifier(RecordingFont(size: size, weight: weight, rounded: rounded))
+    }
+}
+
 enum RecordingFormat {
     static func duration(_ minutes: Int) -> String {
         let value = max(0, minutes)
@@ -48,6 +95,7 @@ struct RecordingScreen<Content: View>: View {
     var spacing: CGFloat = 34
     var usesEntryCard = false
     var cancelTitle = "Cancel"
+    private var background: Color { usesEntryCard ? HomeColor.stage : RecordingColor.background }
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -62,13 +110,19 @@ struct RecordingScreen<Content: View>: View {
             .scrollDismissesKeyboard(.interactively)
             .environment(\.recordingCompactHeight, geometry.size.height < 520)
         }
-        .background(HomeColor.stage.ignoresSafeArea())
+        .background(background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 16)
-                .background(HomeColor.stage)
+            Group {
+                if usesEntryCard {
+                    SleepEntrySave(title: saveTitle, enabled: saveEnabled, action: onSave)
+                } else {
+                    RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave)
+                }
+            }
+            .padding(.horizontal, usesEntryCard ? 16 : 20)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
+            .background(background)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -79,7 +133,20 @@ struct RecordingScreen<Content: View>: View {
                     .accessibilityIdentifier("recording.cancel")
             }
         }
-        .tint(HomeColor.accent)
+        .tint(usesEntryCard ? HomeColor.accent : RecordingColor.accent)
+    }
+}
+
+struct RecordingSurface: View {
+    var cornerRadius: CGFloat = 18
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(RecordingColor.surface)
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(RecordingColor.border, lineWidth: 1)
+            }
+            .shadow(color: RecordingColor.accent.opacity(0.065), radius: 5, x: 0, y: 2)
     }
 }
 
@@ -91,7 +158,7 @@ struct RecordingCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 12, content: content)
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(HomeCardSurface())
+            .background(RecordingSurface())
     }
 }
 
@@ -99,9 +166,9 @@ struct RecordingSectionLabel: View {
     let title: String
     var body: some View {
         Text(title.uppercased())
-            .homeFont(11.5, weight: .bold, relativeTo: .caption)
-            .tracking(1)
-            .foregroundStyle(HomeColor.accent)
+            .recordingFont(11, weight: .bold)
+            .tracking(0.5)
+            .foregroundStyle(RecordingColor.secondary)
             .padding(.horizontal, 7)
             .accessibilityAddTraits(.isHeader)
     }
@@ -186,7 +253,7 @@ struct RecordingIntervalCard: View {
     @ViewBuilder private var entryHeader: some View {
         if let lockedStartCalendar {
             HStack(spacing: 10) {
-                AppArt.plan.image(size: 36)
+                HomeArt.plan.image(size: 36)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Recorded start").homeFont(13, weight: .medium).foregroundStyle(HomeColor.muted)
                     Text(RecordingFormat.timestamp(start, calendar: lockedStartCalendar))
@@ -204,7 +271,7 @@ struct RecordingIntervalCard: View {
     private var dateButton: some View {
         Button { endpoint = .start } label: {
             HStack(spacing: 8) {
-                AppArt.plan.image(size: 36)
+                HomeArt.plan.image(size: 36)
                 Text(dateContext).homeFont(15, weight: .semibold).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").homeFont(12, weight: .semibold).foregroundStyle(HomeColor.muted)
@@ -225,14 +292,14 @@ struct RecordingIntervalCard: View {
             if lockedStartCalendar == nil {
                 Button { endpoint = .start } label: {
                     HStack(spacing: 14) {
-                        Image(systemName: "calendar").homeFont(20, weight: .medium)
-                            .foregroundStyle(HomeColor.muted)
-                        Text(dateContext).homeFont(14, weight: .semibold)
-                            .foregroundStyle(HomeColor.ink)
+                        Image(systemName: "calendar").recordingFont(20, weight: .medium)
+                            .foregroundStyle(RecordingColor.secondary)
+                        Text(dateContext).recordingFont(14, weight: .semibold)
+                            .foregroundStyle(RecordingColor.ink)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").homeFont(13, weight: .medium)
-                            .foregroundStyle(HomeColor.muted)
+                        Image(systemName: "chevron.right").recordingFont(13, weight: .medium)
+                            .foregroundStyle(RecordingColor.secondary)
                     }
                     .frame(minHeight: 28)
                     .padding(16)
@@ -243,12 +310,12 @@ struct RecordingIntervalCard: View {
                 .accessibilityValue(dateContext)
                 .accessibilityHint("Opens the date and time editor")
                 .accessibilityIdentifier("recording.date.edit")
-                Rectangle().fill(HomeColor.line).frame(height: 1).accessibilityHidden(true)
+                Rectangle().fill(RecordingColor.border).frame(height: 1).accessibilityHidden(true)
             }
             if let ongoing {
                 Toggle("Still Sleeping", isOn: ongoing)
-                    .homeFont(14, weight: .semibold)
-                    .foregroundStyle(HomeColor.ink)
+                    .recordingFont(14, weight: .semibold)
+                    .foregroundStyle(RecordingColor.ink)
                     .accessibilityIdentifier("recording.ongoing")
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
@@ -259,7 +326,7 @@ struct RecordingIntervalCard: View {
                 } else {
                     HStack(spacing: 12) {
                         startButton
-                        Rectangle().fill(HomeColor.line).frame(width: 1, height: 44)
+                        Rectangle().fill(RecordingColor.border).frame(width: 1, height: 44)
                             .accessibilityHidden(true)
                         endControl
                     }
@@ -268,7 +335,7 @@ struct RecordingIntervalCard: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 19)
         }
-        .modifier(HomeCardSurface())
+        .background(RecordingSurface())
     }
 
     @ViewBuilder private var endpoints: some View { startButton; endControl }
@@ -276,9 +343,9 @@ struct RecordingIntervalCard: View {
     @ViewBuilder private var startButton: some View {
         if let calendar = lockedStartCalendar {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Recorded start").homeFont(12, weight: .medium)
+                Text("Recorded start").recordingFont(12, weight: .medium)
                 Text(RecordingFormat.timestamp(start, calendar: calendar))
-                    .homeFont(15, weight: .semibold).fixedSize(horizontal: false, vertical: true)
+                    .recordingFont(15, weight: .semibold).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .accessibilityIdentifier("recording.start.fixed")
@@ -291,9 +358,9 @@ struct RecordingIntervalCard: View {
     @ViewBuilder private var endControl: some View {
         if isOngoing {
             VStack(alignment: .leading, spacing: 6) {
-                Text("End").homeFont(12, weight: .medium).foregroundStyle(HomeColor.muted)
-                Text("Not recorded").homeFont(14, weight: .semibold)
-                    .foregroundStyle(HomeColor.muted)
+                Text("End").recordingFont(12, weight: .medium).foregroundStyle(RecordingColor.secondary)
+                Text("Not recorded").recordingFont(14, weight: .semibold)
+                    .foregroundStyle(RecordingColor.secondary)
                     .accessibilityIdentifier("recording.ongoingNotice")
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -317,17 +384,17 @@ private struct RecordingTimeButton: View {
                 label
                 HStack(spacing: 4) {
                     Text(calendar.map { RecordingFormat.timestamp(date, calendar: $0) } ?? date.formatted(date: .omitted, time: .shortened))
-                        .homeFont(22, weight: .semibold)
+                        .recordingFont(22, weight: .semibold, rounded: true)
                         .monospacedDigit().lineLimit(calendar == nil ? 1 : nil).minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").homeFont(12, weight: .medium)
-                        .foregroundStyle(HomeColor.muted)
+                    Image(systemName: "chevron.right").recordingFont(12, weight: .medium)
+                        .foregroundStyle(RecordingColor.secondary)
                 }
-                .foregroundStyle(HomeColor.ink)
+                .foregroundStyle(RecordingColor.ink)
             }
             .padding(12)
             .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16).fill(HomeColor.inset))
+            .background(RoundedRectangle(cornerRadius: 16).fill(RecordingColor.inset))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -338,7 +405,7 @@ private struct RecordingTimeButton: View {
     }
 
     private var label: some View {
-        Text(title).homeFont(12, weight: .medium).foregroundStyle(HomeColor.muted)
+        Text(title).recordingFont(12, weight: .medium).foregroundStyle(RecordingColor.secondary)
     }
 }
 
@@ -393,7 +460,7 @@ struct RecordingTimeEditor: View {
         })
     }
 
-    private var accent: Color { HomeColor.accent }
+    private var accent: Color { newEntry == nil ? RecordingColor.accent : HomeColor.accent }
 
     // A valid start can be applied first when moving the whole interval forward.
     private func canApply(at now: Date) -> Bool {
@@ -439,7 +506,7 @@ struct RecordingTimeEditor: View {
                 }
                 if let calendar = fixedCalendar {
                     Text(RecordingFormat.timestamp(selection.value, calendar: calendar))
-                        .homeFont(13).accessibilityIdentifier("\(identifier).selection")
+                        .recordingFont(13).accessibilityIdentifier("\(identifier).selection")
                 }
                 if invalidSelection {
                     RecordingValidation(message: "Choose a valid local time for this date.")
@@ -458,12 +525,9 @@ struct RecordingTimeEditor: View {
                     .accessibilityIdentifier("recording.time.stillSleeping")
                 }
             }
-            .padding(15)
-            .modifier(HomeCardSurface())
-            .padding(13)
+            .padding(16)
         }
-        .background(HomeColor.stage.ignoresSafeArea())
-        .toolbarBackground(HomeColor.stage, for: .navigationBar)
+        .background(newEntry == nil ? RecordingColor.background : HomeColor.stage)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -492,10 +556,9 @@ struct RecordingValidation: View {
         } icon: {
             Image(systemName: "exclamationmark.circle")
         }
-        .homeFont(13, relativeTo: .footnote)
+        .font(.caption)
+        .foregroundStyle(CoachColor.red)
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .messageSurface(.error)
     }
 }
 
@@ -505,10 +568,18 @@ struct RecordingSaveButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { Label(title, systemImage: "checkmark") }
-            .buttonStyle(HomeActionStyle(primary: true, minHeight: 54))
-            .disabled(!enabled)
-            .accessibilityIdentifier("recording.save")
+        Button(action: action) {
+            Text(title)
+                .recordingFont(16, weight: .semibold)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(enabled ? Color.white : RecordingColor.secondary)
+                .background(Capsule().fill(enabled ? RecordingColor.actionFill : RecordingColor.inset))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityIdentifier("recording.save")
     }
 }
 
@@ -619,9 +690,9 @@ struct RecordingEntryCard<Header: View>: View {
     private var summary: some View {
         VStack(spacing: 4) {
             if awake {
-                AppArt.wake.image(size: 84)
+                HomeArt.morningWake.image(size: 84)
             } else {
-                HistoryArt(nap ? AppArt.nap.rawValue : AppArt.night.rawValue, 84)
+                HistoryArt(nap ? "TodaySleepNapActive" : "TodaySleepNightActive", 84)
             }
             HomeDuration(minutes.map(RecordingFormat.duration) ?? "–", number: 40, unit: 23)
                 .accessibilityIdentifier(awake ? "recording.awakeDuration" : "recording.duration")
@@ -692,7 +763,7 @@ struct RecordingEntryCard<Header: View>: View {
 
 struct RecordingSwitchRow<Hint: View>: View {
     let title: LocalizedStringKey
-    let art: AppArt
+    let art: HomeArt
     @Binding var isOn: Bool
     let identifier: String
     let hint: Hint
@@ -748,5 +819,19 @@ private struct SleepEntryArc: View {
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
+    }
+}
+
+private struct SleepEntrySave: View {
+    let title: String
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Label(title, systemImage: "checkmark") }
+            .buttonStyle(HomeActionStyle(primary: true, minHeight: 54))
+            .opacity(enabled ? 1 : 0.5)
+            .disabled(!enabled)
+            .accessibilityIdentifier("recording.save")
     }
 }

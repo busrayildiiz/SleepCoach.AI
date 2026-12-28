@@ -70,8 +70,10 @@ struct TodayPlanCard: View {
                 .homeFont(12, relativeTo: .footnote)
                 .foregroundStyle(HomeColor.warm)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .messageSurface()
+                .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("home.plan.emptyCoachNote")
                 .padding(.top, 13)
@@ -106,7 +108,9 @@ struct TodayPlanCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .messageSurface()
+        .padding(12)
+        .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("home.plan.emptyCoachNote")
         .padding(.top, 13)

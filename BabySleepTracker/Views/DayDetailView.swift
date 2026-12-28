@@ -97,7 +97,7 @@ struct DayDetailView: View {
                     .accessibilityFocused($coachFocused)
                     .accessibilityIdentifier("history.day.coach")
                 }
-                .padding(.horizontal, 13)
+                .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 24)
             }
@@ -289,7 +289,7 @@ struct DayDetailView: View {
 
     private var dateHeader: some View {
         HStack(spacing: 9) {
-            AppArt.overview.image(size: 46)
+            HomeArt.overview.image(size: 46)
             VStack(alignment: .leading, spacing: 3) {
                 Group {
                     if isToday {
@@ -318,7 +318,7 @@ struct DayDetailView: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
             if !dynamicType.isAccessibilitySize {
-                AppArt.wake.image(size: 44)
+                HomeArt.morningWake.image(size: 44)
             }
             VStack(alignment: .leading, spacing: 4) {
                 if dynamicType.isAccessibilitySize {
@@ -506,7 +506,7 @@ struct DayDetailView: View {
                     .onDisappear { showingDaytimeReview = false }
             } label: {
                 HStack(spacing: 9) {
-                    AppArt.plan.image(size: 36)
+                    HomeArt.plan.image(size: 36)
                     Text(title).frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
                 }
@@ -574,55 +574,43 @@ struct HistoricalWakeEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Group {
-                    wakePicker
-                        .disabled(cancellationBlocked || outcome?.blocksEditing == true)
-                        .onChange(of: selected) { value in
-                            confirmedSelection = nil
-                            message = nil
-                            if confirmation != nil || !draft.calendar.isDate(value, inSameDayAs: draft.day) {
-                                guard draft.abandon() else {
-                                    cancellationBlocked = true
-                                    message = "Cancellation could not be saved. Try again."
-                                    return
-                                }
-                                confirmation = nil
-                                draft = HistoricalWakeDraft(day: fixedDay ? draft.day : value,
-                                                           calendar: draft.calendar, persistence: persistence)
+                wakePicker
+                    .disabled(cancellationBlocked || outcome?.blocksEditing == true)
+                    .onChange(of: selected) { value in
+                        confirmedSelection = nil
+                        message = nil
+                        if confirmation != nil || !draft.calendar.isDate(value, inSameDayAs: draft.day) {
+                            guard draft.abandon() else {
+                                cancellationBlocked = true
+                                message = "Cancellation could not be saved. Try again."
+                                return
                             }
+                            confirmation = nil
+                            draft = HistoricalWakeDraft(day: fixedDay ? draft.day : value,
+                                                       calendar: draft.calendar, persistence: persistence)
                         }
+                    }
 
-                    if draft.candidates.count > 1 {
-                        Text(LocalizedStringKey(HistoricalWakeOutcome.ambiguous.message))
-                            .accessibilityIdentifier("history.wake.duplicate")
-                    } else {
-                        if let wake = draft.candidates.first {
-                            LabeledContent("Recorded wake", value: wake.wakeTime.formatted(.dateTime.hour().minute()))
-                        }
-                        Toggle("I observed this morning wake", isOn: Binding(
-                            get: { confirmedSelection == selected },
-                            set: { confirmedSelection = $0 ? selected : nil }
-                        ))
-                            .accessibilityIdentifier("history.wake.confirmation")
-                            .disabled(cancellationBlocked || outcome?.blocksEditing == true)
-                        Button(saveTitle, action: save)
-                            .buttonStyle(HomeActionStyle(primary: true, minHeight: 48))
-                            .disabled(confirmedSelection != selected || cancellationBlocked ||
-                                      (outcome?.blocksEditing == true && outcome?.canRetry != true))
-                            .accessibilityIdentifier("history.wake.save")
+                if draft.candidates.count > 1 {
+                    Text(LocalizedStringKey(HistoricalWakeOutcome.ambiguous.message))
+                        .accessibilityIdentifier("history.wake.duplicate")
+                } else {
+                    if let wake = draft.candidates.first {
+                        LabeledContent("Recorded wake", value: wake.wakeTime.formatted(.dateTime.hour().minute()))
                     }
-                    if let message {
-                        Text(LocalizedStringKey(message))
-                            .messageSurface()
-                            .accessibilityIdentifier("history.wake.feedback")
-                    }
+                    Toggle("I observed this morning wake", isOn: Binding(
+                        get: { confirmedSelection == selected },
+                        set: { confirmedSelection = $0 ? selected : nil }
+                    ))
+                        .accessibilityIdentifier("history.wake.confirmation")
+                        .disabled(cancellationBlocked || outcome?.blocksEditing == true)
+                    Button(saveTitle, action: save)
+                        .disabled(confirmedSelection != selected || cancellationBlocked ||
+                                  (outcome?.blocksEditing == true && outcome?.canRetry != true))
+                        .accessibilityIdentifier("history.wake.save")
                 }
-                .listRowBackground(HomeColor.card)
+                if let message { Text(LocalizedStringKey(message)).accessibilityIdentifier("history.wake.feedback") }
             }
-            .scrollContentBackground(.hidden)
-            .background(HomeColor.stage.ignoresSafeArea())
-            .toolbarBackground(HomeColor.stage, for: .navigationBar)
-            .tint(HomeColor.accent)
             .environment(\.calendar, draft.calendar)
             .environment(\.timeZone, draft.calendar.timeZone)
             .navigationTitle("Historical Morning Wake")
@@ -838,7 +826,7 @@ private struct DayDetailSleepRow: View {
                 editButton
             } else {
                 HStack(spacing: 10) {
-                    HistoryArt(napNumber == nil ? AppArt.night.rawValue : AppArt.nap.rawValue, 48)
+                    HistoryArt(napNumber == nil ? "TodaySleepNightActive" : "TodaySleepNapActive", 48)
                     description
                     editButton
                 }
@@ -1038,11 +1026,11 @@ private struct DayDetailPlanningSuggestions: View {
     }
 
     private func napSuggestion(_ nap: Date) -> some View {
-        suggestion("Next nap", icon: AppArt.nap.rawValue, time: nap, source: napSource, duration: expectedDuration > 0 ? expectedDuration : nil)
+        suggestion("Next nap", icon: "TodaySleepNapActive", time: nap, source: napSource, duration: expectedDuration > 0 ? expectedDuration : nil)
     }
 
     private func bedtimeSuggestion(_ bedtime: Date) -> some View {
-        suggestion("Bedtime", icon: AppArt.night.rawValue, time: bedtime, source: bedtimeSource)
+        suggestion("Bedtime", icon: "TodayPlanBedtime", time: bedtime, source: bedtimeSource)
     }
 
     private func suggestion(_ title: LocalizedStringKey, icon: String, time: Date,

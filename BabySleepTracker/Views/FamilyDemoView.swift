@@ -13,9 +13,8 @@ struct FamilyDemoView: View {
                     Label("Sample data only", systemImage: "lock.shield")
                         .font(.headline)
                     Text("Create a baby as Parent A, invite Parent B, then switch accounts to accept. Nothing is uploaded or saved to your baby’s history.")
-                        .font(.subheadline).foregroundStyle(HomeColor.muted)
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
-                .listRowBackground(HomeColor.coach)
                 Section("Demo account") {
                     ForEach(FamilyDemo.Account.allCases, id: \.self) { user in
                         Button { demo.signIn(as: user) } label: {
@@ -27,7 +26,6 @@ struct FamilyDemoView: View {
                         Button("Sign out") { demo.signIn(as: nil) }
                     }
                 }
-                .listRowBackground(HomeColor.card)
                 if let account = demo.account {
                     if !demo.incoming(at: Date()).isEmpty {
                         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -43,29 +41,26 @@ struct FamilyDemoView: View {
                         }
                         Button("Create sample baby") { demo.createProfile() }
                     }
-                    .listRowBackground(HomeColor.card)
                     if let baby = demo.selected {
                         Section(baby.label) {
                             Text(demo.isOwner ? "You own this profile" : "Shared with you")
                             Button("Add sample nap") { demo.add(.nap, at: Date()) }
                             Button("Add sample morning wake") { demo.add(.wake, at: Date()) }
-                            if demo.records.isEmpty { Text("No records yet").foregroundStyle(HomeColor.muted) }
+                            if demo.records.isEmpty { Text("No records yet").foregroundStyle(.secondary) }
                             ForEach(demo.records) { event in
                                 LabeledContent(event.kind.rawValue) {
                                     Text(event.time, format: .dateTime.month().day().hour().minute())
                                 }
                             }
                         }
-                        .listRowBackground(HomeColor.card)
                         if demo.isOwner {
                             Section("Manage access") {
                                 ForEach(FamilyDemo.Account.allCases.filter { $0 != account }, id: \.self) { user in
                                     accessButton(user)
                                 }
                                 Text("Invitations expire after 24 hours. Removing access keeps shared records.")
-                                    .font(.footnote).foregroundStyle(HomeColor.muted)
+                                    .font(.footnote).foregroundStyle(.secondary)
                             }
-                            .listRowBackground(HomeColor.card)
                         }
                     }
                 }
@@ -74,12 +69,7 @@ struct FamilyDemoView: View {
                 } footer: {
                     Text("Demo accounts and records exist only in memory.")
                 }
-                .listRowBackground(HomeColor.card)
             }
-            .scrollContentBackground(.hidden)
-            .background(HomeColor.stage.ignoresSafeArea())
-            .toolbarBackground(HomeColor.stage, for: .navigationBar)
-            .tint(HomeColor.accent)
             .navigationTitle("Family sharing")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
