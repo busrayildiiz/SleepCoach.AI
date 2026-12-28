@@ -976,6 +976,11 @@ private struct ReminderSettings: View {
                     if reminders.failed {
                         Button("Couldn’t schedule reminders. Retry") { reminders.refreshPermission() }
                     }
+                    if reminders.notificationCenterDisabled && reminders.authorization != .denied {
+                        Button("Enable Notification Center in Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                        }
+                    }
                     LabeledContent("Quiet Hours", value: quiet.summary)
                 } footer: {
                     Text("Reminders appear silently in Notification Center. During logged sleep only a sleep log check can appear. Quiet Hours skip all reminders.")
@@ -1009,16 +1014,26 @@ private struct ReminderSettings: View {
                                 reminders.reconcile()
                             }), displayedComponents: .hourAndMinute)
                             .environment(\.timeZone, .gmt)
-                        if quiet.contains(minute: alarm) {
-                            Text("This time falls within Quiet Hours. Choose another time to receive the reminder.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                        Group {
+                            if quiet.contains(minute: alarm) {
+                                Text("This time falls within Quiet Hours. Choose another time to receive the reminder.")
+                            } else if reminders.alarmPaused {
+                                Text("Paused while a sleep log is open.")
+                            } else if let next = reminders.nextAlarm {
+                                Text("Scheduled by iOS · \(next.formatted(date: .abbreviated, time: .shortened))")
+                            } else {
+                                Text("No alarm confirmed by iOS yet.")
+                            }
                         }
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("reminders.alarmStatus")
                     }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(HomeColor.stage.ignoresSafeArea())
             .tint(HomeColor.accent)
+            .onAppear { reminders.refreshPermission() }
             .navigationTitle("Smart Reminders")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

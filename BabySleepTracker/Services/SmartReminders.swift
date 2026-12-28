@@ -83,6 +83,14 @@ struct ReminderSchedule {
 
     init() {}
 
+    // Backgrounding clears private data and can publish one last plan update.
+    // Only an accessible store can tell us the profile is actually gone.
+    static func refreshed(_ previous: Self?, plan: HomePlanPresentation, store: any PrivateDataStore) -> Self? {
+        guard store.isAvailable else { return previous }
+        guard plan.readable, store.bool(forKey: "profileSetupComplete_v1") else { return nil }
+        return Self(plan: plan)
+    }
+
     init(plan: HomePlanPresentation) {
         let calendar = plan.calendar
         let routine = plan.evaluation.routine
@@ -157,6 +165,9 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     @Published private(set) var authorization: UNAuthorizationStatus = .notDetermined
     @Published private(set) var enabled = Set(ReminderKind.allCases.filter { UserDefaults.standard.bool(forKey: $0.key) })
     @Published private(set) var failed = false
+    @Published private(set) var nextAlarm: Date?
+    @Published private(set) var notificationCenterDisabled = false
+    @Published private(set) var alarmPaused = false
     private var schedule: ReminderSchedule?
     private var lastTriggers: [ReminderKind: DateComponents]?
     private var permissionCheck: Task<Void, Never>?
@@ -177,10 +188,11 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
             let settings = await center.notificationSettings()
             guard !Task.isCancelled else { return }
             authorization = settings.authorizationStatus
+            notificationCenterDisabled = settings.notificationCenterSetting == .disabled
             #if DEBUG
             CaregiverPush.shared.refresh()
             #endif
-            reconcile()
+            reconcile(verifyExisting: true)
         }
     }
 
@@ -200,12 +212,12 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     }
 
     func update(_ plan: HomePlanPresentation) {
-        guard plan.readable, SecureDataStore.shared.bool(forKey: "profileSetupComplete_v1") else {
-            schedule = nil
+        schedule = ReminderSchedule.refreshed(schedule, plan: plan, store: SecureDataStore.shared)
+        alarmPaused = schedule?.sleeping == true
+        guard schedule != nil else {
             cancelAll()
             return
         }
-        schedule = ReminderSchedule(plan: plan)
         reconcile()
     }
 
@@ -222,7 +234,7 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
         reconcile()
     }
 
-    func reconcile() {
+    func reconcile(verifyExisting: Bool = false) {
         guard var schedule else { return }
         guard [.authorized, .provisional, .ephemeral].contains(authorization) else {
             cancelAll()
@@ -233,9 +245,14 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
         let alarm = defaults.object(forKey: "reminderAlarmMinute") as? Int ?? 9 * 60
         let triggers = schedule.triggers(enabled: enabled, quiet: quiet, alarm: alarm,
                                          now: Date(), calendar: .current)
-        guard triggers != lastTriggers || failed else { return }
+        guard triggers != lastTriggers || failed else {
+            if verifyExisting, let alarm = triggers[.alarm] { verifyAlarm(alarm) }
+            return
+        }
         let changes = ReminderChanges(previous: failed ? nil : lastTriggers, desired: triggers)
         failed = false
+        if changes.remove.contains(ReminderKind.alarm.id) { nextAlarm = nil }
+        lastTriggers = triggers
         center.removePendingNotificationRequests(withIdentifiers: changes.remove)
         for (kind, parts) in changes.add {
             let content = UNMutableNotificationContent()
@@ -246,16 +263,37 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
             let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: parts.day == nil)
             let request = UNNotificationRequest(identifier: kind.id, content: content, trigger: trigger)
             center.add(request) { error in
-                guard error != nil else { return }
+                let rejected = error != nil
                 Task { @MainActor in
-                    if self.lastTriggers?[kind] == parts { self.failed = true }
+                    guard self.lastTriggers?[kind] == parts else { return }
+                    if rejected { self.failed = true }
+                    else if kind == .alarm { self.verifyAlarm(parts) }
                 }
             }
         }
-        lastTriggers = triggers
+        if verifyExisting, changes.add[.alarm] == nil, let alarm = triggers[.alarm] {
+            verifyAlarm(alarm)
+        }
+    }
+
+    // Show the actual system queue, never a date inferred from the picker.
+    private func verifyAlarm(_ expected: DateComponents) {
+        center.getPendingNotificationRequests { requests in
+            let request = requests.first { $0.identifier == ReminderKind.alarm.id }
+            let trigger = request?.trigger as? UNCalendarNotificationTrigger
+            let matches = trigger?.dateComponents.hour == expected.hour &&
+                trigger?.dateComponents.minute == expected.minute && trigger?.repeats == true
+            let date = matches ? trigger?.nextTriggerDate() : nil
+            Task { @MainActor in
+                guard self.lastTriggers?[.alarm] == expected else { return }
+                self.nextAlarm = date
+                if date == nil { self.failed = true }
+            }
+        }
     }
 
     private func cancelAll() {
+        nextAlarm = nil
         lastTriggers = nil
         weeklyDate = nil
         let ids = ReminderKind.allCases.map(\.id)

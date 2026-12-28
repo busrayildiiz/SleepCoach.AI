@@ -100,6 +100,23 @@ final class SmartReminderTests: XCTestCase {
         XCTAssertEqual(overnight.dates[.review], at(7, 30, day: 5))
     }
 
+    func testLockPreservesAlarmUntilAccessibleProfileIsRemoved() throws {
+        let store = TestPrivateDataStore()
+        store.set(true, forKey: "profileSetupComplete_v1")
+        let current = plan(now: at(12))
+        let active = try XCTUnwrap(ReminderSchedule.refreshed(nil, plan: current, store: store))
+        store.isAvailable = false
+        let locked = try XCTUnwrap(ReminderSchedule.refreshed(active, plan: current, store: store))
+        let alarm = locked.triggers(enabled: [.alarm], quiet: QuietHours(), alarm: 723,
+                                    now: at(12), calendar: calendar)
+        XCTAssertEqual(alarm[.alarm], DateComponents(hour: 12, minute: 3))
+        XCTAssertTrue(locked.triggers(enabled: [.alarm], quiet: QuietHours(enabled: true, start: 720, end: 730),
+                                      alarm: 723, now: at(12), calendar: calendar).isEmpty)
+        store.isAvailable = true
+        store.removeObject(forKey: "profileSetupComplete_v1")
+        XCTAssertNil(ReminderSchedule.refreshed(locked, plan: current, store: store))
+    }
+
     func testChangingQuietHoursCancelsOnlyAffectedPendingRequests() {
         var schedule = ReminderSchedule()
         schedule.dates[.nap] = at(10)
