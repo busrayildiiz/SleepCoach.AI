@@ -980,6 +980,43 @@ private struct ReminderSettings: View {
         .accessibilityIdentifier(kind.id)
     }
 
+    @ViewBuilder private var soundAccess: some View {
+        if reminders.canPlaySounds {
+            LabeledContent("iOS notification sounds", value: "Allowed")
+                .accessibilityIdentifier("reminders.sound.allowed")
+        } else if reminders.authorization == .provisional {
+            Button("Allow audible notifications") { reminders.refreshPermission(request: true) }
+        } else if reminders.authorization == .authorized || reminders.authorization == .ephemeral {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("iOS hasn’t enabled sounds for this app. Notifications may arrive silently.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Open Notification Settings") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                }
+            }
+            .accessibilityIdentifier("reminders.sound.blocked")
+        }
+    }
+
+    #if DEBUG
+    @ViewBuilder private var soundCheck: some View {
+        if let delivery = reminders.soundCheckDate {
+            Text("Lock your iPhone now. Test scheduled for \(delivery.formatted(date: .omitted, time: .standard)).")
+                .font(.footnote)
+            Button("Cancel sound test") { reminders.cancelSoundCheck() }
+        } else {
+            Menu("Test sound in 10 seconds") {
+                Button("SoftPing") { reminders.testSound(system: false) }
+                Button("iPhone Default") { reminders.testSound(system: true) }
+            }
+            .accessibilityIdentifier("reminders.testSound")
+            if let message = reminders.soundCheckMessage {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+    #endif
+
     var body: some View {
         NavigationStack {
             Form {
@@ -999,10 +1036,8 @@ private struct ReminderSettings: View {
                             if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                         }
                     }
-                    if reminders.soundsDisabled && reminders.authorization != .denied {
-                        Button("Notification sounds are off. Open iOS Settings") {
-                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-                        }
+                    if !reminders.enabled.contains(.alarm) || reminders.alarmStyle == .silent {
+                        soundAccess
                     }
                     LabeledContent("Quiet Hours", value: quiet.summary)
                 } footer: {
@@ -1058,6 +1093,12 @@ private struct ReminderSettings: View {
                         }
                         .font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("reminders.alarmStatus")
+                        if reminders.alarmStyle == .sound {
+                            soundAccess
+                            #if DEBUG
+                            if reminders.canPlaySounds { soundCheck }
+                            #endif
+                        }
                         if reminders.alarmStyle == .sound, let prompt = reminders.alarmPrompt, !quiet.contains(minute: alarm) {
                             Button("Allow during this sleep") { pendingAlarm = prompt }
                                 .accessibilityIdentifier("reminders.allowDuringSleep")

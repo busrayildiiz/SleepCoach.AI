@@ -96,6 +96,17 @@ enum ReminderKind: String, CaseIterable, Identifiable {
     }
 }
 
+// Older builds requested .alert alone. An existing authorization does not
+// establish that this installation has ever registered the .sound option.
+enum ReminderSoundRegistration {
+    static let key = "reminderSoundRequested_v1"
+
+    static func needsUpgrade(authorized: Bool, registered: Bool, enabled: Set<ReminderKind>,
+                             alarmStyle: AlarmStyle) -> Bool {
+        authorized && !registered && enabled.contains { $0.playsSound(alarmStyle: alarmStyle) }
+    }
+}
+
 struct ReminderSchedule {
     var dates: [ReminderKind: Date] = [:]
     private var openSleeps: Set<UUID> = []
@@ -174,6 +185,12 @@ struct ReminderSchedule {
         }
     }
 
+    #if DEBUG
+    func allowsSoundCheck(at now: Date, delivery: Date, quiet: QuietHours, calendar: Calendar) -> Bool {
+        !sleeping && !quiet.contains(now, calendar: calendar) && !quiet.contains(delivery, calendar: calendar)
+    }
+    #endif
+
     // Match local wall time in the system scheduler. Never postpone a skipped reminder.
     func triggers(enabled: Set<ReminderKind>, quiet: QuietHours, alarm: Int,
                   now: Date, calendar: Calendar, alarmStyle: AlarmStyle = .sound) -> [ReminderKind: DateComponents] {
@@ -221,7 +238,10 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     @Published private(set) var notificationCenterDisabled = false
     @Published private var schedule: ReminderSchedule?
     @Published private(set) var alarmStyle = AlarmStyle.load(from: .standard)
-    @Published private(set) var soundsDisabled = false
+    @Published private(set) var soundSetting: UNNotificationSetting?
+    var canPlaySounds: Bool {
+        (authorization == .authorized || authorization == .ephemeral) && soundSetting == .enabled
+    }
     private var scheduledStyle: AlarmStyle?
     var alarmPrompt: ReminderSchedule.AlarmPrompt? { schedule?.alarmPrompt }
 
@@ -239,6 +259,7 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
 
     private var lastTriggers: [ReminderKind: DateComponents]?
     private var permissionCheck: Task<Void, Never>?
+    private var requestingPermission = false
     private var weeklyDate: Date?
 
     func install() {
@@ -247,17 +268,37 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     }
 
     func refreshPermission(request: Bool = false) {
+        // Becoming active after an iOS prompt must not cancel its result.
+        guard !requestingPermission else { return }
         permissionCheck?.cancel()
+        requestingPermission = request
         permissionCheck = Task {
-            if request {
-                do { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
-                catch { failed = true }
-            }
-            let settings = await center.notificationSettings()
+            var settings = await center.notificationSettings()
             guard !Task.isCancelled else { return }
+            defer { requestingPermission = false }
+            let upgrade = ReminderSoundRegistration.needsUpgrade(
+                authorized: settings.authorizationStatus == .authorized,
+                registered: defaults.bool(forKey: ReminderSoundRegistration.key),
+                enabled: enabled, alarmStyle: alarmStyle)
+            if upgrade || (request && settings.authorizationStatus != .denied) {
+                requestingPermission = true
+                do {
+                    let granted = try await center.requestAuthorization(options: [.alert, .sound])
+                    if granted { defaults.set(true, forKey: ReminderSoundRegistration.key) }
+                } catch { failed = true }
+                // iOS can grant alerts while still blocking sounds. Only the
+                // settings read after registration can tell the UI which applies.
+                settings = await center.notificationSettings()
+            }
+            let previouslyAudible = canPlaySounds
             authorization = settings.authorizationStatus
-            soundsDisabled = settings.soundSetting == .disabled
+            soundSetting = settings.soundSetting
             notificationCenterDisabled = settings.notificationCenterSetting == .disabled
+            if canPlaySounds && (!previouslyAudible || upgrade) {
+                // Replace requests scheduled before sound was available, even
+                // when the time and the user's selected style stayed the same.
+                lastTriggers = nil
+            }
             #if DEBUG
             CaregiverPush.shared.refresh()
             #endif
@@ -280,7 +321,11 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
             if kind == .weekly, defaults.object(forKey: "lastWeeklyReview") == nil {
                 defaults.set(Date(), forKey: "lastWeeklyReview")
             }
-            if authorization == .notDetermined { refreshPermission(request: true) }
+            if authorization == .notDetermined {
+                refreshPermission(request: true)
+            } else if kind.playsSound(alarmStyle: alarmStyle) {
+                refreshPermission()
+            }
         } else {
             enabled.remove(kind)
             if kind == .weekly { weeklyDate = nil }
@@ -310,6 +355,26 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
         reconcile()
     }
 
+    private static let softPingURL = Bundle.main.url(forResource: "SoftPing", withExtension: "wav")
+
+    static func content(for kind: ReminderKind, style: AlarmStyle) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = kind.title
+        content.body = kind.message
+        if kind.playsSound(alarmStyle: style) {
+            content.interruptionLevel = .active
+            if let file = softPingURL {
+                content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: file.lastPathComponent))
+            } else {
+                content.sound = .default
+            }
+        } else {
+            content.interruptionLevel = .passive
+            content.sound = nil
+        }
+        return content
+    }
+
     func reconcile(verifyExisting: Bool = false) {
         guard var schedule else { return }
         guard [.authorized, .provisional, .ephemeral].contains(authorization) else {
@@ -318,6 +383,13 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
         }
         schedule.dates[.weekly] = weeklyDate
         let quiet = QuietHours(rawValue: defaults.string(forKey: "quietHours") ?? "") ?? QuietHours()
+        #if DEBUG
+        if let delivery = soundCheckDate,
+           !canPlaySounds || !enabled.contains(.alarm) || alarmStyle != .sound ||
+           !schedule.allowsSoundCheck(at: Date(), delivery: delivery, quiet: quiet, calendar: .current) {
+            cancelSoundCheck()
+        }
+        #endif
         let alarm = defaults.object(forKey: "reminderAlarmMinute") as? Int ?? 9 * 60
         let triggers = schedule.triggers(enabled: enabled, quiet: quiet, alarm: alarm,
                                          now: Date(), calendar: .current, alarmStyle: alarmStyle)
@@ -335,12 +407,7 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
         lastTriggers = triggers
         center.removePendingNotificationRequests(withIdentifiers: changes.remove)
         for (kind, parts) in changes.add {
-            let content = UNMutableNotificationContent()
-            content.title = kind.title
-            content.body = kind.message
-            let audible = kind.playsSound(alarmStyle: style)
-            content.interruptionLevel = audible ? .active : .passive
-            content.sound = audible ? UNNotificationSound(named: UNNotificationSoundName(rawValue: "SoftPing.wav")) : nil
+            let content = Self.content(for: kind, style: style)
             let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: parts.day == nil)
             let request = UNNotificationRequest(identifier: kind.id, content: content, trigger: trigger)
             center.add(request) { error in
@@ -365,7 +432,8 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
             let trigger = request?.trigger as? UNCalendarNotificationTrigger
             let matches = trigger?.dateComponents.hour == expected.hour &&
                 trigger?.dateComponents.minute == expected.minute && trigger?.repeats == true &&
-                (request?.content.sound != nil) == (style == .sound)
+                (request?.content.sound != nil) == (style == .sound) &&
+                request?.content.interruptionLevel == (style == .sound ? .active : .passive)
             let date = matches ? trigger?.nextTriggerDate() : nil
             Task { @MainActor in
                 guard self.lastTriggers?[.alarm] == expected, self.scheduledStyle == style else { return }
@@ -376,6 +444,9 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     }
 
     private func cancelAll() {
+        #if DEBUG
+        cancelSoundCheck()
+        #endif
         nextAlarm = nil
         lastTriggers = nil
         scheduledStyle = nil
@@ -385,6 +456,60 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     }
 
     #if DEBUG
+    // An opt-in device check uses the same delivery path as a real alarm.
+    // It never changes the daily alarm or plays audio outside the iOS notification system.
+    private static let soundCheckID = "sleepcoach.debug.soundCheck"
+    @Published private(set) var soundCheckDate: Date?
+    @Published private(set) var soundCheckMessage: String?
+
+    func cancelSoundCheck() {
+        center.removePendingNotificationRequests(withIdentifiers: [Self.soundCheckID])
+        soundCheckDate = nil
+        soundCheckMessage = nil
+    }
+
+    func testSound(system: Bool) {
+        guard soundCheckDate == nil, canPlaySounds, enabled.contains(.alarm), alarmStyle == .sound else { return }
+        guard let schedule else {
+            soundCheckMessage = "Open Home to refresh your sleep plan, then try again."
+            return
+        }
+        let now = Date()
+        let calendar = Calendar.current
+        let delivery = Date(timeIntervalSinceReferenceDate: ceil(now.timeIntervalSinceReferenceDate) + 10)
+        let quiet = QuietHours(rawValue: defaults.string(forKey: "quietHours") ?? "") ?? QuietHours()
+        guard schedule.allowsSoundCheck(at: now, delivery: delivery, quiet: quiet, calendar: calendar) else {
+            soundCheckMessage = "Try again outside Quiet Hours and after the current sleep ends."
+            return
+        }
+        guard system || Self.softPingURL != nil else {
+            soundCheckMessage = "SoftPing.wav is missing from this build. Try iPhone Default."
+            return
+        }
+        let content = Self.content(for: .alarm, style: .sound)
+        if system { content.sound = .default }
+        content.title = system ? "iPhone sound test" : "SoftPing test"
+        content.body = "This is a test. Your daily alarm hasn’t changed."
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: delivery)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+        let request = UNNotificationRequest(identifier: Self.soundCheckID, content: content, trigger: trigger)
+        soundCheckMessage = nil
+        soundCheckDate = delivery
+        center.add(request) { error in
+            let failed = error != nil
+            Task { @MainActor in
+                guard self.soundCheckDate == delivery else { return }
+                if failed {
+                    self.soundCheckDate = nil
+                    self.soundCheckMessage = "iOS couldn’t schedule the test. Try again."
+                    return
+                }
+                try? await Task.sleep(for: .seconds(12))
+                if self.soundCheckDate == delivery { self.soundCheckDate = nil }
+            }
+        }
+    }
+
     func caregiverUpdate(started: Bool) {
         guard defaults.bool(forKey: "familyDevAlerts"), authorization == .authorized,
               !inQuietHours else { return }
@@ -437,6 +562,12 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
         Task { @MainActor in
             var allowed = lastTriggers?.keys.contains { $0.id == id } == true
             #if DEBUG
+            if id == Self.soundCheckID {
+                let allowed = soundCheckDate != nil && !inQuietHours && canPlaySounds &&
+                    schedule?.sleeping == false && enabled.contains(.alarm) && alarmStyle == .sound
+                completionHandler(allowed ? [.list, .banner, .sound] : [])
+                return
+            }
             if caregiver || id == "familyDevUpdate" { allowed = defaults.bool(forKey: "familyDevAlerts") }
             #endif
             guard allowed, !inQuietHours else { completionHandler([]); return }

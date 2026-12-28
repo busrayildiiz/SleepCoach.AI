@@ -1,4 +1,8 @@
 import XCTest
+#if canImport(UserNotifications) && canImport(AVFoundation)
+import UserNotifications
+import AVFoundation
+#endif
 @testable import BabySleepTracker
 
 final class QuietHoursTests: XCTestCase {
@@ -65,6 +69,53 @@ final class SmartReminderTests: XCTestCase {
         let missed = ReminderSchedule(plan: plan(now: at(19), wake: true, bedtime: at(19, 15)))
         XCTAssertEqual(missed.dates[.bedtime], at(19, 30, day: 5))
     }
+
+    func testSoundUpgradeOnlyForExistingAuthorizedAudibleReminders() {
+        func upgrade(_ kinds: Set<ReminderKind>, _ style: AlarmStyle = .sound,
+                     authorized: Bool = true, registered: Bool = false) -> Bool {
+            ReminderSoundRegistration.needsUpgrade(authorized: authorized, registered: registered,
+                                                   enabled: kinds, alarmStyle: style)
+        }
+        XCTAssertTrue(upgrade([.alarm]))
+        XCTAssertTrue(upgrade([.bedtime, .alarm], .silent))
+        XCTAssertFalse(upgrade([.review, .alarm], .silent))
+        XCTAssertFalse(upgrade([]))
+        XCTAssertFalse(upgrade([.alarm], authorized: false))
+        XCTAssertFalse(upgrade([.alarm], registered: true))
+    }
+
+    #if DEBUG
+    func testSoundCheckCannotCrossQuietBoundaryOrDisturbSleep() {
+        let quiet = QuietHours(enabled: true, start: 22 * 60, end: 7 * 60)
+        let awake = ReminderSchedule()
+        let now = at(22).addingTimeInterval(-10)
+        XCTAssertFalse(awake.allowsSoundCheck(at: now, delivery: at(22), quiet: quiet, calendar: calendar))
+        XCTAssertFalse(awake.allowsSoundCheck(at: at(7).addingTimeInterval(-1), delivery: at(7),
+                                              quiet: quiet, calendar: calendar))
+        XCTAssertTrue(awake.allowsSoundCheck(at: now, delivery: at(22).addingTimeInterval(-1),
+                                             quiet: quiet, calendar: calendar))
+        let nap = SleepRecord(date: at(10), duration: 0, isOngoing: true)
+        let sleeping = ReminderSchedule(plan: plan(now: at(11), wake: true, records: [nap]))
+        XCTAssertFalse(sleeping.allowsSoundCheck(at: at(11), delivery: at(11).addingTimeInterval(10),
+                                                quiet: quiet, calendar: calendar))
+    }
+    #endif
+
+    #if canImport(UserNotifications) && canImport(AVFoundation)
+    @MainActor
+    func testBundledSoundAndActualNotificationContent() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "SoftPing", withExtension: "wav"))
+        let file = try AVAudioFile(forReading: url)
+        XCTAssertGreaterThan(file.length, 0)
+        XCTAssertLessThan(Double(file.length) / file.processingFormat.sampleRate, 30)
+        let audible = SmartReminders.content(for: .alarm, style: .sound)
+        XCTAssertNotNil(audible.sound)
+        XCTAssertEqual(audible.interruptionLevel, .active)
+        XCTAssertNil(SmartReminders.content(for: .alarm, style: .silent).sound)
+        XCTAssertNil(SmartReminders.content(for: .review, style: .sound).sound)
+        XCTAssertNotNil(SmartReminders.content(for: .bedtime, style: .silent).sound)
+    }
+    #endif
 
     func testSoundPreferenceAndReplacementWithoutTimeChange() throws {
         let name = UUID().uuidString
