@@ -2,8 +2,6 @@ import SwiftUI
 
 @main
 struct BabySleepTrackerApp: App {
-    @AppStorage("appAppearance") private var appAppearance: String = "system"
-
     init() {
         #if DEBUG && targetEnvironment(simulator)
         // Explicit opt-in only in the UI-test runner's simulator app container.
@@ -50,15 +48,7 @@ struct BabySleepTrackerApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .preferredColorScheme(colorScheme)
-        }
-    }
-
-    private var colorScheme: ColorScheme? {
-        switch appAppearance {
-        case "light": return .light
-        case "dark":  return .dark
-        default:      return nil // sistem ayarına uy
+                .modifier(AppAppearanceModifier())
         }
     }
 }

@@ -9,6 +9,78 @@ import Foundation
 import SwiftUI
 import PhotosUI
 
+enum AppAppearance: String {
+    case system, light, dark, custom
+}
+
+struct AppearanceSchedule {
+    // Store local wall-clock minutes so a saved time follows the device when traveling.
+    let darkStart: Int
+    let lightStart: Int
+
+    var isValid: Bool {
+        (0..<1440).contains(darkStart) && (0..<1440).contains(lightStart) && darkStart != lightStart
+    }
+
+    static func minutes(at date: Date, calendar: Calendar) -> Int {
+        calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+    }
+
+    func scheme(at date: Date, calendar: Calendar) -> ColorScheme? {
+        guard isValid else { return nil }
+        let minute = Self.minutes(at: date, calendar: calendar)
+        let dark = darkStart < lightStart
+            ? minute >= darkStart && minute < lightStart
+            : minute >= darkStart || minute < lightStart
+        return dark ? .dark : .light
+    }
+}
+
+private struct AppearancePreferences: DynamicProperty {
+    @AppStorage("appAppearance") var mode: AppAppearance = .system
+    @AppStorage("appearanceDarkStartMinutes") var darkStart = 20 * 60
+    @AppStorage("appearanceLightStartMinutes") var lightStart = 7 * 60
+
+    var schedule: AppearanceSchedule {
+        AppearanceSchedule(darkStart: darkStart, lightStart: lightStart)
+    }
+}
+
+struct AppAppearanceModifier: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+    @State private var now = Date()
+    private var preferences = AppearancePreferences()
+
+    private var scheme: ColorScheme? {
+        switch preferences.mode {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        case .custom: return preferences.schedule.scheme(at: now, calendar: .current)
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let active = phase == .active && preferences.mode == .custom
+        return content
+            .preferredColorScheme(scheme)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                now = Date()
+            }
+            .task(id: active) {
+                guard active else { return }
+                // Align to the next whole minute. No timer runs for other modes or in the background.
+                while !Task.isCancelled {
+                    let current = Date()
+                    now = current
+                    let delay = 60 - current.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60)
+                    do { try await Task.sleep(for: .seconds(delay)) }
+                    catch { return }
+                }
+            }
+    }
+}
+
 @MainActor
 struct SettingsView: View {
     @Environment(\.isTabActive) private var isTabActive
@@ -32,7 +104,7 @@ struct SettingsView: View {
     @State private var storageError: String? = nil
     @State private var avatarImportTask: Task<Void, Never>? = nil
     @SecureStorage("babyName") private var babyName: String = "Baby"
-    @AppStorage("appAppearance") private var appAppearance: String = "system"
+    private var appearance = AppearancePreferences()
 
     private func loadRecords() {
         guard SecureDataStore.shared.isAvailable else {
@@ -156,10 +228,10 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 6)
             profileCard
-            appearanceCard
             remindersCard
-            privacySection
             summaryCard(SleepAccounting(records: records, now: Date(), calendar: .current))
+            appearanceCard
+            privacySection
             footer
         }
         .padding(.horizontal, 13)
@@ -237,7 +309,7 @@ struct SettingsView: View {
                     .frame(width: 68, height: 68)
                     .clipShape(Circle())
             } else {
-                HomeArt.nap.image(size: 60)
+                HomeArt.sleepCloud.image(size: 60)
             }
         }
         .frame(width: 68, height: 68)
@@ -267,18 +339,14 @@ struct SettingsView: View {
 
     // MARK: - Appearance
 
-    private enum Appearance: String, CaseIterable {
-        case system, light, dark
-    }
-
     private var appearanceCard: some View {
         HistoryCard {
             heading("Appearance")
             let layout = stackDetails ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
-                ForEach(Appearance.allCases, id: \.self) { choice in
-                    let selected = (Appearance(rawValue: appAppearance) ?? .system) == choice
-                    Button { appAppearance = choice.rawValue } label: {
+                ForEach([AppAppearance.system, .light, .dark], id: \.self) { choice in
+                    let selected = appearance.mode == choice
+                    Button { appearance.mode = choice } label: {
                         appearanceOption(choice, selected: selected)
                     }
                     .accessibilityLabel(Text(choice.rawValue.capitalized))
@@ -286,10 +354,61 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.appearance." + choice.rawValue)
                 }
             }
+            let custom = appearance.mode == .custom
+            Button { appearance.mode = .custom } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "clock")
+                        .foregroundStyle(HomeColor.accent)
+                        .accessibilityHidden(true)
+                    Text("Custom schedule")
+                        .homeFont(15, weight: custom ? .semibold : .medium, relativeTo: .subheadline)
+                    Spacer(minLength: 0)
+                    Image(systemName: custom ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(custom ? HomeColor.primary : HomeColor.muted)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .frame(minHeight: 48)
+                .background(custom ? HomeColor.inset : HomeColor.stage, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(
+                    custom ? HomeColor.accent : HomeColor.line, lineWidth: custom ? 1.6 : 1))
+                .contentShape(Rectangle())
+            }
+            .accessibilityAddTraits(custom ? .isSelected : [])
+            .accessibilityHint("Choose when to switch between dark and light each day.")
+            .accessibilityIdentifier("settings.appearance.custom")
+            if custom {
+                scheduleTime("Dark from", minutes: appearance.$darkStart, id: "darkStart")
+                scheduleTime("Light from", minutes: appearance.$lightStart, id: "lightStart")
+                if !appearance.schedule.isValid {
+                    note("Choose two different times. Until then, the app follows your system appearance.")
+                }
+            }
         }
     }
 
-    private func appearanceOption(_ choice: Appearance, selected: Bool) -> some View {
+    private func scheduleTime(_ title: LocalizedStringKey, minutes: Binding<Int>, id: String) -> some View {
+        // A fixed reference day avoids losing a selectable hour during a daylight-saving change.
+        var clock = Calendar(identifier: .gregorian)
+        clock.timeZone = TimeZone(secondsFromGMT: 0)!
+        let selection = Binding<Date>(
+            get: { Date(timeIntervalSinceReferenceDate: Double(minutes.wrappedValue) * 60) },
+            set: { [clock] date in minutes.wrappedValue = AppearanceSchedule.minutes(at: date, calendar: clock) }
+        )
+        let layout = stackDetails ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+        return layout {
+            Text(title).homeFont(15, weight: .medium, relativeTo: .subheadline).accessibilityHidden(true)
+            if !stackDetails { Spacer() }
+            DatePicker(title, selection: selection, displayedComponents: .hourAndMinute)
+                .datePickerStyle(.compact)
+                .labelsHidden()
+                .environment(\.timeZone, clock.timeZone)
+                .accessibilityIdentifier("settings.appearance." + id)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    }
+
+    private func appearanceOption(_ choice: AppAppearance, selected: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 16)
         let layout = stackDetails ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 4))
         return layout {
@@ -330,7 +449,12 @@ struct SettingsView: View {
         HistoryCard {
             heading("Reminders")
             Toggle(isOn: $napRemindersOn) {
-                rowLabel("Nap reminders", icon: "bell.fill", warm: true)
+                HStack(spacing: 10) {
+                    HomeArt.nap.image(size: 36)
+                    Text("Nap reminders").homeFont(15, weight: .medium, relativeTo: .subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minHeight: 44)
             .accessibilityIdentifier("settings.napReminders")
@@ -472,13 +596,13 @@ struct SettingsView: View {
         HomeColor.line.frame(height: 1).padding(.leading, 46)
     }
 
-    private func rowLabel(_ title: LocalizedStringKey, icon: String, warm: Bool = false) -> some View {
+    private func rowLabel(_ title: LocalizedStringKey, icon: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(warm ? HomeColor.warm : HomeColor.accent)
+                .foregroundStyle(HomeColor.accent)
                 .frame(minWidth: 34, minHeight: 34)
-                .background(warm ? HomeColor.breakTile : HomeColor.inset, in: RoundedRectangle(cornerRadius: 12))
+                .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
             Text(title).homeFont(15, weight: .medium, relativeTo: .subheadline)
                 .fixedSize(horizontal: false, vertical: true)
