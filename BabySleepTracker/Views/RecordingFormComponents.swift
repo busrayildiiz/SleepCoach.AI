@@ -88,14 +88,19 @@ extension EnvironmentValues {
 
 struct RecordingScreen<Content: View>: View {
     let title: String
-    let saveTitle: String
+    let saveTitle: String?
     let saveEnabled: Bool
     let onCancel: () -> Void
     let onSave: () -> Void
     var spacing: CGFloat = 34
     var usesEntryCard = false
     var cancelTitle = "Cancel"
-    private var background: Color { usesEntryCard ? HomeColor.stage : RecordingColor.background }
+    var identifierPrefix = "recording"
+    var backgroundColor = RecordingColor.background
+    var saveCornerRadius: CGFloat? = nil
+    var saveHorizontalPadding: CGFloat = 20
+    var cancelColor = RecordingColor.accent
+    private var background: Color { usesEntryCard ? HomeColor.stage : backgroundColor }
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -112,17 +117,20 @@ struct RecordingScreen<Content: View>: View {
         }
         .background(background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Group {
-                if usesEntryCard {
-                    SleepEntrySave(title: saveTitle, enabled: saveEnabled, action: onSave)
-                } else {
-                    RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave)
+            if let saveTitle {
+                Group {
+                    if usesEntryCard {
+                        SleepEntrySave(title: saveTitle, enabled: saveEnabled, action: onSave)
+                    } else {
+                        RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave,
+                                            identifier: "\(identifierPrefix).save", cornerRadius: saveCornerRadius)
+                    }
                 }
+                .padding(.horizontal, usesEntryCard ? 16 : saveHorizontalPadding)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+                .background(background)
             }
-            .padding(.horizontal, usesEntryCard ? 16 : 20)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
-            .background(background)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -130,7 +138,8 @@ struct RecordingScreen<Content: View>: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button(cancelTitle, action: onCancel)
-                    .accessibilityIdentifier("recording.cancel")
+                    .tint(usesEntryCard ? HomeColor.accent : cancelColor)
+                    .accessibilityIdentifier("\(identifierPrefix).cancel")
             }
         }
         .tint(usesEntryCard ? HomeColor.accent : RecordingColor.accent)
@@ -566,6 +575,8 @@ struct RecordingSaveButton: View {
     let title: String
     let enabled: Bool
     let action: () -> Void
+    var identifier = "recording.save"
+    var cornerRadius: CGFloat? = nil
 
     var body: some View {
         Button(action: action) {
@@ -575,11 +586,18 @@ struct RecordingSaveButton: View {
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .foregroundStyle(enabled ? Color.white : RecordingColor.secondary)
-                .background(Capsule().fill(enabled ? RecordingColor.actionFill : RecordingColor.inset))
+                .background {
+                    let fill = enabled ? RecordingColor.actionFill : RecordingColor.inset
+                    if let cornerRadius {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill)
+                    } else {
+                        Capsule().fill(fill)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityIdentifier("recording.save")
+        .accessibilityIdentifier(identifier)
     }
 }
 

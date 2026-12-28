@@ -151,15 +151,39 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(back.label.contains("Today · Awake now"), back.label)
             capture(dark ? "historical-empty-dark" : "historical-empty-light", app: app)
 
-            if !dark {
-                home.tap(event("morningWake", app: app))
-                let historicalWake = app.navigationBars["Historical Morning Wake"]
-                XCTAssertTrue(historicalWake.waitForExistence(timeout: 5))
-                let displayDate = Date.FormatStyle(date: .long, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
-                XCTAssertTrue(app.staticTexts[expectedDay.formatted(displayDate)].exists)
-                app.buttons["history.wake.cancel"].tap()
-                waitForDismissal(historicalWake)
+            home.tap(event("morningWake", app: app))
+            let wakeEditor = app.navigationBars["Historical Morning Wake"]
+            XCTAssertTrue(wakeEditor.waitForExistence(timeout: 5))
+            let displayDate = Date.FormatStyle(date: .long, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
+            XCTAssertTrue(app.staticTexts[expectedDay.formatted(displayDate)].exists)
+            XCTAssertFalse(app.datePickers["history.wake.date"].exists)
+            let wheels = app.datePickers["history.wake.dateTime"].pickerWheels
+            let hour = wheels.element(boundBy: 0)
+            let minute = wheels.element(boundBy: 1)
+            XCTAssertTrue(minute.waitForExistence(timeout: 5))
+            XCTAssertEqual(wheels.count, 2)
+            let paddedHour = (hour.value as? String)?.hasPrefix("00") == true
+            hour.adjust(toPickerWheelValue: paddedHour ? "07" : "7")
+            minute.adjust(toPickerWheelValue: "30")
+            let saveWake = app.buttons["history.wake.save"]
+            XCTAssertFalse(saveWake.isEnabled)
+            XCTAssertGreaterThanOrEqual(saveWake.frame.height, 52)
+            let observed = app.switches["history.wake.confirmation"]
+            let toggle = observed.switches.firstMatch
+            (toggle.exists ? toggle : observed).tap()
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: saveWake)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+            XCTAssertTrue(saveWake.isHittable)
+            capture(dark ? "historical-wake-confirmed-dark" : "historical-wake-confirmed-light", app: app)
+            minute.adjust(toPickerWheelValue: "15")
+            let reset = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: saveWake)
+            XCTAssertEqual(XCTWaiter.wait(for: [reset], timeout: 5), .completed)
+            XCTAssertEqual(observed.value as? String, "0")
+            capture(dark ? "historical-wake-dark" : "historical-wake-light", app: app)
+            app.buttons["history.wake.cancel"].tap()
+            waitForDismissal(wakeEditor)
 
+            if !dark {
                 home.tap(event("bedtime", app: app))
                 let historicalNight = app.navigationBars["Record Night Sleep"]
                 XCTAssertTrue(historicalNight.waitForExistence(timeout: 5))
@@ -573,11 +597,9 @@ final class TodayPlanUITests: XCTestCase {
 
     func testHistoricalWakeEditorGatesSaveAndReturnsToSavedDayAtAccessibilitySize() {
         let app = launch("completed", large: true)
-        let details = app.buttons["home.overview.details"]
-        reveal(details, app: app)
-        details.tap()
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         let detail = app.navigationBars["Day detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.waitForExistence(timeout: 15))
         let selectedDate = app.staticTexts["history.day.date"]
         XCTAssertTrue(selectedDate.waitForExistence(timeout: 5))
         let todayLabel = selectedDate.label
@@ -601,11 +623,11 @@ final class TodayPlanUITests: XCTestCase {
         let save = app.buttons["history.wake.save"]
         let confirmation = app.switches["history.wake.confirmation"]
         let datePicker = app.descendants(matching: .any).matching(identifier: "history.wake.dateTime").firstMatch
-        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
-        XCTAssertTrue(save.exists)
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
         XCTAssertTrue(confirmation.exists)
         XCTAssertTrue(datePicker.exists)
+        XCTAssertTrue(app.datePickers["history.wake.date"].exists)
         app.buttons["history.wake.cancel"].tap()
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         XCTAssertEqual(selectedDate.label, todayLabel)
@@ -624,30 +646,41 @@ final class TodayPlanUITests: XCTestCase {
         let switchControl = confirmation.switches.firstMatch
         // At AX XXXL the row is much taller than the nested switch. A partially
         // visible switch can be hittable while its center is still clipped.
-        let screen = app.frame
+        let window = app.windows.firstMatch
+        let screen = window.frame
         let contentTop = app.navigationBars["Historical Morning Wake"].frame.maxY
+        let viewport = CGRect(x: screen.minX, y: contentTop, width: screen.width,
+                              height: save.frame.minY - contentTop)
+        let dateFrame = app.datePickers["history.wake.date"].frame
+        XCTAssertGreaterThanOrEqual(dateFrame.minX, screen.minX)
+        XCTAssertLessThanOrEqual(dateFrame.maxX, screen.maxX)
         func switchIsVisible() -> Bool {
             guard switchControl.exists, switchControl.isHittable else { return false }
             let frame = switchControl.frame
-            return frame.minY >= contentTop && screen.contains(frame)
+            return viewport.contains(frame)
         }
-        for _ in 0..<4 where !switchIsVisible() { app.swipeUp() }
+        // Drag along the sheet margin so the time wheel cannot consume the swipe.
+        let start = window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: 8, dy: viewport.maxY - screen.minY - 24))
+        let end = start.withOffset(CGVector(dx: 0, dy: -viewport.height * 0.65))
+        for _ in 0..<4 where !switchIsVisible() {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         XCTAssertTrue(switchIsVisible(),
                       failureDetails("The nested confirmation switch could not be reached."))
         XCTAssertTrue(confirmation.isEnabled && switchControl.isEnabled,
                       failureDetails("The confirmation switch was disabled."))
         XCTAssertEqual(confirmation.value as? String, "0", failureDetails("A reopened editor must start unconfirmed."))
-        let viewport = CGRect(x: screen.minX, y: contentTop, width: screen.width, height: screen.maxY - contentTop)
         guard setVisibleSwitch(confirmation, to: true, in: viewport) else {
             XCTFail(failureDetails("The confirmation switch did not turn on."))
             return
         }
 
-        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
         let saveEnabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
         XCTAssertEqual(XCTWaiter.wait(for: [saveEnabled], timeout: 5), .completed,
                        failureDetails("Save did not enable after confirmation."))
         XCTAssertTrue(save.isEnabled, failureDetails("Save was disabled before submission."))
+        XCTAssertTrue(save.isHittable)
         save.tap()
         dismissSavedPlanUpdate(in: app)
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
@@ -790,10 +823,8 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     private func openDayDetailForWakeCorrection(_ app: XCUIApplication) -> String {
-        let details = app.buttons["home.overview.details"]
-        reveal(details, app: app)
-        details.tap()
-        XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 5))
+        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
+        XCTAssertTrue(app.navigationBars["Day detail"].waitForExistence(timeout: 15), app.debugDescription)
         let date = app.staticTexts["history.day.date"]
         XCTAssertTrue(date.waitForExistence(timeout: 5))
         let dayLabel = date.label

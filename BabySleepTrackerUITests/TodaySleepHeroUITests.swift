@@ -2,14 +2,15 @@ import XCTest
 
 @MainActor
 final class TodaySleepHeroUITests: XCTestCase {
-    private func launch(_ scenario: String, live: Bool = false, large: Bool = false, dark: Bool = false,
+    private func launch(_ scenario: String, live: Bool = false, sameDaySave: Bool = false, large: Bool = false, dark: Bool = false,
                         nightStartsToday: Bool = false, xxl: Bool = false, historicalNightStart: Date? = nil, cardReference: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM agent.
         app.launchEnvironment["SLEEP_HERO_UI_TESTS"] = "1"
         app.launchEnvironment["SLEEP_HERO_SCENARIO"] = scenario
-        if live { app.launchEnvironment["SLEEP_HERO_LIVE_CLOCK"] = "1" }
+        if sameDaySave { app.launchEnvironment["SLEEP_HERO_SAME_DAY_SAVE"] = "1" }
+        if live || sameDaySave { app.launchEnvironment["SLEEP_HERO_LIVE_CLOCK"] = "1" }
         if nightStartsToday { app.launchEnvironment["SLEEP_HERO_NIGHT_STARTS_TODAY"] = "1" }
         if dark { app.launchEnvironment["SLEEP_HERO_DARK"] = "1" }
         if xxl { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"] }
@@ -138,7 +139,7 @@ final class TodaySleepHeroUITests: XCTestCase {
     }
 
     func testNapEndRequiresSaveAndBreakKeepsParentRoute() {
-        let app = launch("napActive", live: true)
+        let app = launch("napActive", sameDaySave: true)
         let finish = app.buttons["home.plan.finishNap"]
         XCTAssertTrue(finish.waitForExistence(timeout: 5))
         XCTAssertEqual(finish.label, "Finish Nap")
@@ -185,7 +186,7 @@ final class TodaySleepHeroUITests: XCTestCase {
     }
 
     func testFinishNapSheetRemainsUsableInDarkModeAtAccessibilitySize() {
-        let app = launch("napActive", live: true, large: true, dark: true)
+        let app = launch("napActive", sameDaySave: true, large: true, dark: true)
         let finish = app.buttons["home.plan.finishNap"]
         reveal(finish, app: app)
         finish.tap()
@@ -227,7 +228,7 @@ final class TodaySleepHeroUITests: XCTestCase {
     }
 
     func testBedtimeRecordNightCancelAndCompletedSave() {
-        let app = launch("bedtimeRoutine", live: true)
+        let app = launch("bedtimeRoutine", sameDaySave: true)
         let record = app.buttons["home.plan.event.bedtime"]
         reveal(record, app: app)
         record.tap()
