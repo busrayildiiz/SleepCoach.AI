@@ -266,13 +266,35 @@ sys.exit(74)
         self.assertEqual(self.status()["validation_exit_code"], 1)
         self.assertIn("log capture exited with 74", result.stdout)
 
+    def test_group_reports_executed_ui_time_and_slowest_cases_without_unit_time(self):
+        self.env["SHARD"] = "remaining"
+        result = self.run_build("""
+print("Test Case '-[BabySleepTrackerTests.UnitTests testUnit]' passed (92.300 seconds).")
+print("Test Case '-[BabySleepTrackerUITests.PlanTests testShort]' passed (0.250 seconds).")
+print("Test Case '-[BabySleepTrackerUITests.PlanTests testLong]' passed (12.750 seconds).")
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = (self.runner_temp / "summary.md").read_text()
+        self.assertIn("remaining", summary)
+        self.assertIn("2 UI tests", summary)
+        self.assertIn("13.0 seconds", summary)
+        self.assertLess(summary.index("testLong"), summary.index("testShort"))
+        self.assertNotIn("testUnit", summary)
+
     def test_compact_prebuild_preserves_failure_and_log(self):
         result = self.run_build('import sys; print("compile error"); sys.exit(65)', phase="prebuild")
         self.assertEqual(result.returncode, 65)
         self.assertIn("compile error", (self.artifacts / "prebuild/xcodebuild.log").read_text())
 
     def test_ax_before_suite_reboots_once_and_preserves_first_failure(self):
+        self.check_ax_recovery('XCTDaemonErrorDomain Code=18 "Timed out waiting for AX loaded notification"')
+
+    def test_xctfuture_accessibility_timeout_before_suite_recovers_without_rebuilding(self):
+        self.check_ax_recovery('com.apple.dt.XCTest.XCTFuture Code=1000 "Timed out while loading Accessibility."')
+
+    def check_ax_recovery(self, message):
         self.env["SIMULATOR_UDID"] = "selected"
+        self.env["INIT_ERROR"] = message
         self.fake_command("xcrun", """
 import os, sys
 from pathlib import Path
@@ -286,7 +308,7 @@ root = Path(os.environ["RUNNER_TEMP"])
 (root / "startup/TestResults.xcresult").mkdir()
 if (root / "commands").exists():
     sys.exit(0)
-print('Failed to initialize for UI testing: Error Domain=XCTDaemonErrorDomain Code=18 "Timed out waiting for AX loaded notification"')
+print('Failed to initialize for UI testing: Error Domain=' + os.environ['INIT_ERROR'])
 sys.exit(65)
 """
         result = self.run_build(code, phase="startup")
@@ -295,8 +317,19 @@ sys.exit(65)
                          ["simctl shutdown selected", "simctl bootstatus selected -b"])
         previous = self.artifacts / "startup/ax-failure"
         self.assertTrue((previous / "TestResults.xcresult").is_dir())
-        self.assertIn("Code=18", (previous / "xcodebuild.log").read_text())
+        self.assertIn(message, (previous / "xcodebuild.log").read_text())
         self.assertEqual(json.loads((previous / "validation-status.json").read_text())["validation_exit_code"], 65)
+
+    def test_other_xctfuture_errors_and_started_suites_are_not_retried(self):
+        for line in [
+            'Failed to initialize for UI testing: Error Domain=com.apple.dt.XCTest.XCTFuture Code=1000 "Other failure"',
+            "Test Suite 'All tests' started.\nFailed to initialize for UI testing: Error Domain="
+            'com.apple.dt.XCTest.XCTFuture Code=1000 "Timed out while loading Accessibility."',
+        ]:
+            with self.subTest(line=line):
+                result = self.run_build(f"import sys; print({line!r}); sys.exit(65)", phase="startup")
+                self.assertEqual(result.returncode, 65)
+                self.assertFalse((self.artifacts / "startup/ax-failure").exists())
 
     def test_ax_after_test_starts_does_not_retry(self):
         result = self.run_build("""

@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -68,6 +69,25 @@ def finish_log(tee, grace_seconds, cancellation_deadline):
         except subprocess.TimeoutExpired:
             pass
     return tee.returncode
+
+
+def ui_timings(log_path):
+    # Diagnostic only. The result bundle and the xcodebuild status determine success.
+    pattern = re.compile(
+        r"Test Case '-\[BabySleepTrackerUITests\.(\w+) (\w+)\]' (?:passed|failed) \((\d+\.\d+) seconds\)"
+    )
+    try:
+        with log_path.open(errors="replace") as log:
+            cases = [(float(m[3]), m[1], m[2]) for line in log if (m := pattern.search(line))]
+    except OSError:
+        return ""
+    if not cases:
+        return ""
+    seconds = sum(case[0] for case in cases)
+    lines = [f"\n{len(cases)} UI tests took {seconds:.1f} seconds in total. Slowest cases"]
+    for duration, suite, name in sorted(cases, reverse=True)[:3]:
+        lines.append(f"- {duration:.1f}s `{suite}/{name}`")
+    return "\n".join(lines)
 
 
 def run_validation(args, runner_temp, artifacts):
@@ -154,6 +174,8 @@ def run_validation(args, runner_temp, artifacts):
     label = f"{os.environ['TIER']} / {os.environ['SIMULATOR_CLASS']}"
     if args.phase:
         label += f" / {args.phase}"
+    elif os.environ.get("SHARD"):
+        label += f" / {os.environ['SHARD']}"
     summary = f"{label} build and test: {time.monotonic() - started:.0f} seconds (exit {status})"
     if interruption:
         summary += f"\nValidation interrupted: {interruption} (xcodebuild exit {xcodebuild_exit})"
@@ -161,6 +183,8 @@ def run_validation(args, runner_temp, artifacts):
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary_path, "a") as output:
             print(summary, file=output)
+            if not args.phase and processes_stopped and os.environ["TIER"] == "full":
+                print(ui_timings(runner_temp / "xcodebuild.log"), file=output)
     return status
 
 
@@ -249,9 +273,16 @@ def compact_ax_failure(status, runner_temp, artifacts):
     if not state["processes_stopped"] or state["log_capture_exit_code"] != 0:
         return False
     log = (runner_temp / "xcodebuild.log").read_text(errors="replace")
-    return "Test Case '" not in log and "Test Suite '" not in log and any(
-        "Failed to initialize for UI testing: Error Domain=XCTDaemonErrorDomain Code=18 " in line
-        and "Timed out waiting for AX loaded notification" in line for line in log.splitlines()
+    if "Test Case '" in log or "Test Suite '" in log:
+        return False
+    # Xcode 16.4 reports two different timeouts before XCTest can start.
+    signatures = (
+        ("XCTDaemonErrorDomain Code=18", "Timed out waiting for AX loaded notification"),
+        ("com.apple.dt.XCTest.XCTFuture Code=1000", "Timed out while loading Accessibility."),
+    )
+    return any(
+        f"Failed to initialize for UI testing: Error Domain={error} " in line and message in line
+        for line in log.splitlines() for error, message in signatures
     )
 
 
