@@ -1,18 +1,18 @@
-# Bebek kayıtları için buluta geçiş
+# Migrating baby records to the cloud
 
-`cloud-profile-sync` dalındaki ilk adım, cihazda çalışan bir ön incelemedir. Uygulama henüz bir bulut sağlayıcısına bağlanmaz. Ön incelemeyi başlatan bir ekran da eklenmedi.
+The first step on the `cloud-profile-sync` branch is a preliminary review that runs on the device. The app does not yet connect to a cloud provider. There is no screen to start the review yet.
 
-## Kimlik ve kayıtlar
+## Identity and records
 
-Uyku ve sabah uyanış kayıtları şifrelenmiş yerel kasada tutulur. UserDefaults, görünüm ve yönlendirme gibi tercihlerde kullanılır. Kasa açıldığında değişen `generation`, eski ekrandan gelen işlemleri engeller. Bu koruma devam eder.
+The encrypted local vault stores sleep and morning wake records. UserDefaults stores preferences such as appearance and navigation settings. The `generation` value changes when the vault opens, blocking operations from a stale screen. This safeguard remains in place.
 
-Kullanıcı incelemeyi seçtiğinde çağrılacak `prepareCloudMigration(.reviewLocally(generation: ...))`, tamamlanmış yerel profil için kasada bir kez `babyProfileID_v1` oluşturur. Bu rastgele kimlik yeniden açılışta korunur ve profil silindiğinde kaldırılır. Profil kimliği tek başına hesap sahipliğini kanıtlamaz. Başka bir cihazdaki aynı bebeği eşleştirmek için yetkilendirilmiş hesap bağlantısı gerekir.
+When the user opts into the review, the app will call `prepareCloudMigration(.reviewLocally(generation: ...))`. This method creates `babyProfileID_v1` once in the vault for a completed local profile. This random ID persists across launches and is removed when the profile is deleted. The profile ID alone does not prove account ownership. Matching the same baby across devices requires an authorized account link.
 
-Ön inceleme uyku kayıtlarını (uyanık aralar dahil) ve sabah uyanışlarını sayar. Okunamayan veya yinelenen kimlikli kayıtlar ve devam eden uyanış düzeltmeleri incelemeyi durdurur. Kayıtlar değiştirilmez. Bu sayım veri aktarımına izin vermez. AI Coach izni de bulut yedekleme izni sağlamaz.
+The preliminary review counts sleep records (including awake intervals) and morning wakes. Unreadable records, duplicate record IDs, or wake time corrections in progress halt the review. Records remain unchanged. This count does not authorize data transfer. Consent to use AI Coach does not authorize cloud backup either.
 
-## Sıradaki kararlar
+## Next decisions
 
-1. Tek ebeveyn için yedekleme ve geri yükleme mi, birden çok bakım veren arasında eşitleme mi gerektiğini netleştir. Sağlayıcıyı cihaz desteği, erişim denetimi, veri bölgesi, silme ve geri yükleme gereksinimleriyle seç.
-2. Gerçek hesap doğrulaması ve her profil için sunucu tarafında yetki denetimi kur. Hesap değişikliği, izin iptali ve hesap silme akışlarını test et.
-3. Ayarlar’a kapsam ön izlemesi ve bağımsız aktarım onayı ekle. İlk kapsamı uyku, ara ve uyanış kayıtlarıyla sınırla. Günlük cevapları ve plan geçmişi için ayrı karar al. Şifreli kasanın tamamını göndermekten kaçın.
-4. Yapay verilerle kesintili aktarımı, tekrar denemeyi, çakışmaları ve silinen kayıtların geri gelmemesini test et. Kimlikleri, bağlı kayıtları, gözlem zamanlarını ve kaynak bilgisini koru. Geri yüklemeyi doğrulamadan yerel verileri silme.
+1. Determine whether a single parent needs backup and restore or multiple caregivers need to sync records. Choose a provider based on device support, access control, data residency, deletion, and restore requirements.
+2. Implement real account authentication and server-side authorization checks for each profile. Test account switching, permission revocation, and account deletion.
+3. Add a preview of the transfer scope and a separate consent step for transfers in Settings. Limit the initial scope to sleep, awake interval, and wake records. Decide separately whether to include journal responses and plan history. Avoid sending the entire encrypted vault.
+4. Use synthetic data to test interrupted transfers, retries, and conflicts, and verify that deleted records do not reappear. Preserve IDs, linked records, observation times, and provenance. Keep local data until you have verified the restore.
