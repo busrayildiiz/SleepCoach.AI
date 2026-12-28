@@ -196,6 +196,14 @@ struct DailySleepCheckIn: Codable, Equatable {
 
     private func notes(development: String?) -> String? {
         guard !answers.isEmpty else { return nil }
+        let notes = noteParts(development: development)
+        return notes.isEmpty ? "Use the next estimate alongside your baby’s cues. Your check-in doesn’t change the recorded times." :
+            notes.joined(separator: " ")
+    }
+
+    var planningNotes: [String] { noteParts(development: developmentNote) }
+
+    private func noteParts(development: String?) -> [String] {
         let timing: String?
         switch (answers[.routine], answers[.cues], answers[.settling]) {
         case (.differentDay, _, _):
@@ -235,9 +243,7 @@ struct DailySleepCheckIn: Codable, Equatable {
             nap = "Your baby seemed content after the last nap. Consider that alongside its length."
         default: nap = nil
         }
-        let notes = [development, feedingNote, timing, nap].compactMap { $0 }
-        return notes.isEmpty ? "Use the next estimate alongside your baby’s cues. Your check-in doesn’t change the recorded times." :
-            notes.joined(separator: " ")
+        return [development, feedingNote, timing, nap].compactMap { $0 }
     }
 }
 
@@ -287,6 +293,10 @@ struct CheckInFlow {
     var canSkipNaps: Bool { question == .waking && !isEditing }
 }
 
+extension Notification.Name {
+    static let dailyCheckInDidChange = Notification.Name("dailyCheckInDidChange")
+}
+
 /// One encrypted entry per local calendar date. A draft never survives a vault reset.
 struct CheckInSession: Identifiable {
     let id = UUID()
@@ -300,22 +310,34 @@ struct CheckInSession: Identifiable {
         generation = store.generation
         guard store.isAvailable else { throw SecureStorageFailure.unavailable }
         self.day = calendar.startOfDay(for: day)
+        key = Self.storageKey(day: day, calendar: calendar)
+        let entry = try Self.read(key: key, store: store)
+        original = entry.data
+        saved = entry.saved
+    }
+
+    static func storageKey(day: Date, calendar: Calendar) -> String {
         var gregorian = Calendar(identifier: .gregorian)
         gregorian.timeZone = calendar.timeZone
         let parts = gregorian.dateComponents([.year, .month, .day], from: day)
-        key = "dailySleepCheckIn_v1_\(parts.year ?? 0)_\(parts.month ?? 0)_\(parts.day ?? 0)"
+        return "dailySleepCheckIn_v1_\(parts.year ?? 0)_\(parts.month ?? 0)_\(parts.day ?? 0)"
+    }
+
+    static func planningInput(day: Date, calendar: Calendar, store: any PrivateDataStore) -> DailySleepCheckIn? {
+        guard store.isAvailable else { return nil }
+        return try? read(key: storageKey(day: day, calendar: calendar), store: store).saved
+    }
+
+    private static func read(key: String, store: any PrivateDataStore) throws -> (data: Data?, saved: DailySleepCheckIn) {
         if let value = store.object(forKey: key) {
             guard let data = value as? Data,
                   let decoded = try? JSONDecoder().decode(DailySleepCheckIn.self, from: data),
                   decoded.answers.allSatisfy({ $0.key.options.contains($0.value) }) else {
                 throw SecureStorageFailure.corruptData
             }
-            original = data
-            saved = decoded
-        } else {
-            original = nil
-            saved = .init()
+            return (data, decoded)
         }
+        return (nil, .init())
     }
 
     @MainActor
@@ -326,9 +348,11 @@ struct CheckInSession: Identifiable {
         else { throw SecureStorageFailure.staleOperation }
         guard saved != draft else { return }
         if draft.answers.isEmpty {
-            try store.write([:], removing: [key], ifGeneration: generation)
+            let updates = try PlanHistory.clearingAnswers(day: day, calendar: calendar, store: store)
+            try store.write(updates, removing: [key], ifGeneration: generation)
         } else {
             try store.write([key: JSONEncoder().encode(draft)], ifGeneration: generation)
         }
+        NotificationCenter.default.post(name: .dailyCheckInDidChange, object: store)
     }
 }

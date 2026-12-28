@@ -49,6 +49,12 @@ struct ContentView: View {
                 SleepCoachOrchestrator.shared.generate(confirmation: confirmation, requestCoaching: false)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .settlingAttemptsChanged)) { _ in
+            SleepCoachOrchestrator.shared.generate(confirmation: sleepConfirmation, requestCoaching: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dailyCheckInDidChange)) { _ in
+            SleepCoachOrchestrator.shared.generate(confirmation: sleepConfirmation, requestCoaching: false)
+        }
         .onChange(of: selectedTab) { tab in
             if tab == .insights {
                 SleepCoachOrchestrator.shared.generate(confirmation: sleepConfirmation, requestCoaching: false)

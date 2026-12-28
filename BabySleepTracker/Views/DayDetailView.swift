@@ -89,6 +89,7 @@ struct DayDetailView: View {
                     planningSuggestions(hasNight: (snapshot.storageIsReadable ? sleeps : records)
                         .contains { $0.kind == .nightSleep })
                     daytimeReviewLink
+                    PlanHistoryCard(day: day, calendar: cal).id(day)
                     HomeCoachInvitation(title: String(localized: "Coach for this day"),
                                         subtitle: String(localized: "\(day.formatted(fullDate)) · Whole day")) {
                         coach = HomeCoachDestination(request: coachRequest(day: day, calendar: cal),

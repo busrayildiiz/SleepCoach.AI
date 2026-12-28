@@ -1206,7 +1206,9 @@ extension NightSleepCompletionTests {
             let draft = try correctionDraft(for: original.wake)
             let before = correctionBytes
             let target = endpoint + (withBreak ? -1800 : 1800)
-            XCTAssertEqual(draft.submit(target, confirmation: draft.confirmUpdateBoth(at: target), at: now, calendar: calendar), .invalidTime)
+            let expectedIssue: MorningWakeCorrectionBinding.NightIssue = withBreak ? .invalidBreak : .overlappingNap
+            XCTAssertEqual(draft.submit(target, confirmation: draft.confirmUpdateBoth(at: target), at: now, calendar: calendar),
+                           .nightConflict(expectedIssue))
             XCTAssertEqual(correctionBytes, before)
             XCTAssertNil(draft.pendingTime)
         }

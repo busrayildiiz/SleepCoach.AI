@@ -62,6 +62,15 @@ final class DefaultSleepCoachLLMAgent: SleepCoachLLMAgentProtocol {
         self.generateText = generateText
     }
 
+    func explainPlan(_ narrative: PlanNarrative) async -> String? {
+        guard APIConfig.allowsDirectGeminiRequests, !Task.isCancelled,
+              let permission = privacy.permissionForRequest(),
+              let key = developmentKey(), !key.isEmpty, privacy.stillAllows(permission),
+              let response = try? await generateText(narrative.prompt, key),
+              !Task.isCancelled, privacy.stillAllows(permission) else { return nil }
+        return narrative.render(response)
+    }
+
     // MARK: - Generate Insight
 
     func generateInsight(
@@ -84,8 +93,18 @@ final class DefaultSleepCoachLLMAgent: SleepCoachLLMAgentProtocol {
             let responseText = try await generateText(prompt, key)
             guard !Task.isCancelled, privacy.stillAllows(permission),
                   let responseText else { return nil }
-            let parsed = parseResponse(responseText)
-            guard !Task.isCancelled, privacy.stillAllows(permission) else { return nil }
+            if let review = snapshot.adaptivePlan {
+                guard let message = review.interpretation(responseText) else { return nil }
+                return LLMCoachResponse(patternInsight: "", coachMessage: message, alert: nil,
+                    confidenceNote: "Nap coverage is unknown.", generatedAt: Date())
+            }
+            guard let parsed = parseResponse(responseText),
+                  !Task.isCancelled, privacy.stillAllows(permission) else { return nil }
+            // Keep the local explanation when the provider speaks as a team.
+            let fields = [parsed.coachMessage, parsed.patternInsight, parsed.confidenceNote, parsed.alert ?? ""]
+            guard !fields.contains(where: {
+                $0.range(of: #"(?i)\b(we|our|ours|ourselves|us|let['’]s)\b"#, options: .regularExpression) != nil
+            }) else { return nil }
             return parsed
         } catch {
             // SDK errors can contain request URLs, credentials, or response data.
@@ -102,6 +121,7 @@ final class DefaultSleepCoachLLMAgent: SleepCoachLLMAgentProtocol {
         trigger:  LLMTrigger
     ) -> String {
 
+        if let review = snapshot.adaptivePlan { return review.interpretationPrompt }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = snapshot.evaluationCalendar.timeZone
@@ -131,6 +151,8 @@ final class DefaultSleepCoachLLMAgent: SleepCoachLLMAgentProtocol {
 
         return """
         You are an expert baby sleep coach AI. Analyze the data below and respond ONLY with a JSON object.
+        Write in English. Speak in the first person singular about your own reasoning and actions (I, my, never we or our).
+        Address the parent as you. Attribute observations to their records.
 
         BABY PROFILE:
         - Refer to the child as "your baby"; no identifying profile information is provided.

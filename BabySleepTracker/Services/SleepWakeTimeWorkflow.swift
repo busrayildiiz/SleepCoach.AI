@@ -148,6 +148,7 @@ struct MorningWakeCorrectionConfirmation {
 
 enum MorningWakeCorrectionOutcome: Equatable {
     case saved, unchanged, requiresConfirmation, stale, invalidTime, unavailable, recoveryPending, failed
+    case nightConflict(MorningWakeCorrectionBinding.NightIssue)
     var succeeded: Bool { self == .saved || self == .unchanged }
     var message: String {
         switch self {
@@ -156,6 +157,10 @@ enum MorningWakeCorrectionOutcome: Equatable {
         case .requiresConfirmation: return "Confirm updating both the wake time and the linked night's end."
         case .stale: return "This wake or its link changed. Reopen it to review the latest records. Any saved changes are kept."
         case .invalidTime: return "Choose a valid wake time on this date that keeps the sleep and awake breaks consistent."
+        case .nightConflict(.invalidEnd): return "Choose a wake time at least one minute after the night started."
+        case .nightConflict(.invalidBreak): return "Review this night's awake breaks in History. Each must last at least one minute, stay within the night and not overlap another break."
+        case .nightConflict(.overlappingNap): return "The linked night overlaps a nap. Review the nap times in History or choose an earlier wake time."
+        case .nightConflict(.overlappingNight): return "The linked night overlaps another night's sleep. Review both nights in History."
         case .unavailable: return "Saved observations could not be opened. Try again when they are available."
         case .recoveryPending: return "A sleep or wake update still needs recovery. Any saved changes are kept."
         case .failed: return "The correction could not be completed. Retry this update; any saved changes are kept."
@@ -201,10 +206,10 @@ final class MorningWakeCorrectionDraft {
         guard now.timeIntervalSinceReferenceDate.isFinite, time.timeIntervalSinceReferenceDate.isFinite,
               time <= now, context.calendar.isDate(time, inSameDayAs: context.day) else { return .invalidTime }
         guard pendingTime != nil || context.openedDay == context.calendar.startOfDay(for: now) else { return .stale }
-        if context.requiresPairedConfirmation,
-           (confirmation?.operation != intent.operationID || confirmation?.time != time) {
-            return .requiresConfirmation
-        }
+        let needsConsent = context.requiresPairedConfirmation &&
+            (confirmation?.operation != intent.operationID || confirmation?.time != time)
+        // A retry can resume writes before reaching the new submission checks below.
+        if pendingTime != nil && needsConsent { return .requiresConfirmation }
         let workflow = SleepWakeTimeWorkflow(selectedWakeTime: time, now: now, calendar: context.calendar,
             wakeRecords: [], sleepRecords: [], wakePersistence: wakePersistence, sleepPersistence: sleepPersistence)
         if let pending = ObservationCompletionPending.load(defaults), pending.operationID == intent.operationID {
@@ -244,7 +249,7 @@ final class MorningWakeCorrectionDraft {
                         nightRevision: receipt.revision, wakeRevision: entry.revision, recordedCalendar: context.calendar),
                       MorningWakeCorrectionBinding.linkShapeIsValid(state.metadata, wakeID: wake.id, nightID: night.id),
                       state.wakes.filter({ context.calendar.isDate($0.day, inSameDayAs: wake.day) }).count == 1,
-                      MorningWakeCorrectionBinding.validNight(night, in: state.sleeps, now: now, calendar: context.calendar)
+                      binding.nightIssue(night, in: state.sleeps, now: now, calendar: context.calendar) == nil
                 else { return .stale }
             } else if state.metadata.links[wake.id.uuidString] != nil ||
                 !MorningWakeCorrectionBinding.linkShapeIsValid(state.metadata, wakeID: wake.id) { return .stale }
@@ -267,9 +272,11 @@ final class MorningWakeCorrectionDraft {
             pending.wakeAttested = true
             pending.operationID = intent.operationID
             pending.selectedInput = time
-            guard let records = MorningWakeCorrectionBinding.read(defaults)?.sleeps,
-                  MorningWakeCorrectionBinding.validNight(pending.night, in: records, now: now, calendar: context.calendar)
-            else { return .invalidTime }
+            guard let records = MorningWakeCorrectionBinding.read(defaults)?.sleeps else { return .unavailable }
+            if let issue = binding.nightIssue(pending.night, in: records, now: now, calendar: context.calendar) {
+                return .nightConflict(issue)
+            }
+            if needsConsent { return .requiresConfirmation }
             pair = pending
         }
         pendingTime = time
