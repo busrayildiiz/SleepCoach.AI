@@ -70,6 +70,51 @@ final class SmartReminderTests: XCTestCase {
         XCTAssertEqual(missed.dates[.bedtime], at(19, 30, day: 5))
     }
 
+    private final class AlarmFiles: PrivateVaultFiles {
+        var ciphertext: Data?
+        func read() throws -> Data? { ciphertext }
+        func replace(with ciphertext: Data) throws { self.ciphertext = ciphertext }
+        func delete() throws { ciphertext = nil }
+    }
+
+    private final class AlarmKeys: PrivateVaultKeys {
+        var key: Data?
+        func read() throws -> Data? { key }
+        func create(_ proposed: Data) throws -> Data { key = proposed; return proposed }
+        func delete() throws { key = nil }
+    }
+
+    func testCustomAlarmLabelIsPrivateAndCanBeCleared() throws {
+        let files = AlarmFiles()
+        let keys = AlarmKeys()
+        let store = SecureDataStore(files: files, keys: keys)
+        let draft = try XCTUnwrap(AlarmLabelDraft(store: store))
+        XCTAssertEqual(draft.original, "")
+        try draft.save("  Uyku\n   hazırlığı  ", to: store)
+        XCTAssertNil(try XCTUnwrap(files.ciphertext).range(of: Data("Uyku hazırlığı".utf8)))
+        XCTAssertThrowsError(try draft.save("Stale draft", to: store))
+        let reopened = SecureDataStore(files: files, keys: keys)
+        let saved = try XCTUnwrap(AlarmLabelDraft(store: reopened))
+        XCTAssertEqual(saved.original, "Uyku hazırlığı")
+        reopened.lock()
+        XCTAssertNil(AlarmLabelDraft(store: reopened))
+        reopened.reload()
+        XCTAssertThrowsError(try saved.save("Stale edit", to: reopened))
+        try XCTUnwrap(AlarmLabelDraft(store: reopened)).save(" \n ", to: reopened)
+        XCTAssertNil(reopened.object(forKey: AlarmLabelDraft.key))
+    }
+
+    func testCustomAlarmLabelLimitsWholeCharactersAndResetsWithProfile() throws {
+        let store = SecureDataStore(files: AlarmFiles(), keys: AlarmKeys())
+        let draft = try XCTUnwrap(AlarmLabelDraft(store: store))
+        let text = String(repeating: "🌙", count: 40)
+        try draft.save(text + "A", to: store)
+        XCTAssertEqual(AlarmLabelDraft(store: store)?.original, text)
+        try store.eraseAll()
+        XCTAssertEqual(AlarmLabelDraft(store: store)?.original, "")
+        XCTAssertThrowsError(try draft.save("Old profile", to: store))
+    }
+
     func testSoundUpgradeOnlyForExistingAuthorizedAudibleReminders() {
         func upgrade(_ kinds: Set<ReminderKind>, _ style: AlarmStyle = .sound,
                      authorized: Bool = true, registered: Bool = false) -> Bool {
@@ -102,6 +147,28 @@ final class SmartReminderTests: XCTestCase {
     #endif
 
     #if canImport(UserNotifications) && canImport(AVFoundation)
+    @MainActor
+    func testOnlyAudibleCustomAlarmUsesTimeSensitiveDeliveryAndLabel() async {
+        let alarm = SmartReminders.content(for: .alarm, style: .sound, timeSensitive: true, label: "Nap prep")
+        XCTAssertEqual(alarm.interruptionLevel, .timeSensitive)
+        XCTAssertNotNil(alarm.sound)
+        XCTAssertEqual(alarm.title, "Custom Alarm")
+        XCTAssertEqual(alarm.body, "Nap prep")
+        XCTAssertTrue(alarm.userInfo.isEmpty)
+        let silent = SmartReminders.content(for: .alarm, style: .silent, timeSensitive: true, label: "Nap prep")
+        XCTAssertEqual(silent.interruptionLevel, .passive)
+        XCTAssertNil(silent.sound)
+        XCTAssertEqual(silent.body, "Nap prep")
+        let normal = SmartReminders.content(for: .alarm, style: .sound, timeSensitive: false, label: "   ")
+        XCTAssertEqual(normal.interruptionLevel, .active)
+        XCTAssertEqual(normal.body, ReminderKind.alarm.message)
+        for kind in ReminderKind.allCases where kind != .alarm {
+            let other = SmartReminders.content(for: kind, style: .sound, timeSensitive: true, label: "Nap prep")
+            XCTAssertEqual(other.body, kind.message)
+            XCTAssertEqual(other.interruptionLevel, kind == .review ? .passive : .active)
+        }
+    }
+
     @MainActor
     func testAudibleAlarmHasARegisteredPrivateLockScreenPreview() async throws {
         let alarm = SmartReminders.content(for: .alarm, style: .sound)
@@ -149,7 +216,7 @@ final class SmartReminderTests: XCTestCase {
             XCTAssertEqual(kind.playsSound(alarmStyle: .silent), kind != .review && kind != .alarm)
         }
         let triggers: [ReminderKind: DateComponents] = [.alarm: .init(hour: 11), .daily: .init(hour: 20)]
-        let changes = ReminderChanges(previous: triggers, desired: triggers, alarmStyleChanged: true)
+        let changes = ReminderChanges(previous: triggers, desired: triggers, alarmChanged: true)
         XCTAssertEqual(changes.remove, [ReminderKind.alarm.id])
         XCTAssertEqual(changes.add, [.alarm: .init(hour: 11)])
     }

@@ -58,6 +58,40 @@ enum AlarmStyle: String {
     }
 }
 
+// A parent can put private information here. Keep it out of UserDefaults and
+// never let a draft from before a lock or profile reset overwrite new data.
+struct AlarmLabelDraft: Identifiable {
+    static let key = "customAlarmLabel_v1"
+    static let limit = 40
+    let id: UUID
+    let original: String
+
+    init?(store: SecureDataStore) {
+        let generation = store.generation
+        let value = store.string(forKey: Self.key) ?? ""
+        guard store.isAvailable, store.generation == generation else { return nil }
+        id = generation
+        original = value
+    }
+
+    static func clean(_ text: String) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        return String(words.joined(separator: " ").prefix(limit)).trimmingCharacters(in: .whitespaces)
+    }
+
+    func save(_ text: String, to store: SecureDataStore) throws {
+        guard store.isAvailable, store.generation == id,
+              (store.string(forKey: Self.key) ?? "") == original else { throw SecureStorageFailure.staleOperation }
+        let value = Self.clean(text)
+        guard value != original else { return }
+        if value.isEmpty {
+            try store.write([:], removing: [Self.key], ifGeneration: id)
+        } else {
+            try store.write([Self.key: value], ifGeneration: id)
+        }
+    }
+}
+
 enum ReminderKind: String, CaseIterable, Identifiable {
     case morning, nap, bedtime, review, daily, weekly, alarm
     var id: String { "sleepcoach.reminder." + rawValue }
@@ -216,10 +250,10 @@ struct ReminderChanges {
     let add: [ReminderKind: DateComponents]
 
     init(previous: [ReminderKind: DateComponents]?, desired: [ReminderKind: DateComponents],
-         alarmStyleChanged: Bool = false) {
+         alarmChanged: Bool = false) {
         // On cold launch old system requests can outlive our in-memory schedule.
         func changed(_ kind: ReminderKind) -> Bool {
-            previous == nil || previous?[kind] != desired[kind] || (alarmStyleChanged && kind == .alarm)
+            previous == nil || previous?[kind] != desired[kind] || (alarmChanged && kind == .alarm)
         }
         remove = ReminderKind.allCases.filter(changed).map(\.id)
         add = desired.filter { changed($0.key) }
@@ -243,7 +277,33 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     var canPlaySounds: Bool {
         (authorization == .authorized || authorization == .ephemeral) && notificationSettings?.soundSetting == .enabled
     }
-    private var scheduledStyle: AlarmStyle?
+    var canUseTimeSensitiveAlarm: Bool {
+        alarmStyle == .sound && authorization == .authorized && canPlaySounds &&
+            notificationSettings?.lockScreenSetting == .enabled && notificationSettings?.timeSensitiveSetting == .enabled
+    }
+
+    // Compare the scheduled content without holding a private label across a lock.
+    private struct AlarmRequestKey: Equatable {
+        let level: UNNotificationInterruptionLevel
+        let labelRevision: Int
+    }
+    private var scheduledAlarm: AlarmRequestKey?
+    @Published private(set) var confirmedAlarmLevel: UNNotificationInterruptionLevel?
+    @Published private var labelRevision = 0
+    var alarmLabel: AlarmLabelDraft? { AlarmLabelDraft(store: .shared) }
+
+    func saveAlarmLabel(_ text: String, draft: AlarmLabelDraft) throws {
+        try draft.save(text, to: .shared)
+        guard AlarmLabelDraft.clean(text) != draft.original else { return }
+        labelRevision += 1
+        #if DEBUG
+        cancelSoundCheck()
+        center.removeDeliveredNotifications(withIdentifiers: [Self.soundCheckID])
+        #endif
+        center.removeDeliveredNotifications(withIdentifiers: [ReminderKind.alarm.id])
+        reconcile()
+    }
+
     var alarmPrompt: ReminderSchedule.AlarmPrompt? { schedule?.alarmPrompt }
 
     func configureAlarm(_ style: AlarmStyle, confirming prompt: ReminderSchedule.AlarmPrompt? = nil) {
@@ -363,21 +423,26 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
 
     private static let softPingURL = Bundle.main.url(forResource: "SoftPing", withExtension: "wav")
 
-    static func content(for kind: ReminderKind, style: AlarmStyle) -> UNMutableNotificationContent {
+    private static func level(for kind: ReminderKind, style: AlarmStyle,
+                              timeSensitive: Bool) -> UNNotificationInterruptionLevel {
+        guard kind.playsSound(alarmStyle: style) else { return .passive }
+        return kind == .alarm && timeSensitive ? .timeSensitive : .active
+    }
+
+    static func content(for kind: ReminderKind, style: AlarmStyle, timeSensitive: Bool = false,
+                        label: String = "") -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = kind.title
-        content.body = kind.message
+        let custom = kind == .alarm ? AlarmLabelDraft.clean(label) : ""
+        content.body = custom.isEmpty ? kind.message : custom
+        content.interruptionLevel = level(for: kind, style: style, timeSensitive: timeSensitive)
         if kind.playsSound(alarmStyle: style) {
-            content.interruptionLevel = .active
             if kind == .alarm { content.categoryIdentifier = alarmCategory.identifier }
             if let file = softPingURL {
                 content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: file.lastPathComponent))
             } else {
                 content.sound = .default
             }
-        } else {
-            content.interruptionLevel = .passive
-            content.sound = nil
         }
         return content
     }
@@ -401,26 +466,34 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
         let triggers = schedule.triggers(enabled: enabled, quiet: quiet, alarm: alarm,
                                          now: Date(), calendar: .current, alarmStyle: alarmStyle)
         let style = alarmStyle
-        let styleChanged = triggers[.alarm] != nil && scheduledStyle != style
-        guard triggers != lastTriggers || styleChanged || failed else {
+        let timeSensitive = canUseTimeSensitiveAlarm
+        let alarmKey = triggers[.alarm].map { _ in
+            AlarmRequestKey(level: Self.level(for: .alarm, style: style, timeSensitive: timeSensitive),
+                            labelRevision: labelRevision)
+        }
+        guard triggers != lastTriggers || scheduledAlarm != alarmKey || failed else {
             if verifyExisting, let alarm = triggers[.alarm] { verifyAlarm(alarm) }
             return
         }
         let changes = ReminderChanges(previous: failed ? nil : lastTriggers, desired: triggers,
-                                      alarmStyleChanged: styleChanged)
-        scheduledStyle = triggers[.alarm] == nil ? nil : style
+                                      alarmChanged: scheduledAlarm != alarmKey)
+        scheduledAlarm = alarmKey
         failed = false
-        if changes.remove.contains(ReminderKind.alarm.id) { nextAlarm = nil }
+        if changes.remove.contains(ReminderKind.alarm.id) {
+            nextAlarm = nil
+            confirmedAlarmLevel = nil
+        }
         lastTriggers = triggers
         center.removePendingNotificationRequests(withIdentifiers: changes.remove)
         for (kind, parts) in changes.add {
-            let content = Self.content(for: kind, style: style)
+            let content = Self.content(for: kind, style: style, timeSensitive: timeSensitive,
+                                       label: kind == .alarm ? (alarmLabel?.original ?? "") : "")
             let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: parts.day == nil)
             let request = UNNotificationRequest(identifier: kind.id, content: content, trigger: trigger)
             center.add(request) { error in
                 let rejected = error != nil
                 Task { @MainActor in
-                    guard self.lastTriggers?[kind] == parts, kind != .alarm || self.scheduledStyle == style else { return }
+                    guard self.lastTriggers?[kind] == parts, kind != .alarm || self.scheduledAlarm == alarmKey else { return }
                     if rejected { self.failed = true }
                     else if kind == .alarm { self.verifyAlarm(parts) }
                 }
@@ -433,18 +506,21 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
 
     // Show the actual system queue, never a date inferred from the picker.
     private func verifyAlarm(_ expected: DateComponents) {
-        let style = alarmStyle
+        guard let key = scheduledAlarm else { return }
         center.getPendingNotificationRequests { requests in
             let request = requests.first { $0.identifier == ReminderKind.alarm.id }
             let trigger = request?.trigger as? UNCalendarNotificationTrigger
+            let level = request?.content.interruptionLevel
+            // iOS can retain a regular alert when Time Sensitive is unavailable.
+            let matchesLevel = level == key.level || (key.level == .timeSensitive && level == .active)
             let matches = trigger?.dateComponents.hour == expected.hour &&
                 trigger?.dateComponents.minute == expected.minute && trigger?.repeats == true &&
-                (request?.content.sound != nil) == (style == .sound) &&
-                request?.content.interruptionLevel == (style == .sound ? .active : .passive)
+                (request?.content.sound != nil) == (key.level != .passive) && matchesLevel
             let date = matches ? trigger?.nextTriggerDate() : nil
             Task { @MainActor in
-                guard self.lastTriggers?[.alarm] == expected, self.scheduledStyle == style else { return }
+                guard self.lastTriggers?[.alarm] == expected, self.scheduledAlarm == key else { return }
                 self.nextAlarm = date
+                self.confirmedAlarmLevel = date == nil ? nil : level
                 if date == nil { self.failed = true }
             }
         }
@@ -456,7 +532,8 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
         #endif
         nextAlarm = nil
         lastTriggers = nil
-        scheduledStyle = nil
+        scheduledAlarm = nil
+        confirmedAlarmLevel = nil
         weeklyDate = nil
         let ids = ReminderKind.allCases.map(\.id)
         center.removePendingNotificationRequests(withIdentifiers: ids)
@@ -493,10 +570,11 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
             soundCheckMessage = "SoftPing.wav is missing from this build. Try iPhone Default."
             return
         }
-        let content = Self.content(for: .alarm, style: .sound)
+        let label = alarmLabel?.original ?? ""
+        let content = Self.content(for: .alarm, style: .sound, timeSensitive: canUseTimeSensitiveAlarm, label: label)
         if system { content.sound = .default }
         content.title = system ? "iPhone sound test" : "SoftPing test"
-        content.body = "This is a test. Your daily alarm hasn’t changed."
+        if label.isEmpty { content.body = "This is a test. Your daily alarm hasn’t changed." }
         let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: delivery)
         let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
         let request = UNNotificationRequest(identifier: Self.soundCheckID, content: content, trigger: trigger)
@@ -546,6 +624,7 @@ final class SmartReminders: NSObject, ObservableObject, UNUserNotificationCenter
     func reset() {
         #if DEBUG
         clearFamilyAlerts()
+        center.removeDeliveredNotifications(withIdentifiers: [Self.soundCheckID])
         #endif
         schedule = nil
         center.removeDeliveredNotifications(withIdentifiers: ReminderKind.allCases.map(\.id))

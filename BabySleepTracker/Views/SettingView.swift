@@ -944,6 +944,107 @@ private struct QuietHoursEditor: View {
 }
 
 @MainActor
+private struct AlarmLabelEditor: View {
+    let draft: AlarmLabelDraft
+    let save: (String, AlarmLabelDraft) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var text: String
+    @State private var saveError: String?
+    @FocusState private var editing: Bool
+
+    init(draft: AlarmLabelDraft, save: @escaping (String, AlarmLabelDraft) throws -> Void) {
+        self.draft = draft
+        self.save = save
+        _text = State(initialValue: draft.original)
+    }
+
+    private func suggestion(_ title: String, icon: String) -> some View {
+        let selected = text == title
+        return Button {
+            text = title
+            editing = false
+        } label: {
+            Label(title, systemImage: selected ? "checkmark" : icon)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(selected ? HomeColor.primaryInk : HomeColor.accent)
+                .background(selected ? HomeColor.primary : HomeColor.inset, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func commit() {
+        do {
+            try save(text, draft)
+            dismiss()
+        } catch {
+            saveError = (error as? SecureStorageFailure)?.message ?? "Couldn’t save the label."
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "tag.fill").foregroundStyle(HomeColor.accent).accessibilityHidden(true)
+                        TextField("e.g. Get pajamas ready", text: Binding(
+                            get: { text }, set: { text = String($0.prefix(AlarmLabelDraft.limit)) }
+                        ))
+                        .focused($editing)
+                        .submitLabel(.done)
+                        .onSubmit(commit)
+                        .accessibilityLabel("Alarm label")
+                        .accessibilityIdentifier("reminders.label.text")
+                        if !text.isEmpty {
+                            Button { text = "" } label: {
+                                Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                            }
+                            .foregroundStyle(HomeColor.muted)
+                            .accessibilityLabel("Clear label")
+                        }
+                    }
+                    .padding(.leading, 14).padding(.trailing, 6)
+                    .frame(minHeight: 56)
+                    .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(editing ? HomeColor.accent : HomeColor.line))
+                    HStack(alignment: .top) {
+                        Text("Shown in your daily alarm when previews are visible.")
+                        Spacer()
+                        Text("\(text.count)/\(AlarmLabelDraft.limit)").monospacedDigit()
+                    }
+                    .font(.footnote).foregroundStyle(HomeColor.muted)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: type >= .xxLarge ? 1 : 2),
+                              spacing: 10) {
+                        suggestion("Nap prep", icon: "cloud.fill")
+                        suggestion("Bath time", icon: "drop.fill")
+                        suggestion("Bedtime", icon: "moon.stars.fill")
+                        suggestion("Sleep log", icon: "square.and.pencil")
+                    }
+                    if let saveError { Text(saveError).font(.footnote).foregroundStyle(.red) }
+                }
+                .padding(20)
+            }
+            .background(HomeColor.stage.ignoresSafeArea())
+            .navigationTitle("Alarm label")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: commit).accessibilityIdentifier("reminders.label.save")
+                }
+            }
+        }
+        .tint(HomeColor.accent)
+        .presentationDetents(type >= .xxLarge ? [.large] : [.height(340), .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+@MainActor
 private struct ReminderSettings: View {
     @ObservedObject var reminders: SmartReminders
     @Environment(\.dismiss) private var dismiss
@@ -952,6 +1053,26 @@ private struct ReminderSettings: View {
     @AppStorage("quietHours") private var quiet = QuietHours()
 
     @State private var pendingAlarm: ReminderSchedule.AlarmPrompt?
+    @State private var editingLabel: AlarmLabelDraft?
+
+    @ViewBuilder private var labelRow: some View {
+        if let label = reminders.alarmLabel {
+            Button { editingLabel = label } label: {
+                HStack {
+                    Text("Label").foregroundStyle(HomeColor.ink)
+                    Spacer()
+                    Label(label.original.isEmpty ? "Add label" : label.original,
+                          systemImage: label.original.isEmpty ? "plus" : "tag.fill")
+                        .font(.subheadline.weight(.medium)).lineLimit(1)
+                        .foregroundStyle(HomeColor.accent)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(HomeColor.inset, in: Capsule())
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("reminders.alarmLabel")
+        }
+    }
 
     private func chooseAlarm(_ style: AlarmStyle) {
         if style == .sound, let prompt = reminders.alarmPrompt {
@@ -1008,6 +1129,17 @@ private struct ReminderSettings: View {
                 .accessibilityIdentifier("reminders.lockScreen.blocked")
             } else if settings.lockScreenSetting == .enabled {
                 DisclosureGroup {
+                    if settings.timeSensitiveSetting == .enabled {
+                        LabeledContent("Time Sensitive", value: reminders.canUseTimeSensitiveAlarm ? "Allowed" : "Off")
+                        Text("A time-sensitive alarm can sound during Focus if you allow it. Quiet Hours still apply.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if settings.timeSensitiveSetting == .disabled {
+                        Button("Time Sensitive is off. Open iOS Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                        }
+                    } else {
+                        LabeledContent("Time Sensitive", value: "Unavailable")
+                    }
                     switch settings.showPreviewsSetting {
                     case .always: LabeledContent("Show Previews", value: "Always")
                     case .whenAuthenticated: LabeledContent("Show Previews", value: "When Unlocked")
@@ -1110,13 +1242,18 @@ private struct ReminderSettings: View {
                                 reminders.reconcile()
                             }), displayedComponents: .hourAndMinute)
                             .environment(\.timeZone, .gmt)
-                        Group {
+                        labelRow
+                        VStack(alignment: .leading, spacing: 4) {
                             if quiet.contains(minute: alarm) {
                                 Text("This time falls within Quiet Hours. Choose another time to receive the reminder.")
                             } else if reminders.alarmStyle == .sound && reminders.alarmPrompt != nil {
                                 Text("Paused to keep your baby’s sleep undisturbed.")
                             } else if let next = reminders.nextAlarm {
                                 Text("Scheduled by iOS · \(next.formatted(date: .abbreviated, time: .shortened))")
+                                if reminders.confirmedAlarmLevel == .timeSensitive {
+                                    Label("Time Sensitive", systemImage: "bell.badge")
+                                        .accessibilityIdentifier("reminders.alarm.timeSensitive")
+                                }
                             } else {
                                 Text("No alarm confirmed by iOS yet.")
                             }
@@ -1141,6 +1278,12 @@ private struct ReminderSettings: View {
             .background(HomeColor.stage.ignoresSafeArea())
             .tint(HomeColor.accent)
             .onAppear { reminders.refreshPermission() }
+            .sheet(item: $editingLabel) { draft in
+                AlarmLabelEditor(draft: draft, save: reminders.saveAlarmLabel)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                editingLabel = nil
+            }
             .alert("Your baby is sleeping", isPresented: Binding(
                 get: { pendingAlarm != nil }, set: { if !$0 { pendingAlarm = nil } }
             ), presenting: pendingAlarm) { prompt in
