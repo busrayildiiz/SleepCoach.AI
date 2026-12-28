@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import AVFoundation
 
 struct ProfileAvatar: View {
     let avatarImage: UIImage?
@@ -13,7 +14,7 @@ struct ProfileAvatar: View {
                     .frame(width: 68, height: 68)
                     .clipShape(Circle())
             } else {
-                HomeArt.sleepCloud.image(size: 60)
+                HomeArt.profileAvatar.image(size: 64)
             }
         }
         .frame(width: 68, height: 68)
@@ -34,7 +35,13 @@ struct ProfileAvatar: View {
             throw CocoaError(.fileReadCorruptFile)
         }
         try Task.checkCancellation()
-        guard let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else {
+        guard let image = UIImage(data: data) else { throw CocoaError(.fileReadCorruptFile) }
+        return try photoData(from: image)
+    }
+
+    @MainActor
+    static func photoData(from image: UIImage) throws -> Data {
+        guard image.size.width > 0, image.size.height > 0 else {
             throw CocoaError(.fileReadCorruptFile)
         }
         // Re-render a bounded copy so the original photo and its metadata stay out of the vault.
@@ -47,6 +54,161 @@ struct ProfileAvatar: View {
         }
         guard let png = rendered.pngData() else { throw CocoaError(.fileReadCorruptFile) }
         return png
+    }
+}
+
+@MainActor
+struct ProfilePhotoButton: View {
+    let image: UIImage?
+    let identifier: String
+    @Binding var importing: Bool
+    let apply: (Data, UUID) throws -> Void
+
+    @Environment(\.openURL) private var openURL
+    @State private var sources = false
+    @State private var library = false
+    @State private var camera = false
+    @State private var requestingCamera = false
+    @State private var selected: PhotosPickerItem?
+    @State private var captured: UIImage?
+    @State private var generation: UUID?
+    @State private var failure: PhotoFailure?
+
+    private enum PhotoFailure: String, Identifiable {
+        case unavailable, denied, restricted, unreadable, unsaved
+        var id: String { rawValue }
+        var message: LocalizedStringKey {
+            switch self {
+            case .unavailable: return "This device has no available camera. Choose a photo from your library."
+            case .denied: return "Allow camera access in Settings or choose a photo from your library."
+            case .restricted: return "Camera access is restricted on this device. You can still choose a photo."
+            case .unreadable: return "This photo couldn’t be opened. Try another photo."
+            case .unsaved: return "Your photo couldn’t be saved. Please reopen the profile and try again."
+            }
+        }
+    }
+
+    var body: some View {
+        Button {
+            generation = SecureDataStore.shared.generation
+            sources = true
+        } label: {
+            ProfileAvatar(avatarImage: image)
+                .overlay { if importing { ProgressView() } }
+        }
+        .buttonStyle(.plain)
+        .disabled(importing || requestingCamera)
+        .accessibilityLabel("Change profile photo")
+        .accessibilityIdentifier(identifier)
+        .confirmationDialog("Profile photo", isPresented: $sources, titleVisibility: .visible) {
+            Button("Take Photo") { requestingCamera = true }
+            Button("Choose from Library") { library = true }
+            Button("Cancel", role: .cancel) {}
+        }
+        .photosPicker(isPresented: $library, selection: $selected, matching: .images)
+        .task(id: selected) {
+            guard let selected else { return }
+            importing = true
+            defer {
+                if self.selected == selected {
+                    self.selected = nil
+                    importing = false
+                }
+            }
+            do {
+                let data = try await ProfileAvatar.photoData(from: selected)
+                try Task.checkCancellation()
+                receive(data)
+            } catch {
+                if !Task.isCancelled { failure = .unreadable }
+            }
+        }
+        .task(id: requestingCamera) {
+            guard requestingCamera else { return }
+            defer { requestingCamera = false }
+            guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+                failure = .unavailable
+                return
+            }
+            if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+            }
+            guard !Task.isCancelled else { return }
+            switch AVCaptureDevice.authorizationStatus(for: .video) {
+            case .authorized: camera = true
+            case .denied: failure = .denied
+            case .restricted: failure = .restricted
+            default: failure = .unavailable
+            }
+        }
+        .fullScreenCover(isPresented: $camera, onDismiss: finishCapture) {
+            ProfileCamera { image in
+                captured = image
+                camera = false
+            }
+            .ignoresSafeArea()
+        }
+        .alert(item: $failure) { problem in
+            let title = Text("Profile photo")
+            let detail = Text(problem.message)
+            if problem == .denied, let settings = URL(string: UIApplication.openSettingsURLString) {
+                return Alert(title: title, message: detail,
+                             primaryButton: .default(Text("Open Settings")) { openURL(settings) },
+                             secondaryButton: .cancel())
+            }
+            if problem == .unavailable || problem == .restricted {
+                return Alert(title: title, message: detail,
+                             primaryButton: .default(Text("Choose from Library")) { library = true },
+                             secondaryButton: .cancel())
+            }
+            return Alert(title: title, message: detail, dismissButton: .default(Text("OK")))
+        }
+    }
+
+    private func finishCapture() {
+        guard let captured else { return }
+        self.captured = nil
+        do { receive(try ProfileAvatar.photoData(from: captured)) }
+        catch { failure = .unreadable }
+    }
+
+    private func receive(_ data: Data) {
+        guard let generation, generation == SecureDataStore.shared.generation else {
+            failure = .unsaved
+            return
+        }
+        do { try apply(data, generation) }
+        catch { failure = .unsaved }
+    }
+}
+
+private struct ProfileCamera: UIViewControllerRepresentable {
+    let finish: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(finish: finish) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.delegate = context.coordinator
+        picker.sourceType = .camera
+        picker.cameraCaptureMode = .photo
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let finish: (UIImage?) -> Void
+        init(finish: @escaping (UIImage?) -> Void) { self.finish = finish }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            finish(nil)
+        }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            finish(info[.originalImage] as? UIImage)
+        }
     }
 }
 
@@ -116,9 +278,7 @@ struct ProfileEditSheet: View {
     @Environment(\.dynamicTypeSize) private var type
     @State private var draft = ProfileEditDraft()
     @State private var original: ProfileEditDraft?
-    @State private var photoItem: PhotosPickerItem?
     @State private var importing = false
-    @State private var photoError = false
     @State private var storageError: String?
     @State private var confirmDiscard = false
     @State private var validating = false
@@ -184,21 +344,6 @@ struct ProfileEditSheet: View {
         .sheet(item: $picker) { field in
             ProfileValuePicker(field: field, draft: $draft)
         }
-        .task(id: photoItem) {
-            guard let item = photoItem else { return }
-            importing = true
-            photoError = false
-            do {
-                let data = try await ProfileAvatar.photoData(from: item)
-                try Task.checkCancellation()
-                draft.photo = data
-            } catch {
-                guard !Task.isCancelled else { return }
-                photoError = true
-            }
-            photoItem = nil
-            importing = false
-        }
         .confirmationDialog("Discard profile changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard changes", role: .destructive) { dismiss() }
             Button("Keep editing", role: .cancel) {}
@@ -219,16 +364,11 @@ struct ProfileEditSheet: View {
         HistoryCard(hero: true) {
             let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                                  : AnyLayout(HStackLayout(spacing: 14))
-            let photo = ProfileAvatar(avatarImage: draft.photo.flatMap { UIImage(data: $0) })
             layout {
-                PhotosPicker(selection: $photoItem, matching: .images, photoLibrary: .shared()) {
-                    photo
+                ProfilePhotoButton(image: draft.photo.flatMap { UIImage(data: $0) },
+                                   identifier: "profile.photo", importing: $importing) { data, _ in
+                    draft.photo = data
                 }
-                .overlay { if importing { ProgressView() } }
-                .buttonStyle(.plain)
-                .disabled(importing)
-                .accessibilityLabel("Change profile photo")
-                .accessibilityIdentifier("profile.photo")
                 VStack(alignment: .leading, spacing: 4) {
                     Text(draft.trimmedBaby.isEmpty ? "Your baby" : draft.trimmedBaby)
                         .homeFont(22, weight: .bold, relativeTo: .title2)
@@ -249,7 +389,6 @@ struct ProfileEditSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if photoError { validation("Couldn’t load this photo. Please choose another one.") }
             nameField("Baby’s name", value: $draft.babyName, field: .baby)
             row("Date of birth", symbol: "calendar") {
                 valueButton(validBirthday ? draft.birthday?.formatted(date: .abbreviated, time: .omitted) : nil,

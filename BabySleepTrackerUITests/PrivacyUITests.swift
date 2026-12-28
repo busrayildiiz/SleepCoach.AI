@@ -31,6 +31,24 @@ final class PrivacyUITests: XCTestCase {
         return app
     }
 
+    func testProfilePhotoSourcesFromSettingsAndEditor() {
+        let app = launchFixture()
+        app.buttons["Settings"].tap()
+        let avatar = app.buttons["settings.photo"]
+        XCTAssertTrue(avatar.waitForExistence(timeout: 5))
+        avatar.tap()
+        XCTAssertTrue(app.buttons["Take Photo"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Choose from Library"].exists)
+        app.buttons["Cancel"].tap()
+
+        app.buttons["settings.editProfile"].tap()
+        let editPhoto = app.buttons["profile.photo"]
+        XCTAssertTrue(editPhoto.waitForExistence(timeout: 5))
+        editPhoto.tap()
+        XCTAssertTrue(app.buttons["Take Photo"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Choose from Library"].exists)
+    }
+
     private func openDeletion(in app: XCUIApplication) {
         app.buttons["Settings"].tap()
         let scroll = app.scrollViews["settings.scroll"]

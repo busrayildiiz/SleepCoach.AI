@@ -7,7 +7,6 @@
 
 import Foundation
 import SwiftUI
-import PhotosUI
 
 enum AppAppearance: String {
     case system, light, dark, custom
@@ -98,7 +97,7 @@ struct SettingsView: View {
     // Session-only preview controls. No notification scheduling is connected.
     @State private var napRemindersOn = true
     @State private var smartSuggestionsOn = true
-    @State private var selectedPhoto: PhotosPickerItem? = nil
+    @State private var importingPhoto = false
     @State private var avatarImage: UIImage? = nil
     @State private var showProfileEdit = false
     @State private var profileSaveID: UUID?
@@ -108,7 +107,6 @@ struct SettingsView: View {
     @State private var showCloudAIConsent = false
     @State private var cloudAIEnabled = CloudAIPrivacy.shared.hasConsent
     @State private var storageError: String? = nil
-    @State private var avatarImportTask: Task<Void, Never>? = nil
     @SecureStorage("babyName") private var babyName: String = "Baby"
     private var appearance = AppearancePreferences()
 
@@ -186,7 +184,6 @@ struct SettingsView: View {
             .receive(on: RunLoop.main)) { _ in
             loadRecords()
         }
-        .onDisappear { avatarImportTask?.cancel() }
         #if DEBUG
         .sheet(isPresented: $showFamilyDemo) { FamilyDemoView(demo: $familyDemo) }
         #endif
@@ -273,18 +270,15 @@ struct SettingsView: View {
 
     private var profileCard: some View {
         let routine = SleepRoutine.load(defaults: SecureDataStore.shared)
-        let photo = ProfileAvatar(avatarImage: avatarImage)
         let age = babyAgeText
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                                               : AnyLayout(HStackLayout(spacing: 14))
         return HistoryCard(hero: true) {
             layout {
-                PhotosPicker(selection: $selectedPhoto, matching: .images, photoLibrary: .shared()) {
-                    photo
+                ProfilePhotoButton(image: avatarImage, identifier: "settings.photo", importing: $importingPhoto) { data, generation in
+                    try SecureDataStore.shared.write(["avatarImageData": data], ifGeneration: generation)
+                    avatarImage = UIImage(data: data)
                 }
-                .accessibilityLabel("Change profile photo")
-                .accessibilityIdentifier("settings.photo")
-                .onChange(of: selectedPhoto) { importAvatar($0) }
 
                 Button { showProfileEdit = true } label: {
                     HStack(spacing: 8) {
@@ -308,6 +302,7 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Edit profile, \(babyName), \(age)")
+                .disabled(importingPhoto)
                 .accessibilityIdentifier("settings.editProfile")
             }
 
@@ -326,6 +321,7 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityHint("Edit usual times in your profile")
+            .disabled(importingPhoto)
             .accessibilityIdentifier("settings.routine")
         }
     }
@@ -623,27 +619,7 @@ struct SettingsView: View {
         }
     }
 
-    private func importAvatar(_ item: PhotosPickerItem?) {
-        avatarImportTask?.cancel()
-        guard let item else { return }
-        let generation = SecureDataStore.shared.generation
-        avatarImportTask = Task { @MainActor in
-            do {
-                let sanitized = try await ProfileAvatar.photoData(from: item)
-                try Task.checkCancellation()
-                try SecureDataStore.shared.write(["avatarImageData": sanitized], ifGeneration: generation)
-                avatarImage = UIImage(data: sanitized)
-            } catch is CancellationError { return }
-            catch {
-                guard !Task.isCancelled else { return }
-                storageError = SecureDataStore.shared.failureMessage
-                    ?? "Your photo could not be saved. Please try again."
-            }
-        }
-    }
-
     private func deleteLocalData() {
-        avatarImportTask?.cancel()
         // Permission is withdrawn immediately, even if secure deletion needs retry.
         UserDefaults.standard.set(false, forKey: "cloudAISharingEnabled")
         SleepCoachOrchestrator.shared.clearPrivateState()
@@ -651,7 +627,6 @@ struct SettingsView: View {
             try SecureDataStore.shared.eraseAll()
             records = []
             avatarImage = nil
-            selectedPhoto = nil
             cloudAIEnabled = false
             UserDefaults.standard.set(false, forKey: "onboardingComplete")
             UserDefaults.standard.set(false, forKey: "authComplete")

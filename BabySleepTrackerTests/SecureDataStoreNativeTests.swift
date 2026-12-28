@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import Security
+import UIKit
 @testable import BabySleepTracker
 
 /// These tests require the hosted iOS XCTest target. Portable crypto tests do not
@@ -131,6 +132,21 @@ final class ProfileEditDraftTests: XCTestCase {
         try store.write(["babyName": "Luna", "parentName": "Alex", "babyBirthDate": 1_730_000_000.0,
                          "avatarImageData": Data([1, 2]), "sleepRecords": Data([3, 4])])
         return store
+    }
+
+    @MainActor
+    func testProfileAvatarAndCameraPhotoConversion() throws {
+        XCTAssertNotNil(UIImage(named: HomeArt.profileAvatar.rawValue))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 1200, height: 900)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.purple.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let saved = try XCTUnwrap(UIImage(data: ProfileAvatar.photoData(from: image)))
+        XCTAssertEqual(saved.size, CGSize(width: 512, height: 384))
+        XCTAssertThrowsError(try ProfileAvatar.photoData(from: UIImage()))
     }
 
     func testNameEditPreservesMissingRoutineAndLegacyBirthDate() throws {
