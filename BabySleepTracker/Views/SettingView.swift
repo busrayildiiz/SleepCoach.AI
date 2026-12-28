@@ -101,6 +101,7 @@ struct SettingsView: View {
     @State private var selectedPhoto: PhotosPickerItem? = nil
     @State private var avatarImage: UIImage? = nil
     @State private var showProfileEdit = false
+    @State private var profileSaveID: UUID?
     @State private var showDarkInterval = false
     @State private var showDataHandling = false
     @State private var showDeleteConfirmation = false
@@ -190,7 +191,24 @@ struct SettingsView: View {
         .sheet(isPresented: $showFamilyDemo) { FamilyDemoView(demo: $familyDemo) }
         #endif
         .sheet(isPresented: $showProfileEdit) {
-            ProfileEditSheet()
+            ProfileEditSheet { profileSaveID = UUID() }
+        }
+        .overlay(alignment: .bottom) {
+            if let profileSaveID, !showProfileEdit, isTabActive {
+                Label("Profile saved", systemImage: "checkmark.circle.fill")
+                    .homeFont(14, weight: .semibold)
+                    .foregroundStyle(HomeColor.live)
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(HomeColor.liveBackground, in: Capsule())
+                    .shadow(color: HomeColor.shadow, radius: 8, y: 3)
+                    .padding(.bottom, 12)
+                    .allowsHitTesting(false)
+                    .task(id: profileSaveID) {
+                        do { try await Task.sleep(for: .seconds(1.8)) } catch { return }
+                        self.profileSaveID = nil
+                    }
+                    .onDisappear { self.profileSaveID = nil }
+            }
         }
         .sheet(isPresented: $showDarkInterval) {
             DarkIntervalEditor(draft: appearance.schedule) { interval in
@@ -255,7 +273,7 @@ struct SettingsView: View {
 
     private var profileCard: some View {
         let routine = SleepRoutine.load(defaults: SecureDataStore.shared)
-        let photo = avatar
+        let photo = ProfileAvatar(avatarImage: avatarImage)
         let age = babyAgeText
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                                               : AnyLayout(HStackLayout(spacing: 14))
@@ -310,30 +328,6 @@ struct SettingsView: View {
             .accessibilityHint("Edit usual times in your profile")
             .accessibilityIdentifier("settings.routine")
         }
-    }
-
-    private var avatar: some View {
-        ZStack {
-            Circle().fill(HomeColor.inset)
-            if let avatarImage {
-                Image(uiImage: avatarImage)
-                    .resizable().scaledToFill()
-                    .frame(width: 68, height: 68)
-                    .clipShape(Circle())
-            } else {
-                HomeArt.sleepCloud.image(size: 60)
-            }
-        }
-        .frame(width: 68, height: 68)
-        .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "camera.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(HomeColor.primaryInk)
-                .frame(width: 24, height: 24)
-                .background(HomeColor.primary, in: Circle())
-                .overlay(Circle().strokeBorder(HomeColor.card, lineWidth: 2))
-        }
-        .contentShape(Circle())
     }
 
     private func routineTime(_ label: LocalizedStringKey, art: HomeArt, hour: Int?, minute: Int?) -> some View {
@@ -635,22 +629,12 @@ struct SettingsView: View {
         let generation = SecureDataStore.shared.generation
         avatarImportTask = Task { @MainActor in
             do {
-                guard let data = try await item.loadTransferable(type: Data.self),
-                      !Task.isCancelled,
-                      let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { return }
-                // Render a bounded copy: imported location/camera metadata never
-                // enters the private store or an outbound AI request.
-                let scale = min(1, 512 / max(image.size.width, image.size.height))
-                let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-                let format = UIGraphicsImageRendererFormat()
-                format.scale = 1
-                let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-                    image.draw(in: CGRect(origin: .zero, size: size))
-                }
-                guard let sanitized = rendered.pngData(), !Task.isCancelled else { return }
+                let sanitized = try await ProfileAvatar.photoData(from: item)
+                try Task.checkCancellation()
                 try SecureDataStore.shared.write(["avatarImageData": sanitized], ifGeneration: generation)
-                avatarImage = rendered
-            } catch {
+                avatarImage = UIImage(data: sanitized)
+            } catch is CancellationError { return }
+            catch {
                 guard !Task.isCancelled else { return }
                 storageError = SecureDataStore.shared.failureMessage
                     ?? "Your photo could not be saved. Please try again."
