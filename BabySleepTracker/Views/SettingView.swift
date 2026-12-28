@@ -494,7 +494,7 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settings.quietHours")
                 .accessibilityLabel("Quiet Hours")
                 .accessibilityValue(quietHours.summary)
-            note("Reminders are silent. During Quiet Hours, even custom alarms are skipped.")
+            note("Routine reminders use a soft chime. Quiet Hours skip all reminders, including custom alarms.")
         }
     }
 
@@ -953,12 +953,20 @@ private struct ReminderSettings: View {
 
     @State private var pendingAlarm: ReminderSchedule.AlarmPrompt?
 
+    private func chooseAlarm(_ style: AlarmStyle) {
+        if style == .sound, let prompt = reminders.alarmPrompt {
+            pendingAlarm = prompt
+        } else {
+            reminders.configureAlarm(style)
+        }
+    }
+
     private func option(_ kind: ReminderKind, _ description: String) -> some View {
         Toggle(isOn: Binding(
             get: { reminders.enabled.contains(kind) },
             set: { enabled in
-                if kind == .alarm, enabled, let prompt = reminders.alarmPrompt {
-                    pendingAlarm = prompt
+                if kind == .alarm, enabled {
+                    chooseAlarm(reminders.alarmStyle)
                 } else {
                     reminders.set(kind, enabled: enabled)
                 }
@@ -991,14 +999,19 @@ private struct ReminderSettings: View {
                             if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                         }
                     }
+                    if reminders.soundsDisabled && reminders.authorization != .denied {
+                        Button("Notification sounds are off. Open iOS Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                        }
+                    }
                     LabeledContent("Quiet Hours", value: quiet.summary)
                 } footer: {
-                    Text("Reminders appear silently in Notification Center. During sleep, only a sleep log check or a custom alarm you confirm can appear. Quiet Hours skip all reminders.")
+                    Text("Routine reminders use a soft chime and pause during sleep. Sleep log checks stay silent. Quiet Hours skip all reminders. Silent mode and Focus may mute sounds.")
                 }
                 Section("Sleep routine") {
                     option(.morning, "30 minutes after your usual wake time if no wake is logged.")
                     option(.nap, "15 minutes before the next estimated nap window.")
-                    option(.bedtime, "30 minutes before your usual bedtime.")
+                    option(.bedtime, "30 minutes before the bedtime suggested on Home, or your usual bedtime if no estimate is available.")
                     option(.review, "Check a long open sleep log without waking your baby.")
                     Text("Set usual wake and bedtime in your baby’s profile. Nap reminders use today’s plan.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -1013,8 +1026,16 @@ private struct ReminderSettings: View {
                     #endif
                 }
                 Section {
-                    option(.alarm, "A silent reminder at the same time each day.")
+                    option(.alarm, reminders.alarmStyle == .sound ? "Daily · Soft chime" : "Daily · Silent")
                     if reminders.enabled.contains(.alarm) {
+                        Picker("Notification style", selection: Binding(
+                            get: { reminders.alarmStyle }, set: { chooseAlarm($0) }
+                        )) {
+                            Text("Sound").tag(AlarmStyle.sound)
+                            Text("Silent").tag(AlarmStyle.silent)
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("reminders.alarmStyle")
                         DatePicker("Time", selection: Binding(
                             get: { QuietHours.clock(alarm) },
                             set: { date in
@@ -1027,7 +1048,7 @@ private struct ReminderSettings: View {
                         Group {
                             if quiet.contains(minute: alarm) {
                                 Text("This time falls within Quiet Hours. Choose another time to receive the reminder.")
-                            } else if reminders.alarmPrompt != nil {
+                            } else if reminders.alarmStyle == .sound && reminders.alarmPrompt != nil {
                                 Text("Paused to keep your baby’s sleep undisturbed.")
                             } else if let next = reminders.nextAlarm {
                                 Text("Scheduled by iOS · \(next.formatted(date: .abbreviated, time: .shortened))")
@@ -1037,7 +1058,7 @@ private struct ReminderSettings: View {
                         }
                         .font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("reminders.alarmStatus")
-                        if let prompt = reminders.alarmPrompt, !quiet.contains(minute: alarm) {
+                        if reminders.alarmStyle == .sound, let prompt = reminders.alarmPrompt, !quiet.contains(minute: alarm) {
                             Button("Allow during this sleep") { pendingAlarm = prompt }
                                 .accessibilityIdentifier("reminders.allowDuringSleep")
                         }
@@ -1048,11 +1069,14 @@ private struct ReminderSettings: View {
             .background(HomeColor.stage.ignoresSafeArea())
             .tint(HomeColor.accent)
             .onAppear { reminders.refreshPermission() }
-            .alert(item: $pendingAlarm) { prompt in
-                Alert(title: Text("Allow a silent alarm during this sleep?"),
-                      message: Text("To avoid disturbing your baby, we pause alarms during sleep. If you allow this reminder, it will appear silently in Notification Center. Quiet Hours still apply."),
-                      primaryButton: .default(Text("Allow for This Sleep")) { reminders.confirmAlarm(prompt) },
-                      secondaryButton: .cancel(Text("Cancel")))
+            .alert("Your baby is sleeping", isPresented: Binding(
+                get: { pendingAlarm != nil }, set: { if !$0 { pendingAlarm = nil } }
+            ), presenting: pendingAlarm) { prompt in
+                Button("Use Silent Reminder") { reminders.configureAlarm(.silent, confirming: prompt) }
+                Button("Keep Sound On") { reminders.configureAlarm(.sound, confirming: prompt) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("The chime might wake your baby. Would you prefer a silent reminder? Sound needs your approval for each sleep. Quiet Hours always apply.")
             }
             .navigationTitle("Smart Reminders")
             .navigationBarTitleDisplayMode(.inline)

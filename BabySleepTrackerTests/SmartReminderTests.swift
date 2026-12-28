@@ -45,15 +45,62 @@ final class SmartReminderTests: XCTestCase {
     }
 
     private func plan(now: Date, wake: Bool = false, records: [SleepRecord] = [],
-                      window: Date? = nil) -> HomePlanPresentation {
+                      window: Date? = nil, bedtime: Date? = nil) -> HomePlanPresentation {
         let routine = SleepRoutine(wakeHour: 7, bedHour: 20)
         let wakes = wake ? [DailyWakeRecord(day: at(0), wakeTime: at(7))] : []
-        let forecast = HomePlanForecast(nextNap: window.map {
+        var forecast = HomePlanForecast(nextNap: window.map {
             .init(time: $0.addingTimeInterval(900), window: $0...$0.addingTimeInterval(1800), source: .recordedEstimate)
         })
+        forecast.bedtime = bedtime.map { .init(time: $0, source: .ageGuidance) }
         return .init(evidence: .init(records: records, wakeRecords: wakes),
                      evaluation: .init(now: now, calendar: calendar, routine: routine),
                      selectedDay: nil, forecast: forecast)
+    }
+
+    func testBedtimeFollowsHomeRecommendationBeforeRoutineAndSkipsLateAlerts() {
+        let first = ReminderSchedule(plan: plan(now: at(15), wake: true, bedtime: at(19, 15)))
+        XCTAssertEqual(first.dates[.bedtime], at(18, 45))
+        let revised = ReminderSchedule(plan: plan(now: at(15), wake: true, bedtime: at(19, 40)))
+        XCTAssertEqual(revised.dates[.bedtime], at(19, 10))
+        let missed = ReminderSchedule(plan: plan(now: at(19), wake: true, bedtime: at(19, 15)))
+        XCTAssertEqual(missed.dates[.bedtime], at(19, 30, day: 5))
+    }
+
+    func testSoundPreferenceAndReplacementWithoutTimeChange() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertEqual(AlarmStyle.load(from: defaults), .sound)
+        defaults.set(true, forKey: ReminderKind.alarm.key)
+        XCTAssertEqual(AlarmStyle.load(from: defaults), .silent)
+        defaults.set("sound", forKey: AlarmStyle.key)
+        XCTAssertEqual(AlarmStyle.load(from: defaults), .sound)
+        for kind in ReminderKind.allCases {
+            XCTAssertEqual(kind.playsSound(alarmStyle: .sound), kind != .review)
+            XCTAssertEqual(kind.playsSound(alarmStyle: .silent), kind != .review && kind != .alarm)
+        }
+        let triggers: [ReminderKind: DateComponents] = [.alarm: .init(hour: 11), .daily: .init(hour: 20)]
+        let changes = ReminderChanges(previous: triggers, desired: triggers, alarmStyleChanged: true)
+        XCTAssertEqual(changes.remove, [ReminderKind.alarm.id])
+        XCTAssertEqual(changes.add, [.alarm: .init(hour: 11)])
+    }
+
+    func testOnlySoundRequiresConfirmationAndQuietHoursAlwaysWin() throws {
+        let nap = SleepRecord(date: at(10), duration: 0, isOngoing: true)
+        var schedule = ReminderSchedule(plan: plan(now: at(11), wake: true, records: [nap]))
+        func fires(_ style: AlarmStyle, quiet: Bool = false) -> Bool {
+            schedule.triggers(enabled: [.alarm], quiet: QuietHours(enabled: quiet, start: 720, end: 780),
+                              alarm: 720, now: at(11), calendar: calendar, alarmStyle: style)[.alarm] != nil
+        }
+        XCTAssertFalse(fires(.sound))
+        XCTAssertTrue(fires(.silent))
+        XCTAssertFalse(fires(.silent, quiet: true))
+        let prompt = try XCTUnwrap(schedule.alarmPrompt)
+        XCTAssertTrue(schedule.confirmAlarm(prompt))
+        XCTAssertTrue(fires(.sound))
+        XCTAssertFalse(fires(.sound, quiet: true))
+        schedule.revokeAlarm()
+        XCTAssertFalse(fires(.sound))
     }
 
     func testRoutineAndChangingNapWindowUseLocalTime() {

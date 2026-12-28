@@ -110,6 +110,7 @@
 		FAE100022FF9000100ABCDEF /* Components/CurrentSleepSessionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100012FF9000100ABCDEF /* Components/CurrentSleepSessionCard.swift */; };
 		FAEF10442F4E207F00E76FD4 /* BabySleepTrackerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10432F4E207F00E76FD4 /* BabySleepTrackerApp.swift */; };
 		FAEF10462F4E207F00E76FD4 /* SleepListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10452F4E207F00E76FD4 /* SleepListView.swift */; };
+		CCA005609AAD4068A590A601 /* SoftPing.wav in Resources */ = {isa = PBXBuildFile; fileRef = CCA005609AAD4068A590A602 /* SoftPing.wav */; };
 		FAEF10482F4E208000E76FD4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FAEF10472F4E208000E76FD4 /* Assets.xcassets */; };
 		FAEF104B2F4E208000E76FD4 /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FAEF104A2F4E208000E76FD4 /* Preview Assets.xcassets */; };
 		FAEF104D2F4E208000E76FD4 /* SleepStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF104C2F4E208000E76FD4 /* SleepStore.swift */; };
@@ -272,6 +273,7 @@
 		FAEF10402F4E207F00E76FD4 /* BabySleepTracker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BabySleepTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FAEF10432F4E207F00E76FD4 /* BabySleepTrackerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BabySleepTrackerApp.swift; sourceTree = "<group>"; };
 		FAEF10452F4E207F00E76FD4 /* SleepListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepListView.swift; sourceTree = "<group>"; };
+		CCA005609AAD4068A590A602 /* SoftPing.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = SoftPing.wav; sourceTree = "<group>"; };
 		FAEF10472F4E208000E76FD4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		FAEF104A2F4E208000E76FD4 /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
 		FAEF104C2F4E208000E76FD4 /* SleepStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepStore.swift; sourceTree = "<group>"; };
@@ -477,6 +479,7 @@
 				FAEF10602F4E26BD00E76FD4 /* ViewModels */,
 				FAEF105F2F4E26B100E76FD4 /* Views */,
 				FAEF105E2F4E269E00E76FD4 /* Models */,
+				CCA005609AAD4068A590A602 /* SoftPing.wav */,
 				FAEF10472F4E208000E76FD4 /* Assets.xcassets */,
 				FAEF104E2F4E208000E76FD4 /* BabySleepTracker.xcdatamodeld */,
 				FAEF10492F4E208000E76FD4 /* Preview Content */,
@@ -710,6 +713,7 @@
 				AC5100000000000000000002 /* PrivacyInfo.xcprivacy in Resources */,
 				FAEF104B2F4E208000E76FD4 /* Preview Assets.xcassets in Resources */,
 				FAB4BB012FE204A200702F49 /* APIConfig.xcconfig in Resources */,
+				CCA005609AAD4068A590A601 /* SoftPing.wav in Resources */,
 				FAEF10482F4E208000E76FD4 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
