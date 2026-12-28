@@ -88,14 +88,19 @@ extension EnvironmentValues {
 
 struct RecordingScreen<Content: View>: View {
     let title: String
-    let saveTitle: String
+    let saveTitle: String?
     let saveEnabled: Bool
     let onCancel: () -> Void
     let onSave: () -> Void
     var spacing: CGFloat = 34
     var usesEntryCard = false
     var cancelTitle = "Cancel"
-    private var background: Color { usesEntryCard ? HomeColor.stage : RecordingColor.background }
+    var identifierPrefix = "recording"
+    var backgroundColor = RecordingColor.background
+    var saveCornerRadius: CGFloat? = nil
+    var saveHorizontalPadding: CGFloat = 20
+    var cancelColor = RecordingColor.accent
+    private var background: Color { usesEntryCard ? HomeColor.stage : backgroundColor }
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -112,17 +117,20 @@ struct RecordingScreen<Content: View>: View {
         }
         .background(background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Group {
-                if usesEntryCard {
-                    SleepEntrySave(title: saveTitle, enabled: saveEnabled, action: onSave)
-                } else {
-                    RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave)
+            if let saveTitle {
+                Group {
+                    if usesEntryCard {
+                        SleepEntrySave(title: saveTitle, enabled: saveEnabled, action: onSave)
+                    } else {
+                        RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave,
+                                            identifier: "\(identifierPrefix).save", cornerRadius: saveCornerRadius)
+                    }
                 }
+                .padding(.horizontal, usesEntryCard ? 16 : saveHorizontalPadding)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+                .background(background)
             }
-            .padding(.horizontal, usesEntryCard ? 16 : 20)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
-            .background(background)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -130,7 +138,8 @@ struct RecordingScreen<Content: View>: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button(cancelTitle, action: onCancel)
-                    .accessibilityIdentifier("recording.cancel")
+                    .tint(usesEntryCard ? HomeColor.accent : cancelColor)
+                    .accessibilityIdentifier("\(identifierPrefix).cancel")
             }
         }
         .tint(usesEntryCard ? HomeColor.accent : RecordingColor.accent)
@@ -566,6 +575,8 @@ struct RecordingSaveButton: View {
     let title: String
     let enabled: Bool
     let action: () -> Void
+    var identifier = "recording.save"
+    var cornerRadius: CGFloat? = nil
 
     var body: some View {
         Button(action: action) {
@@ -575,11 +586,18 @@ struct RecordingSaveButton: View {
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .foregroundStyle(enabled ? Color.white : RecordingColor.secondary)
-                .background(Capsule().fill(enabled ? RecordingColor.actionFill : RecordingColor.inset))
+                .background {
+                    let fill = enabled ? RecordingColor.actionFill : RecordingColor.inset
+                    if let cornerRadius {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill)
+                    } else {
+                        Capsule().fill(fill)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityIdentifier("recording.save")
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -833,5 +851,57 @@ private struct SleepEntrySave: View {
             .opacity(enabled ? 1 : 0.5)
             .disabled(!enabled)
             .accessibilityIdentifier("recording.save")
+    }
+}
+
+private extension AwakeAttempt.Reason {
+    var symbol: String {
+        switch self {
+        case .notSleepy: return "sun.max"
+        case .upset: return "heart"
+        case .play: return "teddybear"
+        case .interruption: return "bell"
+        case .feeding: return "fork.knife"
+        case .caregiverStopped: return "pause.circle"
+        case .unsure: return "questionmark.circle"
+        }
+    }
+}
+
+/// Live selection ends the timer. In History the same choices only change the reason.
+struct AttemptReasonMenu: View {
+    var selected: AwakeAttempt.Reason?
+    var endsTimer = false
+    let choose: (AwakeAttempt.Reason?) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(AwakeAttempt.Reason.allCases, id: \.self) { reason in
+                Button {
+                    choose(reason)
+                } label: {
+                    Label(reason.title, systemImage: selected == reason ? "checkmark" : reason.symbol)
+                }
+            }
+            if selected != nil {
+                Divider()
+                Button("Remove reason") { choose(nil) }
+            }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: selected?.symbol ?? "text.bubble")
+                Text(selected?.title ?? (endsTimer ? "End with a reason" : "Add reason · Optional"))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down").font(.caption.bold())
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(HomeColor.accent)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint(endsTimer ? "Choosing a reason saves the attempt without recording sleep." : "Choose or change why this attempt ended.")
+        .accessibilityIdentifier(endsTimer ? "settling.endWithReason" : "settling.reason")
     }
 }

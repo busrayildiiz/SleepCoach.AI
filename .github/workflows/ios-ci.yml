@@ -20,9 +20,15 @@ concurrency:
 jobs:
   classify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       full: ${{ steps.select.outputs.full }}
       suites: ${{ steps.select.outputs.suites }}
+      tree: ${{ steps.revision.outputs.tree }}
+      reused: ${{ steps.match.outputs.run_id }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -30,6 +36,19 @@ jobs:
           persist-credentials: false
       - name: Validate CI routing and merge gate
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+      - id: revision
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: Find full PR validation for this main tree
+        id: match
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced
+        uses: actions/github-script@v7
+        env:
+          TREE: ${{ steps.revision.outputs.tree }}
+        with:
+          script: |
+            await require('./.github/scripts/check-main-validation.js').run({
+              github, context, core, tree: process.env.TREE
+            })
       - id: select
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -57,13 +76,14 @@ jobs:
       simulator: standard
 
   full-validation:
+    name: full-validation (${{ matrix.simulator }})
     needs: classify
-    if: needs.classify.outputs.full == 'true'
+    if: needs.classify.outputs.full == 'true' && needs.classify.outputs.reused == ''
     strategy:
-      # Stop the sibling when the current PR can no longer pass.
-      fail-fast: ${{ github.event_name == 'pull_request' }}
+      # Preserve completed work on a runner failure. New PR commits still supersede the run.
+      fail-fast: false
       matrix:
-        simulator: [standard, compact]
+        simulator: [compact, standard]
     uses: ./.github/workflows/ios-test.yml
     with:
       tier: full
@@ -82,7 +102,14 @@ jobs:
           CLASSIFY_RESULT: ${{ needs.classify.result }}
           FULL_REQUIRED: ${{ needs.classify.outputs.full }}
           FULL_RESULT: ${{ needs.full-validation.result }}
+          REUSED_RUN: ${{ needs.classify.outputs.reused }}
         run: python3 .github/scripts/check-merge-gate.py
+      # Keep the proof on the successful gate in the Actions jobs API, including on reruns.
+      - name: "Record PR #${{ github.event.pull_request.number }} tree ${{ needs.classify.outputs.tree }}"
+        if: github.event_name == 'pull_request'
+        env:
+          TREE: ${{ needs.classify.outputs.tree }}
+        run: test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
 
   # Preserve existing required check names until protections can be inspected
   # and merge-validation has been verified. Draft checks cannot turn these green.

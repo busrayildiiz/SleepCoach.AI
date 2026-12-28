@@ -136,6 +136,7 @@ struct SleepListView: View {
                     #endif
                     greeting.padding(.horizontal, 6).padding(.bottom, 2)
                     TodayPlanCard(plan: plan, selection: selected, compact: compact,
+                                  explanation: forecastsPending ? nil : orchestrator.planExplanation,
                                   onSelect: {
                                       selection = $0
                                       selectionDay = plan.day

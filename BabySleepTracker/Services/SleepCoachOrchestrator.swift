@@ -79,6 +79,7 @@ struct OrchestratedSnapshot {
     var evaluationRoutine: SleepRoutine? = nil
     var evaluationWake: Date? = nil
     var sleepAssessment: SleepStateAssessment? = nil
+    var adaptivePlan: AdaptiveSleepPlan? = nil
     var currentSleepKind: SleepKind? { sleepAssessment?.active?.record.kind }
     var hasCurrentSleep: Bool { currentSleepKind != nil }
 
@@ -93,6 +94,9 @@ final class SleepCoachOrchestrator: ObservableObject {
     // MARK: - Published State
 
     @Published private(set) var snapshot: OrchestratedSnapshot?
+    private(set) var planExplanation: PlanExplanation?
+    private(set) var learning = SleepLearning()
+    private(set) var localPlan: LocalPlanContext?
     private var latestGeneratedRecords: [SleepRecord] = []
     private var scopedCache: (ScopedSleepGuidance.Key, ScopedSleepGuidance.Result)?
     @Published private(set) var isLoading = false
@@ -288,15 +292,22 @@ final class SleepCoachOrchestrator: ObservableObject {
         )
 
         // 7. nextSleepKind
-        let nextSleepKind: NextSleepKind = {
-            if let current = planning.assessment.active { return current.record.kind == .nightSleep ? .bedtime : .nap }
-            let cutoff = overtiredCalc.lastNapCutoffTime(ageMonths: ageMonths, on: now, using: evaluationCalendar)
-            guard now < cutoff else { return .bedtime }
-            if let proposedNap = daytime.recommendation.value, proposedNap >= cutoff { return .bedtime }
-            let expectedNaps = profileProvider.profile(forAgeMonths: ageMonths).expectedNapCount
-            return recordedNapCountForPlanning(accounting: accounting, wakeRecords: wakeRecords) >= expectedNaps.upperBound
-                ? .bedtime : .nap
+        let cutoff = overtiredCalc.lastNapCutoffTime(ageMonths: ageMonths, on: now, using: evaluationCalendar)
+        let review = AdaptiveSleepPlan.evaluate(ageMonths: ageMonths, context: planning, daytime: daytime, cutoff: cutoff)
+        let rule: PlanExplanation.Rule = {
+            if planning.assessment.active != nil { return .sleeping }
+            guard now < cutoff else { return .cutoffReached }
+            if let proposedNap = daytime.recommendation.value, proposedNap >= cutoff { return .lateEstimate }
+            let count = recordedNapCountForPlanning(accounting: accounting, wakeRecords: wakeRecords)
+            let limit = profileProvider.profile(forAgeMonths: ageMonths).expectedNapCount.upperBound
+            return count >= limit ? .napLimit(count) : .nextNap
         }()
+        let nextSleepKind: NextSleepKind
+        switch rule {
+        case .sleeping: nextSleepKind = planning.assessment.active?.record.kind == .nightSleep ? .bedtime : .nap
+        case .nextNap: nextSleepKind = .nap
+        default: nextSleepKind = .bedtime
+        }
 
         // 8. Nap transition
         let transition = (transitionAgent ?? DefaultNapTransitionAgent(profileProvider: profileProvider,
@@ -351,9 +362,28 @@ final class SleepCoachOrchestrator: ObservableObject {
             recordedSleepDay: recordedDay, recordedRolling24h: rolling, recordedDaytime: recordedDaytime,
             evaluationCalendar: evaluationCalendar, evaluationRoutine: evaluation.routine,
             evaluationWake: planning.assessment.recordedWake?.wakeTime,
-            sleepAssessment: planning.assessment
+            sleepAssessment: planning.assessment, adaptivePlan: review
         )
+        let checkIn = CheckInSession.planningInput(day: now, calendar: evaluationCalendar, store: defaults)
+        let hasNap = records.contains { $0.kind == .dayNap && evaluationCalendar.isDate($0.date, inSameDayAs: now) }
+        let context = LocalPlanContext(review: review, checkIn: checkIn, hasRecordedNap: hasNap)
         guard defaults.isAvailable, defaults.generationToken == generation else { clearPrivateState(); return }
+        let vault = defaults as? any PlanHistoryStore
+        var history = vault.flatMap { try? PlanHistory.load(day: now, calendar: evaluationCalendar,
+                                                           birthDate: birthDate, store: $0) }
+        let prior = history == nil ? planExplanation : history?.latest(generation: generation)
+        let explanation = PlanExplanation(snapshot: result, records: records, rule: rule, cutoff: cutoff,
+            checkIn: checkIn, generation: generation, birthDate: birthDate, last: prior)
+        if let vault, defaults.object(forKey: ObservationCompletionPending.key) == nil,
+           defaults.object(forKey: StandaloneWakePending.key) == nil {
+            try? history?.record(explanation, at: now, store: vault)
+        }
+        guard defaults.isAvailable, defaults.generationToken == generation else { clearPrivateState(); return }
+        learning = SleepLearning.recent(records: records, wakes: wakeRecords, now: now,
+                                        calendar: evaluationCalendar, birth: birthDate, store: defaults)
+        guard defaults.isAvailable, defaults.generationToken == generation else { clearPrivateState(); return }
+        planExplanation = explanation
+        localPlan = planning.assessment.anchor != nil && (review != nil || context.checkInNote != nil) ? context : nil
         latestGeneratedRecords = records
         updateLLMSource(llmSourceFingerprint(snapshot: result, records: records))
         self.snapshot = result
@@ -398,7 +428,7 @@ final class SleepCoachOrchestrator: ObservableObject {
         }
         return HomePlanForecast(nextNap: next, bedtime: bedtime, routineBedtime: routineBedtime,
                                 napEnd: currentNapEnd, morningWake: nightWake, nextIsBedtime: nextIsBedtime,
-                                unavailability: night.unavailableReason)
+                                unavailability: night.unavailableReason, localPlan: localPlan)
     }
 
     func invalidateScopedGuidance() { scopedCache = nil }
@@ -459,15 +489,7 @@ final class SleepCoachOrchestrator: ObservableObject {
             }
 
     private func loadBabyBirthDate() -> Date? {
-        if let date = defaults.object(forKey: "babyBirthDate") as? Date {
-            return date
-        }
-
-        if let timestamp = defaults.object(forKey: "babyBirthDate") as? Double {
-            return Date(timeIntervalSince1970: timestamp)
-        }
-
-        return nil
+        PlanHistory.birthDate(in: defaults)
     }
 
             private func countTrackedDays(
@@ -789,6 +811,9 @@ final class SleepCoachOrchestrator: ObservableObject {
         invalidateScopedGuidance()
         clearCloudAIState()
         previousTriggerSleepMinutes = nil
+        planExplanation = nil
+        learning = SleepLearning()
+        localPlan = nil
         snapshot = nil
         latestGeneratedRecords = []
         currentLLMSourceFingerprint = nil
@@ -1067,7 +1092,8 @@ final class SleepCoachOrchestrator: ObservableObject {
         snapshot: OrchestratedSnapshot,
         records: [SleepRecord]
     ) -> String {
-        var source = "prompt-version:4|model:gemini-2.5-flash"
+        var source = "prompt-version:5|model:gemini-2.5-flash"
+        if let review = snapshot.adaptivePlan { source += "|adaptive-v1:" + review.reason.rawValue }
         source += "|snapshot:" + canonicalSnapshot(snapshot)
         source += "|records:"
         for record in records.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {

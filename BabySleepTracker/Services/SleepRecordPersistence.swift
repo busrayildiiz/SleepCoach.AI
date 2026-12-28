@@ -39,6 +39,7 @@ struct SleepRecordPersistence {
         if record.recordingDraft {
             // Exact replay succeeds; a changed or deleted baseline cannot be resurrected.
             if let existing = records.first(where: { $0.id == record.id }),
+               existing.settling == record.settling,
                ObservationProvenance.sleepCoverageIdentity(existing) == ObservationProvenance.sleepCoverageIdentity(record) {
                 // A retry may occur later, but cannot rewrite the original logging time
                 // or use an exact observation replay to renew a revoked attestation.
@@ -47,7 +48,9 @@ struct SleepRecordPersistence {
                 }
                 return true
             }
-            guard record.recordingBaseline == current else { return false }
+            // Settling edits do not re-attest a sleep interval or invalidate a linked wake.
+            guard record.recordingBaseline == current,
+                  record.settlingBaseline == records.first(where: { $0.id == record.id })?.settling else { return false }
             if record.recordingBaseline != nil {
                 guard record.recordingRevision == records.first(where: { $0.id == record.id })?.persistedRevision else {
                     return false
