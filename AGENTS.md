@@ -43,6 +43,13 @@ Read further only as needed:
 - If required behavior is ambiguous, ask before inventing a rule; continue independent work when possible.
 - Do not migrate storage or consolidate legacy implementations as incidental cleanup.
 
+## README before each pull request
+
+- Before opening any PR, including a draft, review the full branch diff against its intended base (`git diff <base>...HEAD`) and any pending changes intended for that PR. Repeat separately for each queued or stacked branch.
+- Add concise English text to the relevant sections of `README.md`. Preserve existing text, links, screenshots and structure. Explain what the branch adds or fixes and how to use it. Include setup, compatibility, privacy or limitations when affected. For internal changes, describe the practical engineering or testing impact.
+- Verify additions against the implementation. Avoid duplicate entries, unrelated changes and unshipped claims. If the base changes or more work lands, recheck the README before review and merge queue entry.
+- Before opening the PR, verify that its branch includes the README additions and that the README diff removes no existing content.
+
 ## Validation and handoff
 
 - For behavior changes, add focused XCTest regression tests in the directly related suite.
