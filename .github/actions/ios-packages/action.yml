@@ -1,0 +1,24 @@
+name: Resolve pinned iOS packages
+description: Restore the architecture-specific SwiftPM cache and verify the lockfile
+runs:
+  using: composite
+  steps:
+    - name: Cache pinned Swift packages
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/SourcePackages
+        key: spm-${{ runner.os }}-${{ runner.arch }}-xcode-16.4-16F6-${{ hashFiles('BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+    - name: Resolve pinned packages
+      shell: bash
+      run: |
+        set -o pipefail
+        test -s BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+        started=$SECONDS
+        xcodebuild -resolvePackageDependencies \
+          -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+          -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+          -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+          -onlyUsePackageVersionsFromResolvedFile \
+          2>&1 | tee "$RUNNER_TEMP/CIArtifacts/packages.log"
+        echo "Package resolution: $((SECONDS-started)) seconds" | tee -a "$GITHUB_STEP_SUMMARY"
+        git diff --exit-code -- BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved

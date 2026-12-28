@@ -32,7 +32,7 @@ class RunnerQueueTests(unittest.TestCase):
         workflows = REPO / '.github/workflows'
         for file, runner, suffix in [
             ('ios-test', "${{ inputs.simulator == 'compact' && 'macos-15-intel' || 'macos-15' }}",
-             "${{ inputs.simulator }}-${{ inputs.shard || 'remaining' }}"),
+             "${{ inputs.simulator }}-${{ inputs.tier == 'full' && matrix.shard || 'remaining' }}"),
             ('codeql', 'macos-15-intel', 'swift'),
         ]:
             with self.subTest(file=file):
@@ -111,6 +111,28 @@ class RoutingTests(unittest.TestCase):
                 self.assertEqual(gate.approved(classification, full_required, full_result),
                                  classification == 'success' and full_required == 'true' and full_result == 'success')
 
+    def test_pr_evidence_can_only_replace_the_duplicate_main_push(self):
+        cases = [
+            ('push', 'refs/heads/main', '52173151540', True),
+            ('pull_request', 'refs/heads/main', '52173151540', False),
+            ('merge_group', 'refs/heads/main', '52173151540', False),
+            ('workflow_dispatch', 'refs/heads/main', '52173151540', False),
+            ('push', 'refs/tags/v1', '52173151540', False),
+            ('push', 'refs/heads/main', 'not-a-run', False),
+            ('push', 'refs/heads/main', '', False),
+        ]
+        for event, ref, reused, expected in cases:
+            with self.subTest(event=event, ref=ref, reused=reused):
+                context = dict(event=event, ref=ref, reused=reused)
+                self.assertEqual(gate.approved('success', 'true', 'skipped', **context), expected)
+                self.assertFalse(gate.approved('success', 'false', 'skipped', **context))
+                self.assertFalse(gate.approved('failure', 'true', 'skipped', **context))
+                for result in ('failure', 'cancelled', ''):
+                    self.assertFalse(gate.approved('success', 'true', result, **context))
+
+    def test_matching_pr_required_for_reuse(self):
+        subprocess.run(['node', '--test', str(ROOT / 'test-main-validation.cjs')], check=True)
+
 
 class WorkflowTests(unittest.TestCase):
     def test_startup_preflight_fails_without_narrowing_required_coverage(self):
@@ -144,12 +166,16 @@ class WorkflowTests(unittest.TestCase):
             recorder.chmod(0o755)
             recorded = temporary / 'command.json'
             env = dict(os.environ, RUNNER_TEMP=tmp, SIMULATOR_UDID='pinned-simulator',
+                       SIMULATOR_MODEL='iPhone SE (3rd generation)', XCTESTRUN=tmp + '/shared.xctestrun',
                        TIER='full', SHARD='', SIMULATOR_CLASS='compact', SUITES='["PrivacyUITests"]', BUILD_TEST_SECONDS='4500',
                        RECORDED_COMMAND=str(recorded), FAKE_VALIDATION_EXIT='65',
                        PATH=f'{tmp}{os.pathsep}{os.environ["PATH"]}')
-            prebuild = step('Build compact test products')
-            self.assertIn("if: inputs.tier == 'full' && inputs.simulator == 'compact'", prebuild)
-            self.assertLess(workflow.index('name: Build compact test products'),
+            prebuild = step('Build shared test products')
+            builder, tests = workflow.split('\n  test:\n')
+            self.assertIn("if: inputs.tier == 'full'", builder)
+            self.assertIn("needs.build.result == 'success'", tests)
+            self.assertNotIn('build-for-testing', tests)
+            self.assertLess(workflow.index('name: Build shared test products'),
                             workflow.index('name: Verify application startup'))
             result = subprocess.run(['bash', '-eu', '-c', textwrap.dedent(prebuild.split('        run: |\n', 1)[1])],
                                     cwd=REPO, env=env, capture_output=True, text=True)
@@ -166,8 +192,12 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(arguments[arguments.index('--timeout-seconds') + 1], '600')
             self.assertEqual(arguments[arguments.index('-enableCodeCoverage') + 1], 'YES')
             self.assertIn('test-without-building', arguments)
-            for flag in ['-destination', '-scheme', '-derivedDataPath', '-enableCodeCoverage', '-configuration']:
-                self.assertEqual(build[build.index(flag) + 1], arguments[arguments.index(flag) + 1])
+            self.assertEqual(build[build.index('-scheme') + 1], 'BabySleepTracker')
+            self.assertEqual(build[build.index('-enableCodeCoverage') + 1], 'YES')
+            self.assertEqual(build[build.index('-configuration') + 1], 'Debug')
+            self.assertIn('name=iPhone SE (3rd generation),OS=18.5', build[build.index('-destination') + 1])
+            self.assertEqual(arguments[arguments.index('-xctestrun') + 1], env['XCTESTRUN'])
+            self.assertEqual(arguments[arguments.index('-destination') + 1], 'platform=iOS Simulator,id=pinned-simulator')
             startup_filters = [a for a in arguments if a.startswith('-only-testing:')]
             self.assertEqual(startup_filters, ['-only-testing:BabySleepTrackerUITests/PrivacyUITests/testLaunchShowsHome'])
             self.assertIn('func testLaunchShowsHome()', (REPO / 'BabySleepTrackerUITests/PrivacyUITests.swift').read_text())
@@ -175,6 +205,10 @@ class WorkflowTests(unittest.TestCase):
 
             env['FAKE_VALIDATION_EXIT'] = '0'
             env['SIMULATOR_CLASS'] = 'standard'
+            subprocess.run(['bash', '-eu', '-c', textwrap.dedent(startup.split('        run: |\n', 1)[1])],
+                           cwd=REPO, env=env, check=True)
+            self.assertIn('test-without-building', json.loads(recorded.read_text()))
+            env['TIER'] = 'focused'
             subprocess.run(['bash', '-eu', '-c', textwrap.dedent(startup.split('        run: |\n', 1)[1])],
                            cwd=REPO, env=env, check=True)
             self.assertIn('test', json.loads(recorded.read_text()))
@@ -199,7 +233,11 @@ class WorkflowTests(unittest.TestCase):
                     subprocess.run(['bash', '-eu', '-c', textwrap.dedent(validation.split('        run: |\n', 1)[1])],
                                    cwd=REPO, env=env, check=True)
                     arguments = json.loads(recorded.read_text())
-                    action = 'test-without-building' if device == 'compact' else 'test'
+                    action = 'test-without-building'
+                    self.assertEqual(arguments[arguments.index('-xctestrun') + 1], env['XCTESTRUN'])
+                    self.assertNotIn('-scheme', arguments)
+                    self.assertNotIn('-project', arguments)
+                    self.assertEqual(arguments[arguments.index('-parallel-testing-enabled') + 1], 'NO')
                     self.assertEqual(arguments[arguments.index('xcodebuild') + 1], action)
                     self.assertNotIn('-quiet', arguments)
                     filters = [a for a in arguments if a.startswith(('-only-testing:', '-skip-testing:'))]
@@ -210,12 +248,14 @@ class WorkflowTests(unittest.TestCase):
         ci = (REPO / '.github/workflows/ios-ci.yml').read_text()
         job = ci.split('  full-validation:\n')[1].split('  merge-validation:')[0]
         self.assertIn('simulator: [compact, standard]', job)
-        self.assertIn('shard: ${{ matrix.shard }}', job)
-        matrix = re.search(r'shard: \[(.*?)\]', job).group(1).split(', ')
-        self.assertCountEqual(matrix, [*shards.GROUPS, 'remaining'])
+        self.assertNotIn('shard:', job)
         runner = (REPO / '.github/workflows/ios-test.yml').read_text()
-        self.assertIn('SHARD: ${{ inputs.shard }}', runner)
-        self.assertRegex(runner, r'name: ios-.*inputs.simulator.*inputs.shard')
+        tests = runner.split('\n  test:\n')[1]
+        self.assertIn('fail-fast: false', tests)
+        matrix = json.loads(re.search(r"shard: .*?&& '(\[.*?\])'", tests).group(1))
+        self.assertCountEqual(matrix, [*shards.GROUPS, 'remaining'])
+        self.assertIn('SHARD: ${{ matrix.shard }}', runner)
+        self.assertRegex(runner, r'name: ios-.*inputs.simulator.*matrix.shard')
         with self.assertRaises(ValueError):
             shards.filters('typo')
 
