@@ -23,7 +23,7 @@ final class TodaySleepHeroUITests: XCTestCase {
             app.launchEnvironment["SLEEP_HERO_HISTORICAL_NIGHT_START"] = String(historicalNightStart.timeIntervalSince1970)
         }
         app.launch()
-        XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].existsOrWait(timeout: 10))
         return app
     }
     private func capture(_ name: String, app: XCUIApplication) {
@@ -571,7 +571,7 @@ extension TodaySleepHeroUITests {
         app.launchEnvironment["SLEEP_HERO_RESET"] = "0"
         app.launchEnvironment["SLEEP_HERO_HISTORICAL_REVIEW_TIME"] = String(reviewTime.timeIntervalSince1970)
         app.launch()
-        XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].existsOrWait(timeout: 10))
         XCTAssertFalse(app.buttons["home.plan.endSleep"].exists)
 
         let wakes = app.descendants(matching: .any).matching(NSPredicate(
