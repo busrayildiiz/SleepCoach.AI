@@ -69,7 +69,7 @@ struct CloudSettingsView: View {
     private var localStatus: some View {
         HistoryCard(hero: true) {
             HStack(spacing: 12) {
-                Image(decorative: "TodaySleepZzzCloud")
+                Image(decorative: "SettingsDeviceOnly")
                     .resizable().scaledToFit()
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 4) {

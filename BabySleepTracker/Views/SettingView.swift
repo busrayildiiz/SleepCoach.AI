@@ -278,7 +278,10 @@ struct SettingsView: View {
                     .foregroundStyle(HomeColor.heading)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                HomeArt.plan.image(size: 44)
+                Image(decorative: "SettingsGear")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 44, height: 44)
             }
             .padding(.horizontal, 6)
             profileCard
@@ -465,18 +468,20 @@ struct SettingsView: View {
                 get: { reminders.enabled.contains(.nap) },
                 set: { reminders.set(.nap, enabled: $0) }
             )) {
-                HStack(spacing: 10) {
+                reminderLabel("Nap reminders") {
                     HomeArt.nap.image(size: 36)
-                    Text("Nap reminders").homeFont(15, weight: .medium, relativeTo: .subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minHeight: 44)
             .accessibilityIdentifier("settings.napReminders")
             SettingsDivider()
             Toggle(isOn: $smartSuggestionsOn) {
-                rowLabel("Smart suggestions", icon: "sparkles")
+                reminderLabel("Smart suggestions") {
+                    Image(decorative: "SettingsSuggestion")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 36, height: 36)
+                }
             }
             .frame(minHeight: 44)
             .accessibilityIdentifier("settings.smartSuggestions")
@@ -491,6 +496,15 @@ struct SettingsView: View {
                 .accessibilityValue(quietHours.summary)
             note("Reminders are silent. During Quiet Hours, even custom alarms are skipped.")
         }
+    }
+
+    private func reminderLabel(_ title: LocalizedStringKey, @ViewBuilder icon: () -> some View) -> some View {
+        HStack(spacing: 10) {
+            icon()
+            Text(title).homeFont(15, weight: .medium, relativeTo: .subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Privacy
