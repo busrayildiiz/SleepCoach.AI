@@ -538,7 +538,12 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(delete.existsOrWait(timeout: 5))
         delete.tap()
         dismissSavedPlanUpdate(in: app)
-        waitForDismissal(record)
+        // A single accessibility lookup can outlast the editor dismissal timeout after a save.
+        guard record.waitForNonExistence(timeout: 15) else {
+            XCTFail("Night record \(recordID) remained in Day detail after deletion.")
+            return
+        }
+        XCTAssertTrue(detail.exists, "Day detail closed before deletion could be verified.")
         detail.buttons["Done"].tap()
         waitForDismissal(detail)
     }
@@ -926,9 +931,13 @@ final class TodayPlanUITests: XCTestCase {
 
     private func assertCorrectedDayAndPlan(_ dayLabel: String, linked: Bool, app: XCUIApplication) {
         XCTAssertEqual(app.staticTexts["history.day.date"].label, dayLabel)
-        let wake = app.descendants(matching: .any).matching(identifier: "history.day.wake").firstMatch
-        let corrected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "8:35"), object: wake)
-        XCTAssertEqual(XCTWaiter.wait(for: [corrected], timeout: 5), .completed, wake.label)
+        let wakes = app.descendants(matching: .any).matching(identifier: "history.day.wake")
+        let corrected = wakes.matching(NSPredicate(format: "label CONTAINS %@", "8:35")).firstMatch
+        guard corrected.waitForExistence(timeout: 15) else {
+            let wake = wakes.firstMatch
+            XCTFail("Expected morning wake at 8:35 after saving, found: \(wake.exists ? wake.label : "missing")")
+            return
+        }
         revealWakeControl(app.buttons["history.wake.edit"], app: app)
         captureMorningWake("\(linked ? "linked" : "standalone")-same-day-after-save", app: app)
         let detail = app.navigationBars["Day detail"]

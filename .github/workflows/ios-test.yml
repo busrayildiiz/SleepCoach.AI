@@ -44,6 +44,7 @@ jobs:
           git rev-parse HEAD | tee "$RUNNER_TEMP/CIArtifacts/revision.txt"
           xcodebuild -version | tee "$RUNNER_TEMP/CIArtifacts/toolchain.log"
       - uses: ./.github/actions/ios-packages
+      # Only the test jobs need a concrete device. Build for the matching runner architecture.
       - name: Build shared test products
         timeout-minutes: 16
         run: |
@@ -52,7 +53,7 @@ jobs:
             xcodebuild build-for-testing -quiet -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
             -configuration Debug -sdk iphonesimulator \
             -parallel-testing-enabled NO \
-            -destination "platform=iOS Simulator,name=$SIMULATOR_MODEL,OS=18.5" \
+            -destination "generic/platform=iOS Simulator" ARCHS="$(uname -m)" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \

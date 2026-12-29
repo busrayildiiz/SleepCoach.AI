@@ -135,6 +135,34 @@ class RoutingTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_test_jobs_still_require_the_exact_simulator(self):
+        workflow = (REPO / '.github/workflows/ios-test.yml').read_text()
+        tests = workflow.split('\n  test:\n', 1)[1]
+        selector = tests.split("python3 - <<'PY'\n", 1)[1].split('\n          PY', 1)[0]
+        models = ['iPhone SE (3rd generation)', 'iPhone 16 Pro']
+        devices = [{'name': model, 'isAvailable': True, 'udid': str(i), 'state': 'Shutdown'}
+                   for i, model in enumerate(models)]
+        with tempfile.TemporaryDirectory() as tmp:
+            artifacts = pathlib.Path(tmp) / 'CIArtifacts'
+            artifacts.mkdir()
+            output = artifacts / 'output'
+            for i, model in enumerate(models):
+                self.assertIn(model, workflow)
+                env = dict(os.environ, RUNNER_TEMP=tmp, SIMULATOR_MODEL=model, GITHUB_OUTPUT=str(output))
+                for runtime in ('18-5', '18-4'):
+                    output.write_text('')
+                    data = {'devices': {'com.apple.CoreSimulator.SimRuntime.iOS-' + runtime: devices}}
+                    (artifacts / 'devices.json').write_text(json.dumps(data))
+                    result = subprocess.run([sys.executable, '-c', textwrap.dedent(selector)],
+                                            env=env, capture_output=True, text=True)
+                    if runtime == '18-5':
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(f'udid={i}', output.read_text().splitlines())
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('Required unique', result.stderr)
+                        self.assertEqual(output.read_text(), '')
+
     def test_startup_preflight_fails_without_narrowing_required_coverage(self):
         workflow = (REPO / '.github/workflows/ios-test.yml').read_text()
 
@@ -195,7 +223,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(build[build.index('-scheme') + 1], 'BabySleepTracker')
             self.assertEqual(build[build.index('-enableCodeCoverage') + 1], 'YES')
             self.assertEqual(build[build.index('-configuration') + 1], 'Debug')
-            self.assertIn('name=iPhone SE (3rd generation),OS=18.5', build[build.index('-destination') + 1])
+            self.assertEqual(build[build.index('-destination') + 1], 'generic/platform=iOS Simulator')
+            self.assertIn('ARCHS=' + os.uname().machine, build)
             self.assertEqual(arguments[arguments.index('-xctestrun') + 1], env['XCTESTRUN'])
             self.assertEqual(arguments[arguments.index('-destination') + 1], 'platform=iOS Simulator,id=pinned-simulator')
             startup_filters = [a for a in arguments if a.startswith('-only-testing:')]
