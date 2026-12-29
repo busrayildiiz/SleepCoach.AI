@@ -17,8 +17,11 @@ final class PrivacyUITests: XCTestCase {
         }
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
-        XCTAssertTrue(app.buttons["recording.addSleep"].existsOrWait(timeout: 5))
-        XCTAssertTrue(app.buttons["recording.addSleep"].isHittable)
+        let addSleep = app.buttons["recording.addSleep"]
+        XCTAssertTrue(addSleep.existsOrWait(timeout: 5))
+        // The accessibility tree can expose the button before Home accepts taps.
+        XCTAssertTrue(addSleep.isHittable || addSleep.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                      "Add Sleep appeared but did not become hittable after launch. App state: \(app.state)")
         XCTAssertFalse(app.otherElements["protectedDataUnavailable"].exists)
     }
 
