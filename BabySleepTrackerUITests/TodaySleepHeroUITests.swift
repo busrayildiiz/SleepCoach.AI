@@ -67,13 +67,24 @@ final class TodaySleepHeroUITests: XCTestCase {
     }
 
     private func roundTripThroughBackground(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        XCUIDevice.shared.press(.home)
         let backgroundStates: [XCUIApplication.State] = [.runningBackground, .runningBackgroundSuspended]
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        var state = app.state
-        while !backgroundStates.contains(state) && ContinuousClock.now < deadline {
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-            state = app.state
+        func pressHomeAndWait() -> XCUIApplication.State {
+            XCUIDevice.shared.press(.home)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+            var state = app.state
+            while !backgroundStates.contains(state) && ContinuousClock.now < deadline {
+                if state == .notRunning { break }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                state = app.state
+            }
+            return state
+        }
+
+        var state = pressHomeAndWait()
+        // A simulator can miss Home after saving. Retry the input once, never relaunch the app.
+        if state == .runningForeground {
+            print("App still foreground after 10 seconds. Retrying Home once.")
+            state = pressHomeAndWait()
         }
         guard backgroundStates.contains(state) else {
             XCTFail("Expected the app in the background after pressing Home. State: \(state)", file: file, line: line)
