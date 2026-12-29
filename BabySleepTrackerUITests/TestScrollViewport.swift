@@ -156,25 +156,36 @@ func setVisibleSwitch(_ row: XCUIElement, to enabled: Bool, in viewport: CGRect)
 }
 
 @MainActor
-func dismissSavedPlanUpdate(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line,
+func dismissSavedPlanUpdate(in app: XCUIApplication, expectedTitles: [String] = ["Changes saved", "Record saved"],
+                            file: StaticString = #filePath, line: UInt = #line,
                             beforeDismiss: () -> Void = {}) {
-    let status = app.staticTexts["home.update.status"]
-    let titles = ["Changes saved", "Record saved", "Record deleted"] as NSArray
-    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label IN %@", titles), object: status)
+    // The status is already present while recalculating. Done only appears after refresh finishes.
+    // Wait for that transition before reading a title from a potentially slow accessibility snapshot.
     let done = app.buttons["home.update.done"]
-    guard XCTWaiter.wait(for: [updated], timeout: 10) == .completed, done.existsOrWait(timeout: 5) else {
-        XCTFail("Expected the confirmed save before continuing.\n\(app.debugDescription)", file: file, line: line)
+    guard done.existsOrWait(timeout: 15) else {
+        XCTFail("Plan update did not show Done.\n\(app.debugDescription)", file: file, line: line)
         return
     }
-    XCTAssertFalse(app.descendants(matching: .any)["home.update.failure"].firstMatch.exists, file: file, line: line)
+    // A failed refresh can also show Done and a saved title.
+    guard !app.descendants(matching: .any)["home.update.failure"].firstMatch.exists else {
+        XCTFail("Plan refresh unavailable after saving.\n\(app.debugDescription)", file: file, line: line)
+        return
+    }
+    let receipt = app.staticTexts.matching(NSPredicate(
+        format: "identifier == %@ AND label IN %@", "home.update.status", expectedTitles as NSArray
+    )).firstMatch
+    guard receipt.existsOrWait(timeout: 5) else {
+        XCTFail("Expected a plan update titled \(expectedTitles).\n\(app.debugDescription)", file: file, line: line)
+        return
+    }
     beforeDismiss()
     if done.isHittable {
         done.tap()
     } else {
         TestScrollViewport(app: app, scroll: app.scrollViews["home.update"]).tap(done, file: file, line: line)
     }
-    let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: status)
-    XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, file: file, line: line)
+    XCTAssertTrue(app.staticTexts["home.update.status"].waitForNonExistence(timeout: 5),
+                  "Plan update remained visible after Done.", file: file, line: line)
 }
 
 @MainActor

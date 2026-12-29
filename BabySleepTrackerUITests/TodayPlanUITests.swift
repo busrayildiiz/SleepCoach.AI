@@ -537,7 +537,7 @@ final class TodayPlanUITests: XCTestCase {
         let delete = app.buttons["Delete"]
         XCTAssertTrue(delete.existsOrWait(timeout: 5))
         delete.tap()
-        dismissSavedPlanUpdate(in: app)
+        dismissSavedPlanUpdate(in: app, expectedTitles: ["Record deleted"])
         // A single accessibility lookup can outlast the editor dismissal timeout after a save.
         guard record.waitForNonExistence(timeout: 15) else {
             XCTFail("Night record \(recordID) remained in Day detail after deletion.")
