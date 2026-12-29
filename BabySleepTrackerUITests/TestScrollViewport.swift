@@ -40,7 +40,9 @@ struct TestScrollViewport {
         var stalledMoves = 0
         let maximumMoves = 18
 
-        for move in 0...maximumMoves {
+        var move = 0
+        var settleDeadline: ContinuousClock.Instant?
+        while true {
             guard move == 0 || scroll.exists, navigation?.exists != false else {
                 XCTFail("Left the expected screen while revealing \(target).\n\(app.debugDescription)", file: file, line: line)
                 return nil
@@ -68,7 +70,15 @@ struct TestScrollViewport {
                 else { stalledMoves = 0 }
                 previousY = frame.midY
             }
-            guard move < maximumMoves, stalledMoves < 2 else { break }
+            // After a drag, accessibility can report the same frame before hit testing
+            // catches up. Recheck the viewport and target without sending another drag.
+            if stalledMoves >= 2 || move == maximumMoves || settleDeadline != nil {
+                let deadline = settleDeadline ?? ContinuousClock.now.advanced(by: .seconds(3))
+                settleDeadline = deadline
+                guard ContinuousClock.now < deadline else { break }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                continue
+            }
 
             let distance: CGFloat
             if frame.isEmpty {
@@ -91,6 +101,7 @@ struct TestScrollViewport {
                 dx: viewport.minX + 3 - screen.minX, dy: startY - screen.minY))
             let end = start.withOffset(CGVector(dx: 0, dy: towardBottom ? -travel : travel))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+            move += 1
         }
         XCTFail("Could not reveal \(target) inside \(viewport).\n\(app.debugDescription)", file: file, line: line)
         return nil
