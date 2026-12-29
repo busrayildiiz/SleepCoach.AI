@@ -5,7 +5,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
     private func launch(scenario: String = "wakeOnly", failSave: Bool = false, largeType: Bool = false,
                         dark: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
         app.launchEnvironment["DAYTIME_COVERAGE_UI_TESTS"] = "1"
         app.launchEnvironment["DAYTIME_COVERAGE_SCENARIO"] = scenario
@@ -203,7 +203,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         expectStatus("Needs review again", app: app)
     }
 
-    func testWakeOnlyReviewRequiresChoicePersistsAndCanBeWithdrawn() {
+    func testWakeOnlyReviewRequiresChoicePersistsAndCanBeWithdrawn() throws {
         let app = launch()
         openFromToday(app)
         expectStatus("Awaiting review", app: app)
@@ -224,7 +224,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         expectStatus("Zero naps confirmed", app: app)
         captureReview("zero-naps-confirmed")
 
-        app.terminate()
+        try app.terminateAndWait()
         app.launchEnvironment["DAYTIME_COVERAGE_RESET"] = "0"
         app.launch()
         openFromToday(app)
@@ -581,16 +581,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         second.press(forDuration: 0.6)
         XCTAssertTrue(delete.existsOrWait(timeout: 5))
         delete.tap()
-        // Wait for the destructive dialog to give way to the deletion receipt.
-        // Query the title and identifier together without resolving a missing label.
-        let receipt = app.staticTexts.matching(NSPredicate(
-            format: "identifier == %@ AND label == %@", "home.update.status", "Record deleted"
-        )).firstMatch
-        guard receipt.existsOrWait(timeout: 15) else {
-            XCTFail("Missing deletion confirmation.\n\(app.debugDescription)")
-            return
-        }
-        dismissSavedPlanUpdate(in: app)
+        dismissSavedPlanUpdate(in: app, expectedTitles: ["Record deleted"])
         let dayRecords = app.scrollViews["history.day.scroll"]
         XCTAssertTrue(dayRecords.existsOrWait(timeout: 5), app.debugDescription)
         // The save confirmation has closed. Read the surviving IDs in a single

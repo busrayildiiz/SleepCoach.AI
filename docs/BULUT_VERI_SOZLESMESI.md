@@ -1,27 +1,27 @@
-# Bulut kayıtları için veri sözleşmesi taslağı v1
+# Draft data contract for cloud records v1
 
-Bu taslak sağlayıcı seçiminden önce sentetik verilerle sınanacak. Yerel ön inceleme yalnızca sayım yapar. Ağ aktarımı için ayrı kullanıcı tercihi, doğrulanmış hesap ve aktif profil üyeliği gerekir.
+This draft will be tested with synthetic data before a provider is selected. The local preliminary review only counts records. Network transfers require a separate user opt-in, a verified account, and active profile membership.
 
-## Taşınabilir alanlar
+## Portable fields
 
-| Kayıt | Alanlar | Kural |
+| Record | Fields | Rule |
 |---|---|---|
-| Profil | profileID | babyProfileID_v1 değerini koru. UUID ile mevcut profile erişim verme. Profil ayrıntıları ayrı karara kadar cihazda kalır. |
-| Uyku ve ara | id, date, duration, kind, parentNapID, isOngoing, createdAt, endDate | Süre dakika cinsinden. Devam eden kayda bitiş ekleme. Ara aynı profildeki bir uykuya bağlanır. |
-| Sabah uyanışı | id, day, wakeTime | İki zamanı ayrı sakla. Yeni cihazın saat dilimine göre day alanını yeniden yazma. |
-| Kaynak | kayıt türü, kayıt kimliği, doğrulanmış kaynak etiketi, yerel revizyon | İçerikle eşleşmeyen veya eksik kaynağı doğrulanmış sayma. Yerel revizyonu sunucu sırası olarak kullanma. |
-| Gece ve uyanış ilişkisi | nightID, wakeID, nightRevision, wakeRevision | İki uç aynı profile ait ve revizyonları uyumlu olmalı. Takvim bilgisi varsa kayıpsız geri dönüşü doğrula. |
+| Profile | profileID | Preserve the babyProfileID_v1 value. Do not grant access to an existing profile based on its UUID alone. Profile details stay on the device pending a separate decision. |
+| Sleep and awake interval | id, date, duration, kind, parentNapID, isOngoing, createdAt, endDate | Express duration in minutes. Do not add an end time to an ongoing record. Link each awake interval to a sleep record in the same profile. |
+| Morning wake | id, day, wakeTime | Store the two timestamps separately. Do not rewrite day based on the new device’s time zone. |
+| Provenance | record type, record ID, verified source label, local revision | Do not treat missing provenance or provenance that does not match the content as verified. Do not use the local revision to determine server ordering. |
+| Night and wake relationship | nightID, wakeID, nightRevision, wakeRevision | Both records must belong to the same profile and have compatible revisions. If calendar information is present, verify that it survives a round trip without loss. |
 
-UUID değerleri standart tireli metin biçiminde taşınır. Zamanlar için öneri, Swift Date.timeIntervalSinceReferenceDate değerini kayıpsız geri okunabilen JSON sayısı olarak tutmak (2001-01-01 UTC başlangıçlı saniye). Sonlu olmayan değerler reddedilir. Eski kayıtta createdAt eksikse bunu ham veriden ayırt et. Çözücünün date varsayımını gerçek oluşturma anı olarak gönderme.
+Transfer UUIDs as standard hyphenated strings. For timestamps, the proposal is to store Swift’s Date.timeIntervalSinceReferenceDate as a JSON number that can be read back without loss (seconds since 2001-01-01 UTC). Reject nonfinite values. Use the raw data to detect a missing createdAt in a legacy record. Do not send the decoder’s fallback value of date as the actual creation time.
 
-Ham kasa, ObservationProvenance içeriğinin tamamı, işlem yetkileri, günlük yanıtları, fotoğraflar, planlar ve AI metinleri kapsam dışı. Taşınamayan kaynak veya takvim verisini sessizce atma. Eşdeğer geri yükleme kanıtlanana kadar aktarımı durdur.
+The raw vault, the full contents of ObservationProvenance, operation permissions, journal responses, photos, plans, and AI text are out of scope. Do not silently discard provenance or calendar data that cannot be transferred. Halt the transfer until an equivalent restore has been demonstrated.
 
-## İşlem ve geri yükleme
+## Operations and restore
 
-1. Hesap, profil ve kasa generation değerini işlem başlangıcında sabitle. Değiştiklerinde eski yanıtı uygulama. Kaynak kaydı ve bekleyen işlemi aynı yerel yazmada sakla.
-2. Her işlem için schemaVersion, operationID, profileID, recordType, recordID, baseVersion ve işlem türünü taşı. Hesap kimliği doğrulanmış oturumdan alınır. Tekrar denemede aynı işlem kimliği ve aynı içerik kullanılır.
-3. Sunucu üyeliği ve beklenen sürümü işlemin içinde kontrol eder. Aynı işlem iki kez uygulanmaz. Farklı içeriğe sahip tekrar reddedilir. Bağlı kayıtlar birlikte işlenir. Çatışmada iki sürüm korunur.
-4. Silme işareti eski cihazdaki yazmayla kaldırılamaz. Değişiklik imleci geçersizse tam görüntü indir ve bekleyen işlemleri yeniden doğrula.
-5. Geçici kasada kimlik kümeleri, zamanlar, kaynaklar ve ilişkileri karşılaştır. Kopuk ara, yinelenen kimlik, bekleyen gözlem veya veri kaybında geçişi durdur. Özgün kasayı koru.
+1. Capture the account, profile, and vault generation at the start of the operation. If any of them change, discard the stale response. Save the source record and the pending operation in the same local write.
+2. Include schemaVersion, operationID, profileID, recordType, recordID, baseVersion, and the operation type with each operation. Obtain the account ID from the authenticated session. Reuse the same operation ID and content on retry.
+3. The server checks membership and the expected version within the transaction. It applies each operation only once and rejects retries with different content. It processes linked records together and preserves both versions in the event of a conflict.
+4. A write from an old device cannot clear a deletion marker. If the change cursor is invalid, download a full snapshot and revalidate pending operations.
+5. Compare ID sets, timestamps, provenance, and relationships in a temporary vault. Halt migration if you find an orphaned awake interval, a duplicate ID, a pending observation, or any data loss. Preserve the original vault.
 
-İlk denemede iki ebeveyn, yetkisiz üçüncü hesap, iki çevrimdışı cihaz, kesilen aktarım, tekrar teslim, üyelik iptali ve silinmiş kaydı geri getirmeye çalışan eski cihaz kullanılacak.
+The first trial will include two parents, an unauthorized third account, two offline devices, an interrupted transfer, duplicate delivery, membership revocation, and an old device attempting to restore a deleted record.

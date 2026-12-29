@@ -333,6 +333,12 @@ Hardware-specific file protection, lock/unlock behavior, and encrypted backup re
 
 ---
 
+### Family sync in Debug builds
+
+The [Supabase backend](supabase/README.md) and [OfflineSync package](Packages/OfflineSync/README.md) support family sync in the encrypted Debug test vault. Use synthetic records only. Offline edits queue for retry when connectivity returns. If two caregivers edit the same record, they can choose the local or server version. A new device can restore records the account is authorized to access. Unsent edits remain on the original device.
+
+This test workflow does not enable automatic backup of real profiles in Release builds.
+
 ## Project Structure
 
 The following map highlights the app target, test targets, and the files involved in recording, planning, and coaching.
@@ -467,6 +473,10 @@ xcodebuild test \
 Substitute an available destination when using another simulator/runtime. Native app and simulator tests require macOS and Xcode.
 
 Regression coverage includes accounting across midnight, awake intervals, unresolved sessions, morning-wake synchronization, evidence invalidation, historical corrections, storage failures, privacy permissions, and important recording/review interactions.
+
+### Preparing a pull request
+
+Before opening a PR, including a draft, compare each branch with its intended base and add the branch’s contribution to the relevant sections of this README. Preserve existing content and explain any changes to usage, setup, or limitations. For internal changes, describe their impact on development or testing. Recheck the additions if the branch or its base changes before merging.
 
 ### What runs on a pull request
 

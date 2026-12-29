@@ -4,7 +4,7 @@ import XCTest
 final class HomeDashboardCardUITests: XCTestCase {
     private func launch(_ scenario: String = "missing", large: Bool = false, failure: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM test agent.
         app.launchEnvironment["HOME_CARD_UI_TESTS"] = "1"
         app.launchEnvironment["HOME_CARD_RESET"] = "1"
@@ -118,7 +118,7 @@ final class HomeDashboardCardUITests: XCTestCase {
         }
         disappears(app.buttons["home.wake.open"])
         screenshot("wake-hidden-after-save", app: app)
-        app.terminate()
+        try app.terminateAndWait()
         app.launchEnvironment["HOME_CARD_RESET"] = "0"
         app.launch()
         XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].existsOrWait(timeout: 10))

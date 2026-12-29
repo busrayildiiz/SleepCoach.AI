@@ -5,7 +5,7 @@ final class TodaySleepHeroUITests: XCTestCase {
     private func launch(_ scenario: String, live: Bool = false, sameDaySave: Bool = false, large: Bool = false, dark: Bool = false,
                         nightStartsToday: Bool = false, xxl: Bool = false, historicalNightStart: Date? = nil, cardReference: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM agent.
         app.launchEnvironment["SLEEP_HERO_UI_TESTS"] = "1"
         app.launchEnvironment["SLEEP_HERO_SCENARIO"] = scenario
@@ -67,16 +67,37 @@ final class TodaySleepHeroUITests: XCTestCase {
     }
 
     private func roundTripThroughBackground(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        XCUIDevice.shared.press(.home)
         let backgroundStates: [XCUIApplication.State] = [.runningBackground, .runningBackgroundSuspended]
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        var state = app.state
-        while !backgroundStates.contains(state) && ContinuousClock.now < deadline {
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-            state = app.state
+        func waitForBackground() -> XCUIApplication.State {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+            var state = app.state
+            while !backgroundStates.contains(state) && ContinuousClock.now < deadline {
+                if state == .notRunning { break }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                state = app.state
+            }
+            return state
+        }
+
+        guard app.state == .runningForeground else {
+            XCTFail("Expected the app in the foreground before pressing Home.", file: file, line: line)
+            return
+        }
+        XCUIDevice.shared.press(.home)
+        var state = waitForBackground()
+        // Home can leave the simulator in the app after a save. Switch apps without restarting the sleep session.
+        if state == .runningForeground {
+            print("Home left the app in the foreground. Switching to Settings.")
+            let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+            settings.activate()
+            guard settings.wait(for: .runningForeground, timeout: 5) else {
+                XCTFail("Settings did not reach the foreground. Sleep app state: \(app.state)", file: file, line: line)
+                return
+            }
+            state = waitForBackground()
         }
         guard backgroundStates.contains(state) else {
-            XCTFail("Expected the app in the background after pressing Home. State: \(state)", file: file, line: line)
+            XCTFail("Expected a running or suspended background app. State: \(state)", file: file, line: line)
             return
         }
         app.activate()
@@ -289,10 +310,13 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertTrue(ongoing.isHittable)
         XCTAssertLessThanOrEqual(ongoing.frame.maxY, app.buttons["recording.save"].frame.minY - 12)
         XCTAssertEqual(ongoing.value as? String, "0")
-        ongoing.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -20, dy: 0)).tap()
-        let toggled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ongoing)
-        XCTAssertEqual(XCTWaiter.wait(for: [toggled], timeout: 5), .completed)
+        let bounds = form.frame.intersection(app.windows.firstMatch.frame)
+        let bottom = min(bounds.maxY, app.buttons["recording.save"].frame.minY - 12)
+        let viewport = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width,
+                              height: max(0, bottom - bounds.minY))
+        XCTAssertTrue(setVisibleSwitch(ongoing, to: true, in: viewport),
+                      "Still Sleeping must turn on using the visible native switch above Save.")
+        XCTAssertEqual(ongoing.value as? String, "1")
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["recording.end.edit"])
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
         let save = app.buttons["recording.save"]
@@ -541,11 +565,14 @@ extension TodaySleepHeroUITests {
 
         let datePicker = app.datePickers["recording.end.date"]
         XCTAssertTrue(datePicker.existsOrWait(timeout: 5))
-        if timeFirst { selectMorningTime(in: app) }
+        if timeFirst {
+            let beforeDateChange = try XCTUnwrap(calendar.date(bySettingHour: 7, minute: 21, second: 0, of: today))
+            selectMorningTime(in: app, expected: recordingTimestamp(beforeDateChange, calendar: calendar))
+        }
         selectHistoricalDate(wakeDay, from: today, calendar: calendar, in: app)
-        if !timeFirst { selectMorningTime(in: app) }
-        let selection = app.staticTexts["recording.end.selection"]
         let expected = recordingTimestamp(wakeTime, calendar: calendar)
+        if !timeFirst { selectMorningTime(in: app, expected: expected) }
+        let selection = app.staticTexts["recording.end.selection"]
         XCTAssertEqual(selection.label, expected)
         app.buttons["recording.time.done"].tap()
         dismissed(app.navigationBars["End time"])
@@ -568,7 +595,7 @@ extension TodaySleepHeroUITests {
         dismissSavedPlanUpdate(in: app)
         dismissed(review)
 
-        app.terminate()
+        try app.terminateAndWait()
         app.launchEnvironment["SLEEP_HERO_RESET"] = "0"
         app.launchEnvironment["SLEEP_HERO_HISTORICAL_REVIEW_TIME"] = String(reviewTime.timeIntervalSince1970)
         app.launch()
@@ -610,7 +637,7 @@ extension TodaySleepHeroUITests {
         capture(timeFirst ? "historical-time-first-persisted" : "historical-date-first-persisted", app: app)
     }
 
-    private func selectMorningTime(in app: XCUIApplication) {
+    private func selectMorningTime(in app: XCUIApplication, expected: String) {
         let wheels = app.datePickers["recording.end.time"].pickerWheels
         let hours = wheels.element(boundBy: 0)
         reveal(hours, app: app)
@@ -626,10 +653,22 @@ extension TodaySleepHeroUITests {
             }
             XCTFail("The time picker did not settle on \(target). Current value: \(String(describing: wheel.value))")
         }
-        // Scrolling the hour through 12 can flip AM/PM. Set the period last.
+        // Scrolling through 12 can flip AM/PM. Finish both before setting minutes.
         select(hours, "7")
-        select(wheels.element(boundBy: 1), "21")
         if wheels.count == 3 { select(wheels.element(boundBy: 2), "AM") }
+
+        // The wheel can report 21 before the editor has received the final value.
+        // Verify the bound timestamp before leaving the time picker or changing days.
+        let minutes = wheels.element(boundBy: 1)
+        let selection = app.staticTexts["recording.end.selection"]
+        for attempt in 0..<2 {
+            if attempt == 1 { select(minutes, "15") } // Force a fresh value change.
+            select(minutes, "21")
+            let applied = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label == %@", expected), object: selection)
+            if XCTWaiter.wait(for: [applied], timeout: 5) == .completed { return }
+        }
+        XCTFail("Expected the editor to show \(expected) after time selection, got \(selection.label).")
     }
 
     private func selectedMinute(in wheel: XCUIElement) throws -> Int {

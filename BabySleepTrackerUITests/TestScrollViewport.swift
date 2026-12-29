@@ -1,5 +1,35 @@
 import XCTest
 
+extension XCTestCase {
+    /// Close the app through the instance that launched it, before the next test starts.
+    @MainActor
+    func makeTestApplication() -> XCUIApplication {
+        let app = XCUIApplication()
+        // XCTest runs later teardown blocks (including screenshot capture) first.
+        addTeardownBlock {
+            try await MainActor.run {
+                try app.terminateAndWait()
+            }
+        }
+        return app
+    }
+}
+
+extension XCUIApplication {
+    private enum TestAppError: Error {
+        case terminationTimedOut(state: XCUIApplication.State)
+    }
+
+    @MainActor
+    func terminateAndWait() throws {
+        guard state != .notRunning else { return }
+        terminate()
+        guard wait(for: .notRunning, timeout: 5) else {
+            throw TestAppError.terminationTimedOut(state: state)
+        }
+    }
+}
+
 extension XCUIElement {
     /// Avoid XCTest's first polling delay for elements already on screen.
     @MainActor
@@ -38,9 +68,12 @@ struct TestScrollViewport {
         var viewport = CGRect.null
         var previousY: CGFloat?
         var stalledMoves = 0
+        var retriedDetails = false
         let maximumMoves = 18
 
-        for move in 0...maximumMoves {
+        var move = 0
+        var settleDeadline: ContinuousClock.Instant?
+        while true {
             guard move == 0 || scroll.exists, navigation?.exists != false else {
                 XCTFail("Left the expected screen while revealing \(target).\n\(app.debugDescription)", file: file, line: line)
                 return nil
@@ -68,10 +101,30 @@ struct TestScrollViewport {
                 else { stalledMoves = 0 }
                 previousY = frame.midY
             }
-            guard move < maximumMoves, stalledMoves < 2 else { break }
+            // At the Home scroll limit another upward drag cannot reposition Details.
+            // Back away once, then approach it again using fresh geometry and hit testing.
+            let backOff = stalledMoves >= 2 && !retriedDetails && move < maximumMoves
+                && settleDeadline == nil && viewport.contains(frame) && !frame.isEmpty
+                && target.identifier == "home.overview.details"
+            if backOff {
+                retriedDetails = true
+                previousY = nil
+                stalledMoves = 0
+            }
+            // After a drag, accessibility can report the same frame before hit testing
+            // catches up. Recheck the viewport and target without sending another drag.
+            if stalledMoves >= 2 || move == maximumMoves || settleDeadline != nil {
+                let deadline = settleDeadline ?? ContinuousClock.now.advanced(by: .seconds(3))
+                settleDeadline = deadline
+                guard ContinuousClock.now < deadline else { break }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                continue
+            }
 
             let distance: CGFloat
-            if frame.isEmpty {
+            if backOff {
+                distance = -min(120, viewport.height * 0.25)
+            } else if frame.isEmpty {
                 distance = viewport.height
             } else if fits && frame.maxY > viewport.maxY {
                 // Bring the clipped edge into view without flinging tall AX
@@ -91,6 +144,7 @@ struct TestScrollViewport {
                 dx: viewport.minX + 3 - screen.minX, dy: startY - screen.minY))
             let end = start.withOffset(CGVector(dx: 0, dy: towardBottom ? -travel : travel))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+            move += 1
         }
         XCTFail("Could not reveal \(target) inside \(viewport).\n\(app.debugDescription)", file: file, line: line)
         return nil
@@ -132,25 +186,36 @@ func setVisibleSwitch(_ row: XCUIElement, to enabled: Bool, in viewport: CGRect)
 }
 
 @MainActor
-func dismissSavedPlanUpdate(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line,
+func dismissSavedPlanUpdate(in app: XCUIApplication, expectedTitles: [String] = ["Changes saved", "Record saved"],
+                            file: StaticString = #filePath, line: UInt = #line,
                             beforeDismiss: () -> Void = {}) {
-    let status = app.staticTexts["home.update.status"]
-    let titles = ["Changes saved", "Record saved", "Record deleted"] as NSArray
-    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label IN %@", titles), object: status)
+    // The status is already present while recalculating. Done only appears after refresh finishes.
+    // Wait for that transition before reading a title from a potentially slow accessibility snapshot.
     let done = app.buttons["home.update.done"]
-    guard XCTWaiter.wait(for: [updated], timeout: 10) == .completed, done.existsOrWait(timeout: 5) else {
-        XCTFail("Expected the confirmed save before continuing.\n\(app.debugDescription)", file: file, line: line)
+    guard done.existsOrWait(timeout: 15) else {
+        XCTFail("Plan update did not show Done.\n\(app.debugDescription)", file: file, line: line)
         return
     }
-    XCTAssertFalse(app.descendants(matching: .any)["home.update.failure"].firstMatch.exists, file: file, line: line)
+    // A failed refresh can also show Done and a saved title.
+    guard !app.descendants(matching: .any)["home.update.failure"].firstMatch.exists else {
+        XCTFail("Plan refresh unavailable after saving.\n\(app.debugDescription)", file: file, line: line)
+        return
+    }
+    let receipt = app.staticTexts.matching(NSPredicate(
+        format: "identifier == %@ AND label IN %@", "home.update.status", expectedTitles as NSArray
+    )).firstMatch
+    guard receipt.existsOrWait(timeout: 5) else {
+        XCTFail("Expected a plan update titled \(expectedTitles).\n\(app.debugDescription)", file: file, line: line)
+        return
+    }
     beforeDismiss()
     if done.isHittable {
         done.tap()
     } else {
         TestScrollViewport(app: app, scroll: app.scrollViews["home.update"]).tap(done, file: file, line: line)
     }
-    let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: status)
-    XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, file: file, line: line)
+    XCTAssertTrue(app.staticTexts["home.update.status"].waitForNonExistence(timeout: 5),
+                  "Plan update remained visible after Done.", file: file, line: line)
 }
 
 @MainActor
