@@ -300,10 +300,13 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertTrue(ongoing.isHittable)
         XCTAssertLessThanOrEqual(ongoing.frame.maxY, app.buttons["recording.save"].frame.minY - 12)
         XCTAssertEqual(ongoing.value as? String, "0")
-        ongoing.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -20, dy: 0)).tap()
-        let toggled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ongoing)
-        XCTAssertEqual(XCTWaiter.wait(for: [toggled], timeout: 5), .completed)
+        let bounds = form.frame.intersection(app.windows.firstMatch.frame)
+        let bottom = min(bounds.maxY, app.buttons["recording.save"].frame.minY - 12)
+        let viewport = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width,
+                              height: max(0, bottom - bounds.minY))
+        XCTAssertTrue(setVisibleSwitch(ongoing, to: true, in: viewport),
+                      "Still Sleeping must turn on using the visible native switch above Save.")
+        XCTAssertEqual(ongoing.value as? String, "1")
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["recording.end.edit"])
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
         let save = app.buttons["recording.save"]

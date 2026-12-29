@@ -311,14 +311,19 @@ final class RecordingNavigationTests: XCTestCase {
         selectHomeSleepDay(Date().addingTimeInterval(-7200), in: app)
         TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         let addBreak = app.buttons["sleep.addBreak.\(parentID)"]
-        reveal(addBreak, in: app)
-        addBreak.tap()
+        let detail = TestScrollViewport.dayDetail(app)
+        func tapAddBreak() {
+            XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
+            detail.reveal(addBreak)
+            addBreak.tap()
+        }
+        tapAddBreak()
         XCTAssertTrue(app.navigationBars["Add Awake Break"].existsOrWait(timeout: 5))
         XCTAssertFalse(app.navigationBars["Edit Nap"].exists)
         app.buttons["recording.cancel"].tap()
         waitForDismissal(of: app.navigationBars["Add Awake Break"])
         XCTAssertTrue(addBreak.existsOrWait(timeout: 5))
-        addBreak.tap()
+        tapAddBreak()
         let save = app.buttons["recording.save"]
         reveal(save, in: app)
         XCTAssertTrue(save.isEnabled, app.staticTexts["recording.validation"].exists
@@ -330,8 +335,7 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(netSleep.existsOrWait(timeout: 5))
         XCTAssertEqual(netSleep.label, "55m net sleep")
         // Reopening the same interval must disable save instead of creating a duplicate.
-        reveal(addBreak, in: app)
-        addBreak.tap()
+        tapAddBreak()
         reveal(save, in: app)
         XCTAssertFalse(save.isEnabled)
     }

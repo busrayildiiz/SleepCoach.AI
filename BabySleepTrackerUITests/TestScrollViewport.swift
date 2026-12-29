@@ -38,6 +38,7 @@ struct TestScrollViewport {
         var viewport = CGRect.null
         var previousY: CGFloat?
         var stalledMoves = 0
+        var retriedDetails = false
         let maximumMoves = 18
 
         var move = 0
@@ -70,6 +71,16 @@ struct TestScrollViewport {
                 else { stalledMoves = 0 }
                 previousY = frame.midY
             }
+            // At the Home scroll limit another upward drag cannot reposition Details.
+            // Back away once, then approach it again using fresh geometry and hit testing.
+            let backOff = stalledMoves >= 2 && !retriedDetails && move < maximumMoves
+                && settleDeadline == nil && viewport.contains(frame) && !frame.isEmpty
+                && target.identifier == "home.overview.details"
+            if backOff {
+                retriedDetails = true
+                previousY = nil
+                stalledMoves = 0
+            }
             // After a drag, accessibility can report the same frame before hit testing
             // catches up. Recheck the viewport and target without sending another drag.
             if stalledMoves >= 2 || move == maximumMoves || settleDeadline != nil {
@@ -81,7 +92,9 @@ struct TestScrollViewport {
             }
 
             let distance: CGFloat
-            if frame.isEmpty {
+            if backOff {
+                distance = -min(120, viewport.height * 0.25)
+            } else if frame.isEmpty {
                 distance = viewport.height
             } else if fits && frame.maxY > viewport.maxY {
                 // Bring the clipped edge into view without flinging tall AX
