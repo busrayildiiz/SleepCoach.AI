@@ -68,8 +68,7 @@ final class TodaySleepHeroUITests: XCTestCase {
 
     private func roundTripThroughBackground(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let backgroundStates: [XCUIApplication.State] = [.runningBackground, .runningBackgroundSuspended]
-        func pressHomeAndWait() -> XCUIApplication.State {
-            XCUIDevice.shared.press(.home)
+        func waitForBackground() -> XCUIApplication.State {
             let deadline = ContinuousClock.now.advanced(by: .seconds(10))
             var state = app.state
             while !backgroundStates.contains(state) && ContinuousClock.now < deadline {
@@ -80,14 +79,25 @@ final class TodaySleepHeroUITests: XCTestCase {
             return state
         }
 
-        var state = pressHomeAndWait()
-        // A simulator can miss Home after saving. Retry the input once, never relaunch the app.
+        guard app.state == .runningForeground else {
+            XCTFail("Expected the app in the foreground before pressing Home.", file: file, line: line)
+            return
+        }
+        XCUIDevice.shared.press(.home)
+        var state = waitForBackground()
+        // Home can leave the simulator in the app after a save. Switch apps without restarting the sleep session.
         if state == .runningForeground {
-            print("App still foreground after 10 seconds. Retrying Home once.")
-            state = pressHomeAndWait()
+            print("Home left the app in the foreground. Switching to Settings.")
+            let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+            settings.activate()
+            guard settings.wait(for: .runningForeground, timeout: 5) else {
+                XCTFail("Settings did not reach the foreground. Sleep app state: \(app.state)", file: file, line: line)
+                return
+            }
+            state = waitForBackground()
         }
         guard backgroundStates.contains(state) else {
-            XCTFail("Expected the app in the background after pressing Home. State: \(state)", file: file, line: line)
+            XCTFail("Expected a running or suspended background app. State: \(state)", file: file, line: line)
             return
         }
         app.activate()
