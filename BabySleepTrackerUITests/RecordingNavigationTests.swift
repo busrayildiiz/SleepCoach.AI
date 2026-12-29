@@ -82,7 +82,7 @@ final class RecordingNavigationTests: XCTestCase {
 
     private func launch(accessibilitySize: Bool = false, appearance: String = "light", referenceCapture: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
         if referenceCapture { app.launchEnvironment["RECORDING_REFERENCE_SCREENSHOTS"] = "1" }
         app.launchArguments += ["-appAppearance", appearance]
@@ -509,7 +509,7 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["home.plan.endSleep"].exists)
     }
 
-    func testRecordingVisualReviewInLightAndDarkAppearance() {
+    func testRecordingVisualReviewInLightAndDarkAppearance() throws {
         for appearance in ["light", "dark"] {
             let app = launch(appearance: appearance, referenceCapture: true)
             let calendar = Calendar.current
@@ -569,7 +569,7 @@ final class RecordingNavigationTests: XCTestCase {
             capture("recording-night-ongoing-\(appearance)", app: app)
             app.buttons["recording.cancel"].tap()
             waitForDismissal(of: app.navigationBars["Add Night Sleep"])
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 

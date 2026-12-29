@@ -5,7 +5,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
     private func launch(scenario: String = "wakeOnly", failSave: Bool = false, largeType: Bool = false,
                         dark: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
         app.launchEnvironment["DAYTIME_COVERAGE_UI_TESTS"] = "1"
         app.launchEnvironment["DAYTIME_COVERAGE_SCENARIO"] = scenario
@@ -203,7 +203,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         expectStatus("Needs review again", app: app)
     }
 
-    func testWakeOnlyReviewRequiresChoicePersistsAndCanBeWithdrawn() {
+    func testWakeOnlyReviewRequiresChoicePersistsAndCanBeWithdrawn() throws {
         let app = launch()
         openFromToday(app)
         expectStatus("Awaiting review", app: app)
@@ -224,7 +224,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         expectStatus("Zero naps confirmed", app: app)
         captureReview("zero-naps-confirmed")
 
-        app.terminate()
+        try app.terminateAndWait()
         app.launchEnvironment["DAYTIME_COVERAGE_RESET"] = "0"
         app.launch()
         openFromToday(app)

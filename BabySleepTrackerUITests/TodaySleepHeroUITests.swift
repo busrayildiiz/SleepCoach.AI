@@ -5,7 +5,7 @@ final class TodaySleepHeroUITests: XCTestCase {
     private func launch(_ scenario: String, live: Bool = false, sameDaySave: Bool = false, large: Bool = false, dark: Bool = false,
                         nightStartsToday: Bool = false, xxl: Bool = false, historicalNightStart: Date? = nil, cardReference: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM agent.
         app.launchEnvironment["SLEEP_HERO_UI_TESTS"] = "1"
         app.launchEnvironment["SLEEP_HERO_SCENARIO"] = scenario
@@ -595,7 +595,7 @@ extension TodaySleepHeroUITests {
         dismissSavedPlanUpdate(in: app)
         dismissed(review)
 
-        app.terminate()
+        try app.terminateAndWait()
         app.launchEnvironment["SLEEP_HERO_RESET"] = "0"
         app.launchEnvironment["SLEEP_HERO_HISTORICAL_REVIEW_TIME"] = String(reviewTime.timeIntervalSince1970)
         app.launch()

@@ -12,7 +12,7 @@ final class TodayPlanUITests: XCTestCase {
                         recordUpdateResumeNotification: String? = nil, arcReferenceNow: Date? = nil,
                         longCoachGuidance: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM agent.
         app.launchEnvironment["TODAY_PLAN_UI_TESTS"] = "1"
         app.launchEnvironment["TODAY_PLAN_SCENARIO"] = scenario
@@ -105,7 +105,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["home.overview.total"].label, "No sleep recorded")
     }
 
-    func testHistoricalEmptyDayKeepsRecordingAndDetailsOnTheSelectedDate() {
+    func testHistoricalEmptyDayKeepsRecordingAndDetailsOnTheSelectedDate() throws {
         let calendar = Calendar.current
         let expectedDay = calendar.date(from: DateComponents(year: 2026, month: 12, day: 2))!
         let detailFormat = Date.FormatStyle(date: .omitted, time: .omitted, locale: .current,
@@ -235,7 +235,7 @@ final class TodayPlanUITests: XCTestCase {
             home.tap(back)
             XCTAssertEqual(date.label, liveDate)
             XCTAssertEqual(status.label, "Awake now")
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 
@@ -262,7 +262,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Awake now")
     }
 
-    func testMissingNightLightAndDarkUseObservedPlanAndOverview() {
+    func testMissingNightLightAndDarkUseObservedPlanAndOverview() throws {
         for dark in [false, true] {
             let app = launch("missing-night", dark: dark)
             let theme = dark ? "dark" : "light"
@@ -282,7 +282,7 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Night sleep is missing; this day is incomplete."].exists)
             XCTAssertTrue(planDate.contains(app.staticTexts["home.overview.date"].label))
             capture("missing-night-\(theme)-overview", app: app)
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 
@@ -347,7 +347,7 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(night.existsOrWait(timeout: 5))
             night.tap()
             XCTAssertTrue(app.navigationBars["Record Night Sleep"].existsOrWait(timeout: 5))
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 
@@ -400,7 +400,7 @@ final class TodayPlanUITests: XCTestCase {
             }
             try XCTContext.runActivity(named: "\(theme) · Relaunch and verify deletion") { _ in
                 app.launchEnvironment["TODAY_PLAN_RESET"] = "0"
-                app.terminate()
+                try app.terminateAndWait()
                 app.launch()
                 try assertNapArcWithoutBedtime(in: app, dateLabel: planDate)
                 capture("nap-arc-night-deleted-relaunch-\(theme)", app: app)
@@ -411,7 +411,7 @@ final class TodayPlanUITests: XCTestCase {
                 XCTAssertEqual(app.buttons["home.plan.date"].label, planDate)
                 capture("nap-arc-night-readded-\(theme)", app: app)
             }
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 
@@ -709,7 +709,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertTrue(app.buttons["sleep.addBreak.\(parentID)"].existsOrWait(timeout: 5))
     }
 
-    func testStandaloneMorningWakeEditPrefillsCancelsAndSavesRecordedAndVerifiedWake() {
+    func testStandaloneMorningWakeEditPrefillsCancelsAndSavesRecordedAndVerifiedWake() throws {
         for scenario in ["morning-wake-recorded", "morning-wake-verified"] {
             let app = launch(scenario)
             let dayLabel = openDayDetailForWakeCorrection(app)
@@ -733,7 +733,7 @@ final class TodayPlanUITests: XCTestCase {
             app.buttons["home.wake.save"].tap()
             waitForWakeEditorDismissal(app, saved: true)
             assertCorrectedDayAndPlan(dayLabel, linked: false, app: app)
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 
@@ -1023,7 +1023,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTFail("Wake correction control was not reachable: \(element)\n\(app.debugDescription)")
     }
 
-    func testUnifiedHomeCapturesPlanOverviewAndScopedCoachInBothAppearances() {
+    func testUnifiedHomeCapturesPlanOverviewAndScopedCoachInBothAppearances() throws {
         for dark in [false, true] {
             let theme = dark ? "dark" : "light"
             let app = launch("approved-active", dark: dark)
@@ -1072,7 +1072,7 @@ final class TodayPlanUITests: XCTestCase {
             detail.tap(dayCoach)
             XCTAssertTrue(app.staticTexts["About this day"].existsOrWait(timeout: 5))
             capture("historical-day-coach-\(theme)", app: app)
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 
@@ -1153,7 +1153,7 @@ final class TodayPlanUITests: XCTestCase {
             if !large && !long {
                 assertRecordedNapCoach(in: app, dark: dark)
             }
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 
@@ -1222,7 +1222,7 @@ final class TodayPlanUITests: XCTestCase {
         }
     }
 
-    func testRecordedWakeAndNightCoachKeepTheirOwnContextWithoutAnEstimate() {
+    func testRecordedWakeAndNightCoachKeepTheirOwnContextWithoutAnEstimate() throws {
         for dark in [false, true] {
             let app = launch("completed-event-icons", dark: dark)
             let date = app.buttons["home.plan.date"]
@@ -1245,7 +1245,7 @@ final class TodayPlanUITests: XCTestCase {
                 XCTAssertEqual(date.label, selectedDay)
                 XCTAssertTrue(event("record:\(id)", app: app).isSelected)
             }
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 
@@ -1274,7 +1274,7 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertFalse(homeDate.exists && homeDate.isHittable, file: file, line: line)
     }
 
-    func testRecordedWakeNearBedtimeKeepsWakeActionsInBothAppearances() {
+    func testRecordedWakeNearBedtimeKeepsWakeActionsInBothAppearances() throws {
         for dark in [false, true] {
             let theme = dark ? "dark" : "light"
             let app = launch("approved-wake-near-bedtime", dark: dark)
@@ -1290,11 +1290,11 @@ final class TodayPlanUITests: XCTestCase {
             capture("recorded-wake-near-bedtime-\(theme)", app: app)
             edit.tap()
             XCTAssertTrue(app.navigationBars["Edit Morning Wake"].existsOrWait(timeout: 5))
-            app.terminate()
+            try app.terminateAndWait()
         }
     }
 
-    func testAwakeForecastAndNightInLightAndDark() {
+    func testAwakeForecastAndNightInLightAndDark() throws {
         for dark in [false, true] {
             let theme = dark ? "dark" : "light"
             let awake = launch("approved-awake", dark: dark)
@@ -1306,7 +1306,7 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(awake.buttons["home.plan.addNap"].exists)
             XCTAssertFalse(awake.buttons["home.plan.finishNap"].exists)
             capture("awake-next-nap-\(theme)", app: awake)
-            awake.terminate()
+            try awake.terminateAndWait()
 
             let night = launch("night-after-midnight", dark: dark)
             let end = night.buttons["home.plan.endSleep"]
@@ -1315,7 +1315,7 @@ final class TodayPlanUITests: XCTestCase {
             let nap = event("record:\(historicalNapID)", app: night)
             XCTAssertTrue(nap.exists, "The overnight plan retains the nap from the night’s owning day.")
             capture("active-night-\(theme)", app: night)
-            night.terminate()
+            try night.terminateAndWait()
         }
     }
 

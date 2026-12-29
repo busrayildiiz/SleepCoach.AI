@@ -7,7 +7,7 @@ final class PrivacyUITests: XCTestCase {
     /// of unrelated UI cases each spend time waiting for the same missing app.
     func testLaunchShowsHome() {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
         addTeardownBlock {
             let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -27,7 +27,7 @@ final class PrivacyUITests: XCTestCase {
 
     private func launchFixture() -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
         app.launch()
         XCTAssertTrue(app.buttons["recording.addSleep"].existsOrWait(timeout: 5))
@@ -112,7 +112,7 @@ final class PrivacyUITests: XCTestCase {
 
     func testDailyCheckInDarkModeWithoutNaps() throws {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
         app.launchEnvironment["TODAY_PLAN_UI_TESTS"] = "1"
         app.launchEnvironment["TODAY_PLAN_SCENARIO"] = "empty"
@@ -352,14 +352,14 @@ final class PrivacyUITests: XCTestCase {
             .existsOrWait(timeout: 5))
     }
 
-    func testDeletionReturnsToLocalSetupAndRemainsDeletedAfterRelaunch() {
+    func testDeletionReturnsToLocalSetupAndRemainsDeletedAfterRelaunch() throws {
         let app = launchFixture()
         openDeletion(in: app)
         app.buttons["privacy.delete.confirm"].tap()
         XCTAssertTrue(app.buttons["profile.create"].existsOrWait(timeout: 5))
         XCTAssertFalse(app.buttons["recording.addSleep"].exists)
 
-        app.terminate()
+        try app.terminateAndWait()
         app.launchEnvironment.removeValue(forKey: "RECORDING_UI_TESTS")
         // Legacy routing flags alone must never reopen a deleted/absent profile.
         app.launchArguments += ["-authComplete", "YES", "-onboardingComplete", "YES"]

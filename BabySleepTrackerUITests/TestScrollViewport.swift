@@ -1,5 +1,35 @@
 import XCTest
 
+extension XCTestCase {
+    /// Close the app through the instance that launched it, before the next test starts.
+    @MainActor
+    func makeTestApplication() -> XCUIApplication {
+        let app = XCUIApplication()
+        // XCTest runs later teardown blocks (including screenshot capture) first.
+        addTeardownBlock {
+            try await MainActor.run {
+                try app.terminateAndWait()
+            }
+        }
+        return app
+    }
+}
+
+extension XCUIApplication {
+    private enum TestAppError: Error {
+        case terminationTimedOut(state: XCUIApplication.State)
+    }
+
+    @MainActor
+    func terminateAndWait() throws {
+        guard state != .notRunning else { return }
+        terminate()
+        guard wait(for: .notRunning, timeout: 5) else {
+            throw TestAppError.terminationTimedOut(state: state)
+        }
+    }
+}
+
 extension XCUIElement {
     /// Avoid XCTest's first polling delay for elements already on screen.
     @MainActor
