@@ -552,11 +552,14 @@ extension TodaySleepHeroUITests {
 
         let datePicker = app.datePickers["recording.end.date"]
         XCTAssertTrue(datePicker.existsOrWait(timeout: 5))
-        if timeFirst { selectMorningTime(in: app) }
+        if timeFirst {
+            let beforeDateChange = try XCTUnwrap(calendar.date(bySettingHour: 7, minute: 21, second: 0, of: today))
+            selectMorningTime(in: app, expected: recordingTimestamp(beforeDateChange, calendar: calendar))
+        }
         selectHistoricalDate(wakeDay, from: today, calendar: calendar, in: app)
-        if !timeFirst { selectMorningTime(in: app) }
-        let selection = app.staticTexts["recording.end.selection"]
         let expected = recordingTimestamp(wakeTime, calendar: calendar)
+        if !timeFirst { selectMorningTime(in: app, expected: expected) }
+        let selection = app.staticTexts["recording.end.selection"]
         XCTAssertEqual(selection.label, expected)
         app.buttons["recording.time.done"].tap()
         dismissed(app.navigationBars["End time"])
@@ -621,7 +624,7 @@ extension TodaySleepHeroUITests {
         capture(timeFirst ? "historical-time-first-persisted" : "historical-date-first-persisted", app: app)
     }
 
-    private func selectMorningTime(in app: XCUIApplication) {
+    private func selectMorningTime(in app: XCUIApplication, expected: String) {
         let wheels = app.datePickers["recording.end.time"].pickerWheels
         let hours = wheels.element(boundBy: 0)
         reveal(hours, app: app)
@@ -637,10 +640,22 @@ extension TodaySleepHeroUITests {
             }
             XCTFail("The time picker did not settle on \(target). Current value: \(String(describing: wheel.value))")
         }
-        // Scrolling the hour through 12 can flip AM/PM. Set the period last.
+        // Scrolling through 12 can flip AM/PM. Finish both before setting minutes.
         select(hours, "7")
-        select(wheels.element(boundBy: 1), "21")
         if wheels.count == 3 { select(wheels.element(boundBy: 2), "AM") }
+
+        // The wheel can report 21 before the editor has received the final value.
+        // Verify the bound timestamp before leaving the time picker or changing days.
+        let minutes = wheels.element(boundBy: 1)
+        let selection = app.staticTexts["recording.end.selection"]
+        for attempt in 0..<2 {
+            if attempt == 1 { select(minutes, "15") } // Force a fresh value change.
+            select(minutes, "21")
+            let applied = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label == %@", expected), object: selection)
+            if XCTWaiter.wait(for: [applied], timeout: 5) == .completed { return }
+        }
+        XCTFail("Expected the editor to show \(expected) after time selection, got \(selection.label).")
     }
 
     private func selectedMinute(in wheel: XCUIElement) throws -> Int {
