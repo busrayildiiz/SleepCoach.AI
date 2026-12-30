@@ -294,7 +294,7 @@ struct HistoryDayCards: View {
         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(HomeColor.accent)
     }
 
-    private var emptyDay: some View {
+    @ViewBuilder private var emptyDay: some View {
         SleepOrbit(segments: [], dashed: true) { _ in
             EmptyView()
         } summary: {
