@@ -270,7 +270,7 @@ extension InsightAgentProtocol {
             } else if plan.overview.napCount > 0 {
                 context = String(localized: "This day has recorded naps, and the night’s start is still unknown. Guidance for the whole sleep day needs the actual night record.")
             } else {
-                context = String(localized: "This day has a recorded morning wake. The night’s start is still unknown, so the app can’t measure the full sleep day.")
+                context = String(localized: "This day has a recorded morning wake. The night’s start is still unknown, so I can’t measure the full sleep day.")
             }
             return .guidance(interpretation: context,
                 nextStep: String(localized: "Record the night’s actual start if you observed it. If the night has ended, add the end you observed too."))
@@ -294,7 +294,7 @@ extension InsightAgentProtocol {
         case .active:
             if event.elapsed == nil {
                 return .guidance(
-                    interpretation: String(localized: "This sleep is open, but there is a gap in the timing. The app cannot establish its full elapsed duration."),
+                    interpretation: String(localized: "This sleep is open, but there is a gap in the timing. I cannot establish its full elapsed duration."),
                     nextStep: String(localized: "Review the start and record the actual end when your baby wakes.")
                 )
             }
@@ -341,7 +341,7 @@ extension InsightAgentProtocol {
         if awakeMinutes > 0 {
             return .guidance(
                 interpretation: String(localized: "Awake time reduced this nap’s net sleep to \(net). The recorded end still gives the next awake stretch a starting point."),
-                nextStep: String(localized: "Keep recording the start and end of any breaks so the app can distinguish time awake from time asleep.")
+                nextStep: String(localized: "Keep recording the start and end of any breaks so I can distinguish time awake from time asleep.")
             )
         }
         return .guidance(

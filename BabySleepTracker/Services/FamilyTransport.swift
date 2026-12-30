@@ -26,7 +26,7 @@ struct SessionKeychain: SessionStore {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data else { throw SessionFailure.storage }
+        guard status == errSecSuccess, let data = result as? Data else { throw CaregiverSessionFailure.storage }
         return data
     }
 
@@ -38,12 +38,12 @@ struct SessionKeychain: SessionStore {
             let item = query.merging(fields) { _, new in new }
             status = SecItemAdd(item as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw SessionFailure.storage }
+        guard status == errSecSuccess else { throw CaregiverSessionFailure.storage }
     }
 
     func clear() throws {
         let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw SessionFailure.storage }
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw CaregiverSessionFailure.storage }
     }
 }
 #endif
@@ -54,7 +54,7 @@ import FoundationNetworking
 #endif
 
 /// One short-lived session for the development project. No disk cache or refresh token storage.
-public final class SupabaseTransport: Transport, Sendable {
+public final class CaregiverSupabaseTransport: CaregiverTransport, Sendable {
     public enum SessionError: Error { case unauthorized }
 
     public struct Profile: Decodable, Sendable {
@@ -83,7 +83,7 @@ public final class SupabaseTransport: Transport, Sendable {
     }
 
     public static func signIn(project: String, publishableKey: String, email: String,
-                              password: String) async throws -> SupabaseTransport {
+                              password: String) async throws -> CaregiverSupabaseTransport {
         try await signIn(project: project, publishableKey: publishableKey, email: email,
                          password: password, send: sender())
     }
@@ -97,14 +97,14 @@ public final class SupabaseTransport: Transport, Sendable {
         let session = URLSession(configuration: config)
         return { request in
             let (data, response) = try await session.data(for: request, delegate: NoRedirect())
-            guard let http = response as? HTTPURLResponse else { throw SyncFailure.unavailable }
+            guard let http = response as? HTTPURLResponse else { throw CaregiverSyncFailure.unavailable }
             return (data, http.statusCode)
         }
     }
 
     static func signIn(project: String, publishableKey: String, email: String,
-                       password: String, send: @escaping Send) async throws -> SupabaseTransport {
-        guard !password.isEmpty else { throw SyncFailure.invalidChange }
+                       password: String, send: @escaping Send) async throws -> CaregiverSupabaseTransport {
+        guard !password.isEmpty else { throw CaregiverSyncFailure.invalidChange }
         let api = try API(project: project, key: publishableKey, send: send)
         struct Login: Decodable {
             struct User: Decodable { let id: UUID }
@@ -113,8 +113,8 @@ public final class SupabaseTransport: Transport, Sendable {
         }
         let login: Login = try await api.post("/auth/v1/token?grant_type=password",
                                              ["email": email, "password": password], token: nil)
-        guard !login.access_token.isEmpty else { throw SyncFailure.forbidden }
-        return SupabaseTransport(account: login.user.id, api: api, token: login.access_token)
+        guard !login.access_token.isEmpty else { throw CaregiverSyncFailure.forbidden }
+        return CaregiverSupabaseTransport(account: login.user.id, api: api, token: login.access_token)
     }
 
     init(account: UUID, api: API, token: String) {
@@ -131,9 +131,9 @@ public final class SupabaseTransport: Transport, Sendable {
         try await api.post("/rest/v1/rpc/sc_profiles", [String: String](), token: token)
     }
 
-    public func apply(_ mutation: Mutation, scope: Scope) async throws {
-        guard account == scope.account else { throw SyncFailure.wrongScope }
-        guard (0..<(Int.max - 1)).contains(mutation.baseRevision) else { throw SyncFailure.invalidChange }
+    public func apply(_ mutation: CaregiverMutation, scope: CaregiverScope) async throws {
+        guard account == scope.account else { throw CaregiverSyncFailure.wrongScope }
+        guard (0..<(Int.max - 1)).contains(mutation.baseRevision) else { throw CaregiverSyncFailure.invalidChange }
         struct Payload: Encodable {
             let p_profile, p_operation, p_record: UUID
             let p_base: Int
@@ -141,7 +141,7 @@ public final class SupabaseTransport: Transport, Sendable {
             // Explicit JSON null is required for deletions. Synthesized Optional omits the key.
             let p_value: Value
             struct Value: Encodable {
-                let observation: Observation?
+                let observation: CaregiverObservation?
                 func encode(to encoder: Encoder) throws {
                     var container = encoder.singleValueContainer()
                     try container.encode(observation)
@@ -152,30 +152,30 @@ public final class SupabaseTransport: Transport, Sendable {
                            p_record: mutation.recordID, p_base: mutation.baseRevision, p_membership: scope.membership,
                            p_value: .init(observation: mutation.value))
         let revision: Int = try await api.post("/rest/v1/rpc/sc_apply", body, token: token)
-        guard revision == mutation.baseRevision + 1 else { throw SyncFailure.unavailable }
+        guard revision == mutation.baseRevision + 1 else { throw CaregiverSyncFailure.unavailable }
     }
 
-    public func snapshot(scope: Scope) async throws -> [UUID: Version] {
-        guard account == scope.account else { throw SyncFailure.wrongScope }
+    public func snapshot(scope: CaregiverScope) async throws -> [UUID: CaregiverVersion] {
+        guard account == scope.account else { throw CaregiverSyncFailure.wrongScope }
         struct Row: Decodable {
             let revision: Int
-            let value: Observation?
+            let value: CaregiverObservation?
             let caregiver: String?
             enum Key: String, CodingKey { case revision, value, caregiver }
             init(from decoder: Decoder) throws {
                 let fields = try decoder.container(keyedBy: Key.self)
                 caregiver = try fields.decodeIfPresent(String.self, forKey: .caregiver)
                 revision = try fields.decode(Int.self, forKey: .revision)
-                value = try fields.decode(Observation?.self, forKey: .value)
+                value = try fields.decode(CaregiverObservation?.self, forKey: .value)
             }
         }
         let rows: [String: Row] = try await api.post("/rest/v1/rpc/sc_caregiver_snapshot",
                                                     ["p_profile": scope.profile, "p_membership": scope.membership], token: token)
-        var versions: [UUID: Version] = [:]
+        var versions: [UUID: CaregiverVersion] = [:]
         for (key, row) in rows {
             guard let id = UUID(uuidString: key), versions[id] == nil,
-                  row.revision > 0, row.revision < Int.max else { throw SyncFailure.unavailable }
-            versions[id] = Version(revision: row.revision, value: row.value, caregiver: row.caregiver)
+                  row.revision > 0, row.revision < Int.max else { throw CaregiverSyncFailure.unavailable }
+            versions[id] = CaregiverVersion(revision: row.revision, value: row.value, caregiver: row.caregiver)
         }
         return versions
     }
@@ -184,7 +184,7 @@ public final class SupabaseTransport: Transport, Sendable {
         init(project: String, key: String, send: @escaping Send) throws {
             guard project.range(of: #"^[a-z0-9]{20}\z"#, options: .regularExpression) != nil,
                   key.range(of: #"^sb_publishable_[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil
-            else { throw SyncFailure.invalidChange }
+            else { throw CaregiverSyncFailure.invalidChange }
             self.host = "https://\(project).supabase.co"
             self.key = key
             self.send = send
@@ -199,13 +199,13 @@ public final class SupabaseTransport: Transport, Sendable {
                                                       token: String?) async throws -> Result {
             let data = try await request(path, body, token: token)
             guard let value = try? JSONDecoder().decode(Result.self, from: data) else {
-                throw SyncFailure.unavailable
+                throw CaregiverSyncFailure.unavailable
             }
             return value
         }
 
         func request<Body: Encodable>(_ path: String, _ body: Body, token: String?) async throws -> Data {
-            guard let url = URL(string: host + path) else { throw SyncFailure.invalidChange }
+            guard let url = URL(string: host + path) else { throw CaregiverSyncFailure.invalidChange }
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -217,30 +217,30 @@ public final class SupabaseTransport: Transport, Sendable {
             do { response = try await send(request) }
             catch {
                 try Task.checkCancellation()
-                throw SyncFailure.unavailable
+                throw CaregiverSyncFailure.unavailable
             }
             let (data, status) = response
             if status == 200 || status == 204 { return data }
             let code = (try? JSONDecoder().decode(ErrorCode.self, from: data))?.code
             switch status {
-            case 403 where code == "42501": throw SyncFailure.forbidden
+            case 403 where code == "42501": throw CaregiverSyncFailure.forbidden
             case 401: throw SessionError.unauthorized
-            case 403: throw SyncFailure.unavailable
+            case 403: throw CaregiverSyncFailure.unavailable
             case 400 where path.hasSuffix("grant_type=refresh_token"):
                 if let code, ["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "invalid_grant"].contains(code) {
-                    throw SyncFailure.forbidden
+                    throw CaregiverSyncFailure.forbidden
                 }
-                throw SyncFailure.unavailable
-            case 400 where token == nil: throw SyncFailure.forbidden
-            case 409 where code == "PT409": throw SyncFailure.conflict
-            case 400 where code == "22023": throw SyncFailure.invalidChange
-            default: throw SyncFailure.unavailable
+                throw CaregiverSyncFailure.unavailable
+            case 400 where token == nil: throw CaregiverSyncFailure.forbidden
+            case 409 where code == "PT409": throw CaregiverSyncFailure.conflict
+            case 400 where code == "22023": throw CaregiverSyncFailure.invalidChange
+            default: throw CaregiverSyncFailure.unavailable
             }
         }
     }
 }
 
-extension SupabaseTransport {
+extension CaregiverSupabaseTransport {
     public struct Invitation: Decodable, Sendable {
         public let token: UUID
         public let sender: UUID
@@ -254,7 +254,7 @@ extension SupabaseTransport {
 
     func createProfile(_ id: UUID) async throws -> UUID {
         let created: UUID = try await api.post("/rest/v1/rpc/sc_create_profile", ["p_profile": id], token: token)
-        guard created == id else { throw SyncFailure.wrongScope }
+        guard created == id else { throw CaregiverSyncFailure.wrongScope }
         return created
     }
 
@@ -263,7 +263,7 @@ extension SupabaseTransport {
     }
 
     func invite(_ id: UUID, recipient: UUID) async throws -> UUID {
-        guard recipient != account else { throw SyncFailure.invalidChange }
+        guard recipient != account else { throw CaregiverSyncFailure.invalidChange }
         return try await api.post("/rest/v1/rpc/sc_invite",
                                   ["p_profile": id, "p_recipient": recipient], token: token)
     }
@@ -277,7 +277,7 @@ extension SupabaseTransport {
     }
 
     func removeParent(_ id: UUID, parent: UUID) async throws {
-        guard parent != account else { throw SyncFailure.invalidChange }
+        guard parent != account else { throw CaregiverSyncFailure.invalidChange }
         _ = try await api.request("/rest/v1/rpc/sc_remove_parent",
                                   ["p_profile": id, "p_account": parent], token: token)
     }
@@ -285,10 +285,10 @@ extension SupabaseTransport {
 
 import Foundation
 
-public enum SessionFailure: Error { case storage, signedOut, alreadySignedIn, remoteLogout }
+public enum CaregiverSessionFailure: Error { case storage, signedOut, alreadySignedIn, remoteLogout }
 
 /// Keep one instance per project. A scope can never follow a switch to another account.
-public actor SupabaseSession: Transport {
+public actor CaregiverSupabaseSession: CaregiverTransport {
     private struct Credentials: Codable, Sendable {
         let account: UUID
         let access: String
@@ -306,13 +306,13 @@ public actor SupabaseSession: Transport {
             let expiry = expires_at.map(Date.init(timeIntervalSince1970:))
                 ?? now.addingTimeInterval(expires_in ?? 0)
             guard expiry > now, !access_token.isEmpty, !refresh_token.isEmpty else {
-                throw SyncFailure.unavailable
+                throw CaregiverSyncFailure.unavailable
             }
             return Credentials(account: user.id, access: access_token, refresh: refresh_token, expiry: expiry)
         }
     }
 
-    private let api: SupabaseTransport.API
+    private let api: CaregiverSupabaseTransport.API
     private let store: any SessionStore
     private let now: @Sendable () -> Date
     private var generation = UUID()
@@ -322,12 +322,12 @@ public actor SupabaseSession: Transport {
     #if canImport(Security)
     public init(project: String, publishableKey: String) throws {
         try self.init(project: project, key: publishableKey, store: SessionKeychain(project: project),
-                      now: { Date() }, send: SupabaseTransport.sender())
+                      now: { Date() }, send: CaregiverSupabaseTransport.sender())
     }
     #endif
 
     init(project: String, key: String, store: any SessionStore, now: @escaping @Sendable () -> Date,
-         send: @escaping SupabaseTransport.Send) throws {
+         send: @escaping CaregiverSupabaseTransport.Send) throws {
         api = try .init(project: project, key: key, send: send)
         self.store = store
         self.now = now
@@ -336,15 +336,15 @@ public actor SupabaseSession: Transport {
     private func stored() throws -> Credentials? {
         guard let data = try store.read() else { return nil }
         guard let session = try? JSONDecoder().decode(Credentials.self, from: data),
-              !session.access.isEmpty, !session.refresh.isEmpty else { throw SessionFailure.storage }
+              !session.access.isEmpty, !session.refresh.isEmpty else { throw CaregiverSessionFailure.storage }
         return session
     }
 
     public func savedAccount() throws -> UUID? { try stored()?.account }
 
     public func signIn(email: String, password: String) async throws {
-        guard !signingIn, try stored() == nil else { throw SessionFailure.alreadySignedIn }
-        guard !password.isEmpty else { throw SyncFailure.invalidChange }
+        guard !signingIn, try stored() == nil else { throw CaregiverSessionFailure.alreadySignedIn }
+        guard !password.isEmpty else { throw CaregiverSyncFailure.invalidChange }
         signingIn = true
         defer { signingIn = false }
         let epoch = generation
@@ -352,7 +352,7 @@ public actor SupabaseSession: Transport {
             ["email": email, "password": password], token: nil)
         let session = try response.credentials(at: now())
         do {
-            guard generation == epoch else { throw SessionFailure.signedOut }
+            guard generation == epoch else { throw CaregiverSessionFailure.signedOut }
             try Task.checkCancellation()
             try store.save(JSONEncoder().encode(session))
         } catch {
@@ -362,8 +362,8 @@ public actor SupabaseSession: Transport {
         }
     }
 
-    private func client(_ session: Credentials) -> SupabaseTransport {
-        SupabaseTransport(account: session.account, api: api, token: session.access)
+    private func client(_ session: Credentials) -> CaregiverSupabaseTransport {
+        CaregiverSupabaseTransport(account: session.account, api: api, token: session.access)
     }
 
     public func signOut() async throws {
@@ -374,14 +374,14 @@ public actor SupabaseSession: Transport {
         refreshing = nil
         if let previous {
             do { try await client(previous).signOut() }
-            catch { throw SessionFailure.remoteLogout }
+            catch { throw CaregiverSessionFailure.remoteLogout }
         }
     }
 
     private func renew(_ old: Credentials, epoch: UUID) async throws -> Credentials {
-        guard epoch == generation else { throw SessionFailure.signedOut }
+        guard epoch == generation else { throw CaregiverSessionFailure.signedOut }
         if let refreshing { return try await refreshing.value }
-        guard let current = try stored() else { throw SessionFailure.signedOut }
+        guard let current = try stored() else { throw CaregiverSessionFailure.signedOut }
         if current.access != old.access { return current }
         let task = Task { try await self.rotate(current, epoch: epoch) }
         refreshing = task
@@ -394,67 +394,67 @@ public actor SupabaseSession: Transport {
         do {
             response = try await api.post("/auth/v1/token?grant_type=refresh_token",
                 ["refresh_token": old.refresh], token: nil)
-        } catch SyncFailure.forbidden {
-            guard generation == epoch else { throw SessionFailure.signedOut }
+        } catch CaregiverSyncFailure.forbidden {
+            guard generation == epoch else { throw CaregiverSessionFailure.signedOut }
             try store.clear()
             generation = UUID()
             refreshing = nil
-            throw SessionFailure.signedOut
+            throw CaregiverSessionFailure.signedOut
         }
         let next = try response.credentials(at: now())
-        guard next.account == old.account else { throw SyncFailure.wrongScope }
+        guard next.account == old.account else { throw CaregiverSyncFailure.wrongScope }
         guard generation == epoch else {
             let transport = client(next)
             Task { try? await transport.signOut() }
-            throw SessionFailure.signedOut
+            throw CaregiverSessionFailure.signedOut
         }
         try store.save(JSONEncoder().encode(next))
         return next
     }
 
     private func perform<T: Sendable>(_ account: UUID? = nil,
-        _ operation: @Sendable (SupabaseTransport) async throws -> T) async throws -> T {
-        guard var session = try stored() else { throw SessionFailure.signedOut }
-        if let account, account != session.account { throw SyncFailure.wrongScope }
+        _ operation: @Sendable (CaregiverSupabaseTransport) async throws -> T) async throws -> T {
+        guard var session = try stored() else { throw CaregiverSessionFailure.signedOut }
+        if let account, account != session.account { throw CaregiverSyncFailure.wrongScope }
         let epoch = generation
         let needsRefresh = refreshing != nil || session.expiry.timeIntervalSince(now()) <= 60
         if needsRefresh { session = try await renew(session, epoch: epoch) }
-        guard epoch == generation else { throw SessionFailure.signedOut }
+        guard epoch == generation else { throw CaregiverSessionFailure.signedOut }
         let result: T
         do { result = try await operation(client(session)) }
-        catch SupabaseTransport.SessionError.unauthorized where !needsRefresh {
+        catch CaregiverSupabaseTransport.SessionError.unauthorized where !needsRefresh {
             let next = try await renew(session, epoch: epoch)
-            guard epoch == generation else { throw SessionFailure.signedOut }
+            guard epoch == generation else { throw CaregiverSessionFailure.signedOut }
             result = try await operation(client(next))
         }
-        guard epoch == generation else { throw SessionFailure.signedOut }
+        guard epoch == generation else { throw CaregiverSessionFailure.signedOut }
         return result
     }
 
-    public func profiles() async throws -> [SupabaseTransport.Profile] {
+    public func profiles() async throws -> [CaregiverSupabaseTransport.Profile] {
         try await perform { try await $0.profiles() }
     }
 
-    public func snapshot(scope: Scope) async throws -> [UUID: Version] {
+    public func snapshot(scope: CaregiverScope) async throws -> [UUID: CaregiverVersion] {
         try await perform(scope.account) { try await $0.snapshot(scope: scope) }
     }
 
-    public func apply(_ mutation: Mutation, scope: Scope) async throws {
+    public func apply(_ mutation: CaregiverMutation, scope: CaregiverScope) async throws {
         try await perform(scope.account) { try await $0.apply(mutation, scope: scope) }
     }
 }
 
 
-extension SupabaseSession {
+extension CaregiverSupabaseSession {
     func register(email: String, password: String) async throws {
-        guard try stored() == nil, !password.isEmpty else { throw SyncFailure.invalidChange }
+        guard try stored() == nil, !password.isEmpty else { throw CaregiverSyncFailure.invalidChange }
         _ = try await api.request("/auth/v1/signup", ["email":email,"password":password], token:nil)
     }
 
     func create(_ id: UUID) async throws -> UUID { try await perform { try await $0.createProfile(id) } }
-    func invitations() async throws -> [SupabaseTransport.Invitation] { try await perform { try await $0.invitations() } }
+    func invitations() async throws -> [CaregiverSupabaseTransport.Invitation] { try await perform { try await $0.invitations() } }
     func accept(_ token: UUID) async throws -> UUID { try await perform { try await $0.accept(token) } }
-    func members(_ id: UUID) async throws -> [SupabaseTransport.Member] { try await perform { try await $0.members(id) } }
+    func members(_ id: UUID) async throws -> [CaregiverSupabaseTransport.Member] { try await perform { try await $0.members(id) } }
     func invite(_ id: UUID, _ recipient: UUID) async throws { _ = try await perform { try await $0.invite(id, recipient: recipient) } }
     func revoke(_ id: UUID, _ recipient: UUID) async throws { try await perform { try await $0.removeParent(id, parent: recipient) } }
 }
@@ -484,7 +484,7 @@ struct CaregiverRegistration: Encodable, Equatable, Sendable {
     }
 }
 
-extension SupabaseTransport {
+extension CaregiverSupabaseTransport {
     func registerPush(_ settings: CaregiverRegistration) async throws {
         _ = try await api.request("/rest/v1/rpc/sc_register_push", settings, token: token)
     }
@@ -494,9 +494,9 @@ extension SupabaseTransport {
     }
 }
 
-extension SupabaseSession {
+extension CaregiverSupabaseSession {
     func pushReady() async throws -> Bool {
-        guard let url = URL(string: api.host + "/functions/v1/caregiver-push") else { throw SyncFailure.invalidChange }
+        guard let url = URL(string: api.host + "/functions/v1/caregiver-push") else { throw CaregiverSyncFailure.invalidChange }
         let (_, status) = try await api.send(URLRequest(url: url))
         return status == 204
     }

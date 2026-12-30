@@ -4,7 +4,7 @@ import XCTest
 final class HomeDashboardCardUITests: XCTestCase {
     private func launch(_ scenario: String = "missing", large: Bool = false, failure: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1" // Existing offline LLM test agent.
         app.launchEnvironment["HOME_CARD_UI_TESTS"] = "1"
         app.launchEnvironment["HOME_CARD_RESET"] = "1"
@@ -12,7 +12,7 @@ final class HomeDashboardCardUITests: XCTestCase {
         if failure { app.launchEnvironment["HOME_WAKE_SAVE_FAIL"] = "1" }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
-        XCTAssertTrue(app.staticTexts["home.plan.status"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["home.plan.status"].existsOrWait(timeout: 10), app.debugDescription)
         return app
     }
     private func screenshot(_ name: String, app: XCUIApplication) {
@@ -36,7 +36,8 @@ final class HomeDashboardCardUITests: XCTestCase {
         for move in 0...4 {
             guard scroll.exists && navigation.buttons["home.wake.cancel"].isHittable else { break }
             let window = app.windows.firstMatch
-            let body = window.frame.intersection(scroll.frame)
+            let bounds = window.frame
+            let body = bounds.intersection(scroll.frame)
             let top = max(body.minY, navigation.frame.maxY)
             guard !body.isEmpty && body.maxY > top else { break }
             let viewport = CGRect(x: body.minX, y: top, width: body.width,
@@ -59,8 +60,8 @@ final class HomeDashboardCardUITests: XCTestCase {
             let moveDown = distance < 0
             let step = min(max(30, abs(distance)), viewport.height * 0.72)
             let start = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
-                dx: viewport.minX + 8 - window.frame.minX,
-                dy: viewport.minY + viewport.height * (moveDown ? 0.12 : 0.88) - window.frame.minY))
+                dx: viewport.minX + 8 - bounds.minX,
+                dy: viewport.minY + viewport.height * (moveDown ? 0.12 : 0.88) - bounds.minY))
             let end = start.withOffset(CGVector(dx: 0, dy: moveDown ? step : -step))
             // Move the sheet content along its margin, not the picker wheels.
             start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0)
@@ -73,12 +74,12 @@ final class HomeDashboardCardUITests: XCTestCase {
         let app = launch()
         screenshot("wake-visible", app: app)
         tapVisibleRecordingCard(app.buttons["home.wake.open"], app: app)
-        XCTAssertTrue(app.navigationBars["Today's Wake-up"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Today's Wake-up"].existsOrWait(timeout: 5))
 
         // The suggested 07:00 is still in the future when CI runs after midnight.
         // Enter an observed time that has already elapsed on the local wake day.
         let picker = app.datePickers["home.wake.time"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(picker.existsOrWait(timeout: 5), app.debugDescription)
         let wheels = picker.pickerWheels
         XCTAssertTrue(wheels.count == 2 || wheels.count == 3, picker.debugDescription)
         let usesMeridiem = wheels.count == 3
@@ -117,10 +118,10 @@ final class HomeDashboardCardUITests: XCTestCase {
         }
         disappears(app.buttons["home.wake.open"])
         screenshot("wake-hidden-after-save", app: app)
-        app.terminate()
+        try app.terminateAndWait()
         app.launchEnvironment["HOME_CARD_RESET"] = "0"
         app.launch()
-        XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["TEST FIXTURE — NOT A PREDICTION"].existsOrWait(timeout: 10))
         XCTAssertFalse(app.buttons["home.wake.open"].exists)
     }
     func testFailedSaveKeepsEditorAndWakeCard() {
@@ -128,7 +129,7 @@ final class HomeDashboardCardUITests: XCTestCase {
         tapVisibleRecordingCard(app.buttons["home.wake.open"], app: app)
         app.buttons["home.wake.save"].tap()
         app.buttons["Confirm and Save"].tap()
-        XCTAssertTrue(app.alerts["Could not save wake time"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.alerts["Could not save wake time"].existsOrWait(timeout: 5))
         app.alerts.buttons["OK"].tap()
         XCTAssertTrue(app.navigationBars["Today's Wake-up"].exists)
         app.buttons["home.wake.cancel"].tap()
@@ -139,11 +140,11 @@ final class HomeDashboardCardUITests: XCTestCase {
     func testConfirmedNapPreservesAddBreakNavigation() {
         let app = launch("confirmed-nap")
         let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
-        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        XCTAssertTrue(summary.existsOrWait(timeout: 5))
         XCTAssertTrue(summary.label.contains("Sleeping now"))
         screenshot("confirmed-ongoing", app: app)
         tapVisibleRecordingCard(app.buttons["home.plan.addBreak"], app: app)
-        XCTAssertTrue(app.navigationBars["Add Awake Break"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Add Awake Break"].existsOrWait(timeout: 5))
     }
     func testLargeDynamicTypeAndExistingRecordDestination() {
         let app = launch(large: true)
@@ -152,12 +153,12 @@ final class HomeDashboardCardUITests: XCTestCase {
         TestScrollViewport.home(app).reveal(wake)
         screenshot("large-dynamic-type-wake", app: app)
         tapVisibleRecordingCard(wake, app: app)
-        XCTAssertTrue(app.navigationBars["Today's Wake-up"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["Today's Wake-up"].existsOrWait(timeout: 5), app.debugDescription)
         app.buttons["home.wake.cancel"].tap()
         disappears(app.navigationBars["Today's Wake-up"])
         // The contextual Add Nap action opens the existing recording editor.
         let add = app.buttons["home.plan.addNap"]
         tapVisibleRecordingCard(add, app: app)
-        XCTAssertTrue(app.navigationBars["Add Nap"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Add Nap"].existsOrWait(timeout: 5))
     }
 }

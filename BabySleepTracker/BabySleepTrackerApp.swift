@@ -6,7 +6,9 @@ import UserNotifications
 struct BabySleepTrackerApp: App {
     #if DEBUG
     @UIApplicationDelegateAdaptor(CaregiverAppDelegate.self) private var caregiverDelegate
+    @Environment(\.scenePhase) private var phase
     #endif
+
     @MainActor init() {
         #if DEBUG && targetEnvironment(simulator)
         // Explicit opt-in only in the UI-test runner's simulator app container.
@@ -55,6 +57,10 @@ struct BabySleepTrackerApp: App {
         WindowGroup {
             RootView()
                 .modifier(AppAppearanceModifier())
+                #if DEBUG
+                .onAppear { DevelopmentSyncModel.shared.setActive(phase == .active) }
+                .onChange(of: phase) { DevelopmentSyncModel.shared.setActive($0 == .active) }
+                #endif
         }
     }
 }

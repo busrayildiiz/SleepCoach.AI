@@ -61,6 +61,19 @@ final class CloudAITransportPrivacyTests: XCTestCase {
         #endif
     }
 
+    func testCoachRejectsPluralVoiceFromProvider() async throws {
+        let memory = CloudAIConsentTestMemory()
+        let privacy = memory.makePrivacy()
+        try privacy.grantConsent()
+        let agent = DefaultSleepCoachLLMAgent(privacy: privacy, developmentKey: { "test-key" },
+            generateText: { prompt, _ in
+                XCTAssertTrue(prompt.contains("first person singular"))
+                return #"{"coach_message":"We removed the nap suggestion."}"#
+            })
+        let response = await agent.generateInsight(snapshot: snapshot(), records: [], trigger: .manualRefresh)
+        XCTAssertNil(response)
+    }
+
     func testAllowedDevelopmentResponseStillParsesWithoutLiveNetwork() async throws {
         let memory = CloudAIConsentTestMemory()
         let privacy = memory.makePrivacy()
@@ -99,6 +112,67 @@ final class CloudAITransportPrivacyTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Today: No naps logged. Nap coverage is unknown."))
         XCTAssertTrue(prompt.contains("6 day(s) ago: No naps logged. Nap coverage is unknown."))
         XCTAssertTrue(prompt.contains("Plausibility warning count: 1"))
+    }
+
+    func testAdaptiveInterpretationOnlyAcceptsFocusAndOmitsProfile() async throws {
+        let memory = CloudAIConsentTestMemory()
+        let privacy = memory.makePrivacy()
+        var value = snapshot()
+        let review = AdaptiveSleepPlan(reason: .projectedAfterCutoff, cutoff: value.generatedAt,
+                                       projectedStart: value.generatedAt.addingTimeInterval(900))
+        value.adaptivePlan = review
+        var prompts: [String] = []
+        var reply = #"{"focus":"records"}"#
+        let agent = DefaultSleepCoachLLMAgent(privacy: privacy, developmentKey: { "test-key" },
+            generateText: { prompt, _ in prompts.append(prompt); return reply })
+        let blocked = await agent.generateInsight(snapshot: value, records: [], trigger: .manualRefresh)
+        XCTAssertNil(blocked)
+        XCTAssertTrue(prompts.isEmpty)
+        try privacy.grantConsent()
+        let response = await agent.generateInsight(snapshot: value, records: [], trigger: .manualRefresh)
+        #if DEBUG
+        XCTAssertEqual(prompts, [review.interpretationPrompt])
+        XCTAssertEqual(response?.coachMessage, review.interpretation(reply))
+        XCTAssertNotNil(response)
+        reply = #"{"focus":"window","coach_message":"Change bedtime"}"#
+        let invalid = await agent.generateInsight(snapshot: value, records: [], trigger: .manualRefresh)
+        XCTAssertNil(invalid)
+        #else
+        XCTAssertNil(response)
+        XCTAssertTrue(prompts.isEmpty)
+        #endif
+    }
+
+    func testPlanExplanationRequiresLiveConsentAndVerbatimFacts() async throws {
+        let memory = CloudAIConsentTestMemory()
+        let privacy = memory.makePrivacy()
+        let value = snapshot()
+        let explanation = PlanExplanation(snapshot: value, records: [], rule: .cutoffReached,
+            cutoff: value.generatedAt, checkIn: nil, generation: nil, birthDate: value.generatedAt, last: nil)
+        let narrative = PlanNarrative(explanation)
+        let reply = try JSONEncoder().encode(["observation": narrative.observation[0], "result": narrative.result[0]])
+        var requests = 0
+        let agent = DefaultSleepCoachLLMAgent(privacy: privacy, developmentKey: { "test-key" },
+            generateText: { prompt, _ in
+                XCTAssertEqual(prompt, narrative.prompt)
+                XCTAssertFalse(prompt.contains(value.babyName))
+                requests += 1
+                if requests == 2 { try privacy.revokeConsent() }
+                return String(decoding: reply, as: UTF8.self)
+            })
+        let blocked = await agent.explainPlan(narrative)
+        XCTAssertNil(blocked)
+        XCTAssertEqual(requests, 0)
+        try privacy.grantConsent()
+        let accepted = await agent.explainPlan(narrative)
+        #if DEBUG
+        XCTAssertEqual(accepted, narrative.observation[0] + " " + narrative.result[0])
+        let revoked = await agent.explainPlan(narrative)
+        XCTAssertNil(revoked)
+        #else
+        XCTAssertNil(accepted)
+        XCTAssertEqual(requests, 0)
+        #endif
     }
 
     private func snapshot(name: String = "Private Baby", freeText: String = "private context") -> OrchestratedSnapshot {

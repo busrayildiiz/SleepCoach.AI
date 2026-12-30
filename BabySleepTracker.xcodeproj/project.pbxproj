@@ -7,12 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D85DA795C1A9495A8A2AE61A /* OfflineSync in Frameworks */ = {isa = PBXBuildFile; productRef = B7074BE0A1474FEDA7CFB598 /* OfflineSync */; };
 		49589A1EE7D57F81334A0323 /* SecureDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CF8BC51E27366D7A6A5BC5A; };
+		DFB996F5DC9E4A528F5615EC /* VaultSyncCheckpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD69F5EC773245B3A1EE36F7; };
 		CD93C024511D97FD9EF5AB32 /* SecureStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC439D86CDFC8AAAC2F57627; };
 		C746E9A5695B45EA89BA17BC /* CloudAIPrivacy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A44DCFD013E541D6B1D4EA; };
 		EE7F0BB60C1A9BAE9A194382 /* PrivateDataStoreTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C937CED919964A80A743D279; };
 		8AB381F274FFE7F8DFEE0485 /* SecureDataStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E032ADFC54602DE55ABF0E3C; };
 		61ADF99FDBC1460688A2D7D7 /* FamilyDemoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0FE90B3A99645CE8CF776DC; };
+		5308BE449A104DFCB2231DBA /* VaultSyncCheckpointTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1493A409A1EE42E4890B8375; };
 		095832EC0E27118207B7F356 /* SecureDataStoreNativeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65DFD9E6A5E7958E3E5BC5F8; };
 		3A459B232E1FAAA144E5B6EA /* CloudAIPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37C806C243A40C737759465; };
 		63F6243DDDDB32A34A4A3E75 /* CloudAITransportPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4808BEA548CA5ADC770B011B; };
@@ -49,6 +52,7 @@
 		FA04E42330324F1100EFF932 /* SleepRecordPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E42230324F1100EFF932 /* SleepRecordPersistenceTests.swift */; };
 		FA04E42530324F1100EFF932 /* SleepOverviewCalculatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E42430324F1100EFF932 /* SleepOverviewCalculatorTests.swift */; };
 		A07D4E51F09D92CA80AD0341 /* HistoryPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07D4E51F09D92CA80AD0340 /* HistoryPresentationTests.swift */; };
+		ADAC20261224123456789031 /* AdaptiveSleepPlanningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAC20261224123456789030 /* AdaptiveSleepPlanningTests.swift */; };
 		BCAC20261221123456789031 /* DailySleepCheckInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCAC20261221123456789030 /* DailySleepCheckInTests.swift */; };
 		FA04E42730324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E42630324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift */; };
 		FA04E42930324F1100EFF932 /* SleepStateCalculatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E42830324F1100EFF932 /* SleepStateCalculatorTests.swift */; };
@@ -131,6 +135,9 @@
 		FAEF10762F530D3100E76FD4 /* SleepRecordPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10752F530D3100E76FD4 /* SleepRecordPersistence.swift */; };
 		FAEF10782F530D3100E76FD4 /* SleepOverviewCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10772F530D3100E76FD4 /* SleepOverviewCalculator.swift */; };
 		FAEF107A2F530D3100E76FD4 /* DailyWakeRecordPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF10792F530D3100E76FD4 /* DailyWakeRecordPersistence.swift */; };
+		ADAC20261224123456789111 /* PlanExplanation.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAC20261224123456789110 /* PlanExplanation.swift */; };
+		ADAC20261224123456789121 /* SleepLearning.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAC20261224123456789120 /* SleepLearning.swift */; };
+		ADAC20261224123456789011 /* AdaptiveSleepPlanning.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAC20261224123456789010 /* AdaptiveSleepPlanning.swift */; };
 		BCAC20261221123456789011 /* DailySleepCheckIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCAC20261221123456789010 /* DailySleepCheckIn.swift */; };
 		FAEF107C2F530D3100E76FD4 /* SleepStateCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF107B2F530D3100E76FD4 /* SleepStateCalculator.swift */; };
 		FAEF107E2F530D3100E76FD4 /* SleepListSheetRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF107D2F530D3100E76FD4 /* SleepListSheetRouter.swift */; };
@@ -169,11 +176,13 @@
 
 /* Begin PBXFileReference section */
 		2CF8BC51E27366D7A6A5BC5A /* SecureDataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureDataStore.swift; sourceTree = "<group>"; };
+		AD69F5EC773245B3A1EE36F7 /* VaultSyncCheckpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSyncCheckpoint.swift; sourceTree = "<group>"; };
 		AC439D86CDFC8AAAC2F57627 /* SecureStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureStorage.swift; sourceTree = "<group>"; };
 		84A44DCFD013E541D6B1D4EA /* CloudAIPrivacy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAIPrivacy.swift; sourceTree = "<group>"; };
 		C937CED919964A80A743D279 /* PrivateDataStoreTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateDataStoreTestSupport.swift; sourceTree = "<group>"; };
 		E032ADFC54602DE55ABF0E3C /* SecureDataStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureDataStoreTests.swift; sourceTree = "<group>"; };
 		B0FE90B3A99645CE8CF776DC /* FamilyDemoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyDemoTests.swift; sourceTree = "<group>"; };
+		1493A409A1EE42E4890B8375 /* VaultSyncCheckpointTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSyncCheckpointTests.swift; sourceTree = "<group>"; };
 		65DFD9E6A5E7958E3E5BC5F8 /* SecureDataStoreNativeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureDataStoreNativeTests.swift; sourceTree = "<group>"; };
 		E37C806C243A40C737759465 /* CloudAIPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAIPrivacyTests.swift; sourceTree = "<group>"; };
 		4808BEA548CA5ADC770B011B /* CloudAITransportPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAITransportPrivacyTests.swift; sourceTree = "<group>"; };
@@ -210,6 +219,7 @@
 		FA04E42230324F1100EFF932 /* SleepRecordPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepRecordPersistenceTests.swift; sourceTree = "<group>"; };
 		FA04E42430324F1100EFF932 /* SleepOverviewCalculatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepOverviewCalculatorTests.swift; sourceTree = "<group>"; };
 		A07D4E51F09D92CA80AD0340 /* HistoryPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryPresentationTests.swift; sourceTree = "<group>"; };
+		ADAC20261224123456789030 /* AdaptiveSleepPlanningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveSleepPlanningTests.swift; sourceTree = "<group>"; };
 		BCAC20261221123456789030 /* DailySleepCheckInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailySleepCheckInTests.swift; sourceTree = "<group>"; };
 		FA04E42630324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyWakeRecordPersistenceTests.swift; sourceTree = "<group>"; };
 		FA04E42830324F1100EFF932 /* SleepStateCalculatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepStateCalculatorTests.swift; sourceTree = "<group>"; };
@@ -294,6 +304,9 @@
 		FAEF10752F530D3100E76FD4 /* SleepRecordPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepRecordPersistence.swift; sourceTree = "<group>"; };
 		FAEF10772F530D3100E76FD4 /* SleepOverviewCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepOverviewCalculator.swift; sourceTree = "<group>"; };
 		FAEF10792F530D3100E76FD4 /* DailyWakeRecordPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyWakeRecordPersistence.swift; sourceTree = "<group>"; };
+		ADAC20261224123456789110 /* PlanExplanation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanExplanation.swift; sourceTree = "<group>"; };
+		ADAC20261224123456789120 /* SleepLearning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepLearning.swift; sourceTree = "<group>"; };
+		ADAC20261224123456789010 /* AdaptiveSleepPlanning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveSleepPlanning.swift; sourceTree = "<group>"; };
 		BCAC20261221123456789010 /* DailySleepCheckIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailySleepCheckIn.swift; sourceTree = "<group>"; };
 		FAEF107B2F530D3100E76FD4 /* SleepStateCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepStateCalculator.swift; sourceTree = "<group>"; };
 		FAEF107D2F530D3100E76FD4 /* SleepListSheetRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepListSheetRouter.swift; sourceTree = "<group>"; };
@@ -332,6 +345,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D85DA795C1A9495A8A2AE61A /* OfflineSync in Frameworks */,
 				FAB4BAFF2FE1D59700702F49 /* GoogleGenerativeAI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -346,6 +360,7 @@
 				C937CED919964A80A743D279 /* PrivateDataStoreTestSupport.swift */,
 				E032ADFC54602DE55ABF0E3C /* SecureDataStoreTests.swift */,
 				B0FE90B3A99645CE8CF776DC /* FamilyDemoTests.swift */,
+				1493A409A1EE42E4890B8375 /* VaultSyncCheckpointTests.swift */,
 				65DFD9E6A5E7958E3E5BC5F8 /* SecureDataStoreNativeTests.swift */,
 				E37C806C243A40C737759465 /* CloudAIPrivacyTests.swift */,
 				4808BEA548CA5ADC770B011B /* CloudAITransportPrivacyTests.swift */,
@@ -367,6 +382,7 @@
 				FA04E42230324F1100EFF932 /* SleepRecordPersistenceTests.swift */,
 				FA04E42430324F1100EFF932 /* SleepOverviewCalculatorTests.swift */,
 				A07D4E51F09D92CA80AD0340 /* HistoryPresentationTests.swift */,
+				ADAC20261224123456789030 /* AdaptiveSleepPlanningTests.swift */,
 				BCAC20261221123456789030 /* DailySleepCheckInTests.swift */,
 				FA04E42630324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift */,
 				FA04E42830324F1100EFF932 /* SleepStateCalculatorTests.swift */,
@@ -565,6 +581,7 @@
 			isa = PBXGroup;
 			children = (
 				2CF8BC51E27366D7A6A5BC5A /* SecureDataStore.swift */,
+				AD69F5EC773245B3A1EE36F7 /* VaultSyncCheckpoint.swift */,
 				AC439D86CDFC8AAAC2F57627 /* SecureStorage.swift */,
 				84A44DCFD013E541D6B1D4EA /* CloudAIPrivacy.swift */,
 				B10000000000000000000003 /* LearningEligibilityEvaluator.swift */,
@@ -575,6 +592,9 @@
 				FAEF10752F530D3100E76FD4 /* SleepRecordPersistence.swift */,
 				FAEF10772F530D3100E76FD4 /* SleepOverviewCalculator.swift */,
 				FAEF10792F530D3100E76FD4 /* DailyWakeRecordPersistence.swift */,
+				ADAC20261224123456789110 /* PlanExplanation.swift */,
+				ADAC20261224123456789120 /* SleepLearning.swift */,
+				ADAC20261224123456789010 /* AdaptiveSleepPlanning.swift */,
 				BCAC20261221123456789010 /* DailySleepCheckIn.swift */,
 				FAEF107B2F530D3100E76FD4 /* SleepStateCalculator.swift */,
 				FA7232E62FDD8D6D00647487 /* SleepCoachLLMAgent.swift */,
@@ -638,6 +658,7 @@
 			);
 			name = BabySleepTracker;
 			packageProductDependencies = (
+				B7074BE0A1474FEDA7CFB598 /* OfflineSync */,
 				FAB4BAFE2FE1D59700702F49 /* GoogleGenerativeAI */,
 			);
 			productName = BabySleepTracker;
@@ -685,6 +706,7 @@
 			);
 			mainGroup = FAEF10372F4E207F00E76FD4;
 			packageReferences = (
+				856E7B14AABE4DDDAE293CCA /* XCLocalSwiftPackageReference "Packages/OfflineSync" */,
 				FAB4BAFD2FE1D59700702F49 /* XCRemoteSwiftPackageReference "generative-ai-swift" */,
 			);
 			productRefGroup = FAEF10412F4E207F00E76FD4 /* Products */;
@@ -729,6 +751,7 @@
 				EE7F0BB60C1A9BAE9A194382 /* PrivateDataStoreTestSupport.swift in Sources */,
 				8AB381F274FFE7F8DFEE0485 /* SecureDataStoreTests.swift in Sources */,
 				61ADF99FDBC1460688A2D7D7 /* FamilyDemoTests.swift in Sources */,
+				5308BE449A104DFCB2231DBA /* VaultSyncCheckpointTests.swift in Sources */,
 				095832EC0E27118207B7F356 /* SecureDataStoreNativeTests.swift in Sources */,
 				3A459B232E1FAAA144E5B6EA /* CloudAIPrivacyTests.swift in Sources */,
 				63F6243DDDDB32A34A4A3E75 /* CloudAITransportPrivacyTests.swift in Sources */,
@@ -755,6 +778,7 @@
 				FA04E42330324F1100EFF932 /* SleepRecordPersistenceTests.swift in Sources */,
 				FA04E42530324F1100EFF932 /* SleepOverviewCalculatorTests.swift in Sources */,
 				A07D4E51F09D92CA80AD0341 /* HistoryPresentationTests.swift in Sources */,
+				ADAC20261224123456789031 /* AdaptiveSleepPlanningTests.swift in Sources */,
 				BCAC20261221123456789031 /* DailySleepCheckInTests.swift in Sources */,
 				FA04E42730324F1100EFF932 /* DailyWakeRecordPersistenceTests.swift in Sources */,
 				FA04E42930324F1100EFF932 /* SleepStateCalculatorTests.swift in Sources */,
@@ -781,6 +805,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				49589A1EE7D57F81334A0323 /* SecureDataStore.swift in Sources */,
+				DFB996F5DC9E4A528F5615EC /* VaultSyncCheckpoint.swift in Sources */,
 				CD93C024511D97FD9EF5AB32 /* SecureStorage.swift in Sources */,
 				C746E9A5695B45EA89BA17BC /* CloudAIPrivacy.swift in Sources */,
 				B10000000000000000000004 /* LearningEligibilityEvaluator.swift in Sources */,
@@ -830,6 +855,9 @@
 				FAEF10762F530D3100E76FD4 /* SleepRecordPersistence.swift in Sources */,
 				FAEF10782F530D3100E76FD4 /* SleepOverviewCalculator.swift in Sources */,
 				FAEF107A2F530D3100E76FD4 /* DailyWakeRecordPersistence.swift in Sources */,
+				ADAC20261224123456789111 /* PlanExplanation.swift in Sources */,
+				ADAC20261224123456789121 /* SleepLearning.swift in Sources */,
+				ADAC20261224123456789011 /* AdaptiveSleepPlanning.swift in Sources */,
 				BCAC20261221123456789011 /* DailySleepCheckIn.swift in Sources */,
 				FA2947253046678A00BE2E20 /* SleepWakeTimeWorkflow.swift in Sources */,
 				B20000000000000000000002 /* ObservationProvenance.swift in Sources */,
@@ -1172,7 +1200,19 @@
 		};
 /* End XCRemoteSwiftPackageReference section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		856E7B14AABE4DDDAE293CCA /* XCLocalSwiftPackageReference "Packages/OfflineSync" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/OfflineSync;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
+		B7074BE0A1474FEDA7CFB598 /* OfflineSync */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 856E7B14AABE4DDDAE293CCA /* XCLocalSwiftPackageReference "Packages/OfflineSync" */;
+			productName = OfflineSync;
+		};
 		FAB4BAFE2FE1D59700702F49 /* GoogleGenerativeAI */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = FAB4BAFD2FE1D59700702F49 /* XCRemoteSwiftPackageReference "generative-ai-swift" */;

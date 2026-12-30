@@ -118,7 +118,7 @@ struct FamilySharingView: View {
         }
     }
 
-    private func sleepLog(_ replica: Replica) -> some View {
+    private func sleepLog(_ replica: CaregiverReplica) -> some View {
         Section("Shared sleep log · \(replica.pendingCount) pending") {
             if !replica.records.values.contains(where: { $0.isOngoing == true }) {
                 Button("Start Nap") { family.run(.start(.nap)) }

@@ -98,12 +98,17 @@ final class SecureDataStore: PrivateDataStore {
     private let files: any PrivateVaultFiles
     private let keys: any PrivateVaultKeys
     private let legacyDefaults: UserDefaults?
+    private let notifications: NotificationCenter
+    private let observationQueue: VaultObservationQueue?
     private var values: [String: Any] = [:]
     private var encryptionKey: SymmetricKey?
     private var failure: SecureStorageFailure? = .unavailable
     private var currentGeneration = UUID()
 
-    init(files: any PrivateVaultFiles, keys: any PrivateVaultKeys, legacyDefaults: UserDefaults? = nil) {
+    init(files: any PrivateVaultFiles, keys: any PrivateVaultKeys, legacyDefaults: UserDefaults? = nil,
+         observationQueue: VaultObservationQueue? = nil, notifications: NotificationCenter = .default) {
+        self.notifications = notifications
+        self.observationQueue = observationQueue
         self.files = files
         self.keys = keys
         self.legacyDefaults = legacyDefaults
@@ -153,19 +158,41 @@ final class SecureDataStore: PrivateDataStore {
 
     /// A profile/photo/consent update either reaches disk in full or reports failure.
     func write(_ updates: [String: Any], removing removedKeys: Set<String> = [],
-               ifGeneration expectedGeneration: UUID? = nil) throws {
+               ifGeneration expectedGeneration: UUID? = nil,
+               matching expected: (key: String, data: Data?)? = nil) throws {
         mutex.lock()
         if let expectedGeneration, expectedGeneration != currentGeneration {
             mutex.unlock()
             throw SecureStorageFailure.staleOperation
         }
-        do {
-            guard failure == nil, let encryptionKey else {
-                throw failure ?? SecureStorageFailure.unavailable
+        // Compare under the same lock as the encrypted replacement. A stale
+        // writer must not invalidate the newer writer's healthy vault.
+        if let expected {
+            let raw = values[expected.key]
+            guard (raw == nil && expected.data == nil) ||
+                  (raw is Data && raw as? Data == expected.data) else {
+                mutex.unlock()
+                throw SecureStorageFailure.staleOperation
             }
-            var proposed = values
-            for key in removedKeys { proposed.removeValue(forKey: key) }
-            for (key, value) in updates { proposed[key] = value }
+        }
+        guard failure == nil, let encryptionKey else {
+            let reason = failure ?? SecureStorageFailure.unavailable
+            mutex.unlock()
+            throw reason
+        }
+        var proposed = values
+        for key in removedKeys { proposed.removeValue(forKey: key) }
+        for (key, value) in updates { proposed[key] = value }
+        if let observationQueue,
+           !Set(updates.keys).union(removedKeys).isDisjoint(with: ["sleepRecords", "dailyWakeRecords_v1"]) {
+            // Reject an invalid relationship or stale scope without locking a healthy vault.
+            do { try observationQueue.stage(previous: values, proposed: &proposed) }
+            catch {
+                mutex.unlock()
+                throw error
+            }
+        }
+        do {
             let ciphertext = try Self.seal(proposed, using: encryptionKey)
             do { try files.replace(with: ciphertext) }
             catch { throw SecureStorageFailure.writeFailed }
@@ -273,7 +300,7 @@ final class SecureDataStore: PrivateDataStore {
     }
 
     private func announceChange() {
-        NotificationCenter.default.post(name: .secureDataStoreDidChange, object: self)
+        notifications.post(name: .secureDataStoreDidChange, object: self)
     }
 
     private static func seal(_ values: [String: Any], using key: SymmetricKey) throws -> Data {

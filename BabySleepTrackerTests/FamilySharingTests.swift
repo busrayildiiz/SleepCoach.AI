@@ -3,25 +3,25 @@ import Foundation
 import XCTest
 @testable import BabySleepTracker
 
-private final class Memory: Checkpoint {
+private final class Memory: CaregiverCheckpoint {
     var bytes: Data?
     var fail = false
     func read() throws -> Data? { bytes }
     func replace(with data: Data, expecting previous: Data?) throws {
-        guard try read() == previous else { throw SyncFailure.conflict }
-        if fail { throw SyncFailure.unavailable }
+        guard try read() == previous else { throw CaregiverSyncFailure.conflict }
+        if fail { throw CaregiverSyncFailure.unavailable }
         bytes = data
     }
 }
 
 // Each actor operation is one simulated server transaction.
-private actor Server: Transport {
+private actor Server: CaregiverTransport {
     enum Network { case online, offline, loseReply }
     private var network = Network.online
     private var members: Set<UUID>
     private let profile: UUID
-    private var receipts: [UUID: (Scope, Mutation)] = [:]
-    private var data: [UUID: Version] = [:]
+    private var receipts: [UUID: (CaregiverScope, CaregiverMutation)] = [:]
+    private var data: [UUID: CaregiverVersion] = [:]
 
     init(profile: UUID, members: Set<UUID>) {
         self.profile = profile
@@ -31,29 +31,29 @@ private actor Server: Transport {
     func set(_ mode: Network) { network = mode }
     func revoke(_ id: UUID) { members.remove(id) }
 
-    private func authorize(_ scope: Scope) throws {
-        guard network != .offline else { throw SyncFailure.unavailable }
-        guard scope.profile == profile, members.contains(scope.account) else { throw SyncFailure.forbidden }
+    private func authorize(_ scope: CaregiverScope) throws {
+        guard network != .offline else { throw CaregiverSyncFailure.unavailable }
+        guard scope.profile == profile, members.contains(scope.account) else { throw CaregiverSyncFailure.forbidden }
     }
 
-    func apply(_ op: Mutation, scope: Scope) throws {
+    func apply(_ op: CaregiverMutation, scope: CaregiverScope) throws {
         try authorize(scope)
         if let (owner, original) = receipts[op.operationID] {
-            guard owner == scope, original == op else { throw SyncFailure.invalidChange }
+            guard owner == scope, original == op else { throw CaregiverSyncFailure.invalidChange }
             return
         }
         let current = data[op.recordID]
         guard (current?.revision ?? 0) == op.baseRevision,
-              current == nil || current?.value != nil else { throw SyncFailure.conflict }
-        data[op.recordID] = Version(revision: op.baseRevision + 1, value: op.value)
+              current == nil || current?.value != nil else { throw CaregiverSyncFailure.conflict }
+        data[op.recordID] = CaregiverVersion(revision: op.baseRevision + 1, value: op.value)
         receipts[op.operationID] = (scope, op)
         if network == .loseReply {
             network = .online
-            throw SyncFailure.unavailable
+            throw CaregiverSyncFailure.unavailable
         }
     }
 
-    func snapshot(scope: Scope) throws -> [UUID: Version] {
+    func snapshot(scope: CaregiverScope) throws -> [UUID: CaregiverVersion] {
         try authorize(scope)
         return data
     }
@@ -61,12 +61,12 @@ private actor Server: Transport {
 
 final class ReplicaTests: XCTestCase {
     private let mother = UUID(), father = UUID(), baby = UUID(), record = UUID()
-    private let nap = Observation(kind: .nap, time: Date(timeIntervalSince1970: 1800000000))
-    private let wake = Observation(kind: .morningWake, time: Date(timeIntervalSince1970: 1799990000))
+    private let nap = CaregiverObservation(kind: .nap, time: Date(timeIntervalSince1970: 1800000000))
+    private let wake = CaregiverObservation(kind: .morningWake, time: Date(timeIntervalSince1970: 1799990000))
     private lazy var server = Server(profile: baby, members: [mother, father])
 
-    private func device(_ user: UUID, _ storage: Memory = Memory()) throws -> Replica {
-        try Replica(scope: Scope(account: user, profile: baby), storage: storage)
+    private func device(_ user: UUID, _ storage: Memory = Memory()) throws -> CaregiverReplica {
+        try CaregiverReplica(scope: CaregiverScope(account: user, profile: baby), storage: storage)
     }
 
     func testUnchangedPollSkipsDiskWriteButStillChecksMembership() async throws {
@@ -80,37 +80,37 @@ final class ReplicaTests: XCTestCase {
         do {
             try await replica.sync(using: server)
             XCTFail("Revoked user could refresh")
-        } catch SyncFailure.forbidden {}
+        } catch CaregiverSyncFailure.forbidden {}
     }
 
     func testDiskReopenAndNewDeviceBeforeAndAfterUpload() async throws {
-        struct SyntheticFile: Checkpoint {
+        struct SyntheticFile: CaregiverCheckpoint {
             let url: URL
             func read() throws -> Data? {
                 guard FileManager.default.fileExists(atPath: url.path) else { return nil }
                 return try Data(contentsOf: url)
             }
             func replace(with data: Data, expecting previous: Data?) throws {
-                guard try read() == previous else { throw SyncFailure.conflict }
+                guard try read() == previous else { throw CaregiverSyncFailure.conflict }
                 try data.write(to: url, options: .atomic)
             }
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
-        let scope = Scope(account: mother, profile: baby)
+        let scope = CaregiverScope(account: mother, profile: baby)
         do {
-            var old = try Replica(scope: scope, storage: SyntheticFile(url: url))
+            var old = try CaregiverReplica(scope: scope, storage: SyntheticFile(url: url))
             try old.write(nap, id: record)
         }
         var replacement = try device(mother)
         try await replacement.sync(using: server)
         XCTAssertTrue(replacement.records.isEmpty)
-        var reopened = try Replica(scope: scope, storage: SyntheticFile(url: url))
+        var reopened = try CaregiverReplica(scope: scope, storage: SyntheticFile(url: url))
         XCTAssertEqual(reopened.pendingCount, 1)
         try await reopened.sync(using: server)
         try await replacement.sync(using: server)
         XCTAssertEqual(replacement.records, [record: nap])
-        XCTAssertEqual(try Replica(scope: scope, storage: SyntheticFile(url: url)).pendingCount, 0)
+        XCTAssertEqual(try CaregiverReplica(scope: scope, storage: SyntheticFile(url: url)).pendingCount, 0)
     }
 
     func testOfflineRestartAndLostAcknowledgement() async throws {
@@ -121,7 +121,7 @@ final class ReplicaTests: XCTestCase {
         for mode in [Server.Network.offline, .loseReply] {
             await server.set(mode)
             do { try await a.sync(using: server); XCTFail("Expected interruption") }
-            catch SyncFailure.unavailable {}
+            catch CaregiverSyncFailure.unavailable {}
             a = try device(mother, disk)
             XCTAssertEqual(a.pendingCount, 2)
             XCTAssertEqual(a.records.count, 2)
@@ -139,7 +139,7 @@ final class ReplicaTests: XCTestCase {
         try a.write(nap, id: record)
         try b.write(wake, id: UUID())
         let shared = server
-        @Sendable func upload(_ replica: Replica) async throws -> Replica {
+        @Sendable func upload(_ replica: CaregiverReplica) async throws -> CaregiverReplica {
             var copy = replica
             try await copy.sync(using: shared)
             return copy
@@ -164,8 +164,8 @@ final class ReplicaTests: XCTestCase {
         try a.write(nap, id: record)
         try await a.sync(using: server)
         try await b.sync(using: server)
-        let early = Observation(kind: .nap, time: nap.time.addingTimeInterval(-60))
-        let late = Observation(kind: .nap, time: nap.time.addingTimeInterval(60))
+        let early = CaregiverObservation(kind: .nap, time: nap.time.addingTimeInterval(-60))
+        let late = CaregiverObservation(kind: .nap, time: nap.time.addingTimeInterval(60))
         try a.write(early, id: record)
         try b.write(late, id: record)
         try b.write(wake, id: UUID())
@@ -210,7 +210,7 @@ final class ReplicaTests: XCTestCase {
         XCTAssertThrowsError(try device(father, disk))
         await server.revoke(mother)
         do { try await a.sync(using: server); XCTFail("Expected denial") }
-        catch SyncFailure.forbidden {}
+        catch CaregiverSyncFailure.forbidden {}
         XCTAssertEqual(a.pendingCount, 1)
         var b = try device(father)
         try await b.sync(using: server)
@@ -237,25 +237,25 @@ actor CaregiverHTTPStub {
     }
 }
 
-private final class TestStore: Checkpoint {
+private final class TestStore: CaregiverCheckpoint {
     var data: Data?
     func read() throws -> Data? { data }
     func replace(with data: Data, expecting previous: Data?) throws {
-        guard self.data == previous else { throw SyncFailure.conflict }
+        guard self.data == previous else { throw CaregiverSyncFailure.conflict }
         self.data = data
     }
 }
 
 final class SupabaseTransportTests: XCTestCase {
-    private let scope = Scope(account: UUID(), profile: UUID())
+    private let scope = CaregiverScope(account: UUID(), profile: UUID())
     private let id = UUID()
-    private let nap = Observation(kind: .nap, time: Date(timeIntervalSinceReferenceDate: 810000000),
+    private let nap = CaregiverObservation(kind: .nap, time: Date(timeIntervalSinceReferenceDate: 810000000),
                                   duration: 75, isOngoing: false)
     private var login: (Int, String) {
         (200, #"{"access_token":"synthetic","user":{"id":"\#(scope.account)"}}"#)
     }
-    private func connect(_ stub: CaregiverHTTPStub) async throws -> SupabaseTransport {
-        try await SupabaseTransport.signIn(project: "abcdefghijklmnopqrst",
+    private func connect(_ stub: CaregiverHTTPStub) async throws -> CaregiverSupabaseTransport {
+        try await CaregiverSupabaseTransport.signIn(project: "abcdefghijklmnopqrst",
             publishableKey: "sb_publishable_test", email: "anne@example.com",
             password: "fixture", send: { try await stub.send($0) })
     }
@@ -268,13 +268,13 @@ final class SupabaseTransportTests: XCTestCase {
         let profiles = try await client.profiles()
         XCTAssertEqual(profiles.first?.id, scope.profile)
         XCTAssertEqual(profiles.first?.isOwner, true)
-        var replica = try Replica(scope: scope, storage: TestStore())
+        var replica = try CaregiverReplica(scope: scope, storage: TestStore())
         try replica.write(nap, id: id)
         try await replica.sync(using: client)
         XCTAssertEqual(replica.records[id], nap)
         try replica.write(nil, id: id)
         try await replica.sync(using: client)
-        XCTAssertEqual(replica.serverVersions[id], Version(revision: 2, value: nil))
+        XCTAssertEqual(replica.serverVersions[id], CaregiverVersion(revision: 2, value: nil))
         XCTAssertEqual(replica.pendingCount, 0)
         try await client.signOut()
         let calls = await stub.requests
@@ -298,7 +298,7 @@ final class SupabaseTransportTests: XCTestCase {
     func testOnlyRevisionConflictKeepsLocalProposalAlongsideServer() async throws {
         let client = try await connect(CaregiverHTTPStub([login, (409, #"{"code":"PT409"}"#),
             (200, #"{"\#(id)":{"revision":1,"value":{"kind":"nap","time":810000000,"duration":90,"isOngoing":false}}}"#)]))
-        var replica = try Replica(scope: scope, storage: TestStore())
+        var replica = try CaregiverReplica(scope: scope, storage: TestStore())
         try replica.write(nap, id: id)
         try await replica.sync(using: client)
         XCTAssertEqual(replica.conflicts, [id])
@@ -310,9 +310,9 @@ final class SupabaseTransportTests: XCTestCase {
     func testWrongAccountNeverContactsServer() async throws {
         let stub = CaregiverHTTPStub([login])
         let client = try await connect(stub)
-        var replica = try Replica(scope: Scope(account: UUID(), profile: scope.profile), storage: TestStore())
+        var replica = try CaregiverReplica(scope: CaregiverScope(account: UUID(), profile: scope.profile), storage: TestStore())
         try replica.write(nap, id: id)
-        do { try await replica.sync(using: client); XCTFail() } catch SyncFailure.wrongScope {}
+        do { try await replica.sync(using: client); XCTFail() } catch CaregiverSyncFailure.wrongScope {}
         let calls = await stub.requests
         XCTAssertEqual(calls.count, 1)
     }
@@ -322,12 +322,12 @@ final class SupabaseTransportTests: XCTestCase {
                          (200, "2"), (200, "1"), (200, #"{"\#(id)":{"revision":2}}"#)])
         let client = try await connect(stub)
         let store = TestStore()
-        var replica = try Replica(scope: scope, storage: store)
+        var replica = try CaregiverReplica(scope: scope, storage: store)
         try replica.write(nap, id: id)
         let before = store.data
-        for expected in [SyncFailure.forbidden, .unavailable, .unavailable, .unavailable, .unavailable] {
+        for expected in [CaregiverSyncFailure.forbidden, .unavailable, .unavailable, .unavailable, .unavailable] {
             do { try await replica.sync(using: client); XCTFail() }
-            catch { XCTAssertEqual(error as? SyncFailure, expected) }
+            catch { XCTAssertEqual(error as? CaregiverSyncFailure, expected) }
             XCTAssertEqual(store.data, before)
             XCTAssertEqual(replica.pendingCount, 1)
         }
@@ -341,10 +341,10 @@ final class SupabaseTransportTests: XCTestCase {
     func testRejectsUnsafeConfiguration() async throws {
         for (project, key) in [("evil.com/path", "sb_publishable_test"), ("abcdefghijklmnopqrst", "sb_secret_test")] {
             do {
-                _ = try await SupabaseTransport.signIn(project: project, publishableKey: key,
+                _ = try await CaregiverSupabaseTransport.signIn(project: project, publishableKey: key,
                     email: "baba@example.com", password: "fixture") { _ in XCTFail(); return (Data(), 500) }
                 XCTFail()
-            } catch SyncFailure.invalidChange {}
+            } catch CaregiverSyncFailure.invalidChange {}
         }
     }
 }
@@ -362,10 +362,25 @@ private final class MemorySession: SessionStore, @unchecked Sendable {
 }
 
 private actor Gate {
+    private let started: XCTestExpectation
     private var waiter: CheckedContinuation<Void, Never>?
-    func pause() async { await withCheckedContinuation { waiter = $0 } }
-    var waiting: Bool { waiter != nil }
-    func resume() { waiter?.resume(); waiter = nil }
+    private var released = false
+
+    init(started: XCTestExpectation) { self.started = started }
+
+    func pause() async {
+        guard !released else { return }
+        await withCheckedContinuation {
+            waiter = $0
+            started.fulfill()
+        }
+    }
+
+    func resume() {
+        released = true
+        waiter?.resume()
+        waiter = nil
+    }
 }
 
 final class SupabaseSessionTests: XCTestCase {
@@ -374,8 +389,8 @@ final class SupabaseSessionTests: XCTestCase {
     private func token(_ label: String, _ expiry: Int, user: UUID? = nil) -> (Int, String) {
         (200, #"{"user":{"id":"\#(user ?? id)"},"access_token":"a-\#(label)","refresh_token":"r-\#(label)","expires_at":\#(expiry)}"#)
     }
-    private func manager(_ stub: CaregiverHTTPStub, at seconds: TimeInterval = 100, gate: Gate? = nil) throws -> SupabaseSession {
-        try SupabaseSession(project: "abcdefghijklmnopqrst", key: "sb_publishable_test", store: store,
+    private func manager(_ stub: CaregiverHTTPStub, at seconds: TimeInterval = 100, gate: Gate? = nil) throws -> CaregiverSupabaseSession {
+        try CaregiverSupabaseSession(project: "abcdefghijklmnopqrst", key: "sb_publishable_test", store: store,
             now: { Date(timeIntervalSince1970: seconds) }) { request in
                 let reply = try await stub.send(request)
                 if request.url?.query == "grant_type=refresh_token" { await gate?.pause() }
@@ -410,7 +425,7 @@ final class SupabaseSessionTests: XCTestCase {
         let stub = CaregiverHTTPStub([token("old", 800), (401, ""), token("new", 900), (401, "")])
         let session = try manager(stub)
         try await session.signIn(email: "anne@example.com", password: "fixture")
-        do { _ = try await session.profiles(); XCTFail() } catch SupabaseTransport.SessionError.unauthorized {}
+        do { _ = try await session.profiles(); XCTFail() } catch CaregiverSupabaseTransport.SessionError.unauthorized {}
         let calls = await stub.requests
         XCTAssertEqual(calls.count, 4)
         XCTAssertEqual(calls.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a-new")
@@ -422,12 +437,12 @@ final class SupabaseSessionTests: XCTestCase {
         let session = try manager(stub)
         try await session.signIn(email: "anne@example.com", password: "fixture")
         let before = try store.read()
-        for expected in [SyncFailure.unavailable, .unavailable, .wrongScope] {
+        for expected in [CaregiverSyncFailure.unavailable, .unavailable, .wrongScope] {
             do { _ = try await session.profiles(); XCTFail() }
-            catch { XCTAssertEqual(error as? SyncFailure, expected) }
+            catch { XCTAssertEqual(error as? CaregiverSyncFailure, expected) }
             XCTAssertEqual(try store.read(), before)
         }
-        do { _ = try await session.profiles(); XCTFail() } catch SessionFailure.signedOut {}
+        do { _ = try await session.profiles(); XCTFail() } catch CaregiverSessionFailure.signedOut {}
         XCTAssertNil(try store.read())
     }
 
@@ -436,31 +451,37 @@ final class SupabaseSessionTests: XCTestCase {
         let session = try manager(stub)
         try await session.signIn(email: "anne@example.com", password: "fixture")
         do { try await session.signIn(email: "baba@example.com", password: "fixture"); XCTFail() }
-        catch SessionFailure.alreadySignedIn {}
-        do { _ = try await session.snapshot(scope: Scope(account: UUID(), profile: UUID())); XCTFail() }
-        catch SyncFailure.wrongScope {}
+        catch CaregiverSessionFailure.alreadySignedIn {}
+        do { _ = try await session.snapshot(scope: CaregiverScope(account: UUID(), profile: UUID())); XCTFail() }
+        catch CaregiverSyncFailure.wrongScope {}
         let requests = await stub.requests
         XCTAssertEqual(requests.count, 1)
-        do { _ = try await session.profiles(); XCTFail() } catch SyncFailure.unavailable {}
+        do { _ = try await session.profiles(); XCTFail() } catch CaregiverSyncFailure.unavailable {}
         XCTAssertNotNil(try store.read())
-        do { try await session.signOut(); XCTFail() } catch SessionFailure.remoteLogout {}
+        do { try await session.signOut(); XCTFail() } catch CaregiverSessionFailure.remoteLogout {}
         XCTAssertNil(try store.read())
     }
 
     func testLogoutDuringRefreshDiscardsLateReply() async throws {
-        let gate = Gate()
+        let started = expectation(description: "Refresh reply is held until sign-out")
+        let gate = Gate(started: started)
         let stub = CaregiverHTTPStub([token("old", 120), token("late", 500), (204, "")])
         let session = try manager(stub, gate: gate)
         try await session.signIn(email: "anne@example.com", password: "fixture")
         let task = Task { try await session.profiles() }
-        for _ in 0..<200 {
-            if await gate.waiting { break }
-            try await Task.sleep(nanoseconds: 1_000_000)
+        guard await XCTWaiter.fulfillment(of: [started], timeout: 1) == .completed else {
+            task.cancel()
+            await gate.resume()
+            return XCTFail("Refresh did not start")
         }
-        guard await gate.waiting else { task.cancel(); return XCTFail("Refresh did not start") }
-        try await session.signOut()
+        do {
+            try await session.signOut()
+        } catch {
+            await gate.resume()
+            throw error
+        }
         await gate.resume()
-        do { _ = try await task.value; XCTFail() } catch SessionFailure.signedOut {}
+        do { _ = try await task.value; XCTFail() } catch CaregiverSessionFailure.signedOut {}
         XCTAssertNil(try store.read())
     }
 
@@ -468,10 +489,10 @@ final class SupabaseSessionTests: XCTestCase {
         let stub = CaregiverHTTPStub([(400, #"{"code":"invalid_credentials"}"#)])
         let session = try manager(stub)
         do { try await session.signIn(email: "anne@example.com", password: "fixture"); XCTFail() }
-        catch SyncFailure.forbidden {}
+        catch CaregiverSyncFailure.forbidden {}
         XCTAssertNil(try store.read())
         try store.save(Data([0]))
-        do { _ = try await session.profiles(); XCTFail() } catch SessionFailure.storage {}
+        do { _ = try await session.profiles(); XCTFail() } catch CaregiverSessionFailure.storage {}
         XCTAssertEqual(try store.read(), Data([0]))
         let calls = await stub.requests
         XCTAssertEqual(calls.count, 1)
@@ -512,52 +533,52 @@ final class CaregiverTests: XCTestCase {
     func testRevocationAndReinvitePurgeOnlyObsoleteQueue() throws {
         let files = Files(), keys = Keys()
         let vault = SecureDataStore(files: files, keys: keys)
-        let original = Scope(account: UUID(), profile: UUID(), membership: UUID())
-        let other = Scope(account: original.account, profile: UUID())
-        let fresh = Scope(account: original.account, profile: original.profile, membership: UUID())
+        let original = CaregiverScope(account: UUID(), profile: UUID(), membership: UUID())
+        let other = CaregiverScope(account: original.account, profile: UUID())
+        let fresh = CaregiverScope(account: original.account, profile: original.profile, membership: UUID())
         let generation = vault.generation
-        func checkpoint(_ scope: Scope) -> FamilyCheckpoint {
+        func checkpoint(_ scope: CaregiverScope) -> FamilyCheckpoint {
             FamilyCheckpoint(vault: vault, scope: scope, generation: generation)
         }
         try FamilyCheckpoint.reconcile(vault, allowed: [original, other], selected: original, generation: generation)
         for scope in [original, other] {
-            var replica = try Replica(scope: scope, storage: checkpoint(scope))
-            try replica.write(Observation(kind: .nap, time: Date(timeIntervalSince1970: 1800000000),
+            var replica = try CaregiverReplica(scope: scope, storage: checkpoint(scope))
+            try replica.write(CaregiverObservation(kind: .nap, time: Date(timeIntervalSince1970: 1800000000),
                                           duration: 0, isOngoing: true), id: UUID())
         }
         XCTAssertNil(try XCTUnwrap(files.data).range(of: Data(original.account.uuidString.utf8)))
         try FamilyCheckpoint.reconcile(vault, allowed: [fresh, other], selected: fresh, generation: generation)
         XCTAssertNil(vault.object(forKey: FamilyCheckpoint.key(original)))
         XCTAssertThrowsError(try checkpoint(original).read())
-        XCTAssertEqual(try Replica(scope: fresh, storage: checkpoint(fresh)).pendingCount, 0)
-        XCTAssertEqual(try Replica(scope: other, storage: checkpoint(other)).pendingCount, 1)
+        XCTAssertEqual(try CaregiverReplica(scope: fresh, storage: checkpoint(fresh)).pendingCount, 0)
+        XCTAssertEqual(try CaregiverReplica(scope: other, storage: checkpoint(other)).pendingCount, 1)
         vault.lock()
         XCTAssertThrowsError(try checkpoint(other).read())
     }
 
     func testMembershipOnReadAndWriteAndNoRepeatedOrLateAlerts() async throws {
-        let scope = Scope(account: UUID(), profile: UUID(), membership: UUID())
+        let scope = CaregiverScope(account: UUID(), profile: UUID(), membership: UUID())
         let record = UUID()
         let now = Date(timeIntervalSinceReferenceDate: 800000000)
-        let nap = Observation(kind: .nap, time: now, duration: 0, isOngoing: true)
+        let nap = CaregiverObservation(kind: .nap, time: now, duration: 0, isOngoing: true)
         let login = #"{"access_token":"synthetic","user":{"id":"\#(scope.account)"}}"#
         let started = #"{"\#(record)":{"revision":1,"caregiver":"started","value":{"kind":"nap","time":800000000,"duration":0,"isOngoing":true}}}"#
         let ended = #"{"\#(record)":{"revision":2,"caregiver":null,"value":{"kind":"nap","time":800000000,"duration":1,"isOngoing":false,"endDate":800000060}}}"#
         let stub = CaregiverHTTPStub([(200, login), (200, "{}"), (200, started), (200, "2"), (200, ended)])
-        let client = try await SupabaseTransport.signIn(project: "abcdefghijklmnopqrst", publishableKey: "sb_publishable_test",
+        let client = try await CaregiverSupabaseTransport.signIn(project: "abcdefghijklmnopqrst", publishableKey: "sb_publishable_test",
             email: "fixture@example.com", password: "fixture", send: { try await stub.send($0) })
         let disk = Memory()
-        var device = try Replica(scope: scope, storage: disk)
+        var device = try CaregiverReplica(scope: scope, storage: disk)
         XCTAssertFalse(device.hasBaseline)
         try await device.sync(using: client)
-        XCTAssertTrue(try Replica(scope: scope, storage: disk).hasBaseline)
+        XCTAssertTrue(try CaregiverReplica(scope: scope, storage: disk).hasBaseline)
         try await device.sync(using: client)
         XCTAssertEqual(device.records[record], nap)
         XCTAssertEqual(device.caregiverEvent(since: [:], now: now), "started")
         XCTAssertNil(device.caregiverEvent(since: [:], now: now.addingTimeInterval(300)))
         let old = device.serverVersions
         XCTAssertNil(device.caregiverEvent(since: old, now: now))
-        try device.write(Observation(kind: .nap, time: now, duration: 1, endDate: now.addingTimeInterval(60),
+        try device.write(CaregiverObservation(kind: .nap, time: now, duration: 1, endDate: now.addingTimeInterval(60),
                                      isOngoing: false), id: record)
         try await device.sync(using: client)
         XCTAssertNil(device.caregiverEvent(since: old, now: now.addingTimeInterval(60)))
@@ -609,7 +630,7 @@ extension SupabaseSessionTests {
         let registration = CaregiverRegistration(p_installation: device, p_token: String(repeating: "ab", count: 32),
             p_profile: profile, p_membership: member, p_zone: "Europe/Istanbul", p_start: 1320, p_end: 420)
         do { try await session.registerPush(registration, account: UUID()); XCTFail() }
-        catch SyncFailure.wrongScope {}
+        catch CaregiverSyncFailure.wrongScope {}
         try await session.registerPush(registration, account: id)
         let ready = try await session.pushReady()
         XCTAssertTrue(ready)

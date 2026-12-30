@@ -9,9 +9,6 @@ on:
       simulator:
         required: true
         type: string
-      shard:
-        default: ''
-        type: string
       checkout_sha:
         default: ''
         type: string
@@ -22,20 +19,84 @@ on:
 permissions:
   contents: read
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+  TIER: ${{ inputs.tier }}
+  SIMULATOR_CLASS: ${{ inputs.simulator }}
+  SIMULATOR_MODEL: ${{ inputs.simulator == 'compact' && 'iPhone SE (3rd generation)' || 'iPhone 16 Pro' }}
+
 jobs:
+  build:
+    if: inputs.tier == 'full'
+    runs-on: ${{ inputs.simulator == 'compact' && 'macos-15-intel' || 'macos-15' }}
+    concurrency:
+      group: sleepcoach-macos-${{ inputs.simulator }}-build
+      queue: max
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Record build environment
+        run: |
+          mkdir -p "$RUNNER_TEMP/CIArtifacts"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/CIArtifacts/revision.txt"
+          xcodebuild -version | tee "$RUNNER_TEMP/CIArtifacts/toolchain.log"
+      - uses: ./.github/actions/ios-packages
+      # Only the test jobs need a concrete device. Build for the matching runner architecture.
+      - name: Build shared test products
+        timeout-minutes: 16
+        run: |
+          exec python3 .github/scripts/ios-validation.py run --phase prebuild \
+            --timeout-seconds 900 --grace-seconds 20 -- \
+            xcodebuild build-for-testing -quiet -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
+            -configuration Debug -sdk iphonesimulator \
+            -parallel-testing-enabled NO \
+            -destination "generic/platform=iOS Simulator" ARCHS="$(uname -m)" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
+            -enableCodeCoverage YES \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+      - name: Package signed test products
+        run: bash .github/scripts/ios-products.sh pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-products-${{ inputs.simulator }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/TestProducts/
+          compression-level: 1
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-${{ inputs.simulator }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/CIArtifacts
+          if-no-files-found: error
+          retention-days: 30
+
   test:
+    needs: build
+    if: ${{ !cancelled() && (inputs.tier != 'full' || needs.build.result == 'success') }}
+    name: test (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.tier == 'full' && '["review", "navigation", "plan", "remaining"]' || '["all"]') }}
     runs-on: ${{ inputs.simulator == 'compact' && 'macos-15-intel' || 'macos-15' }}
     # Share each device and shard queue across PRs, main, releases and UI checkpoints.
     concurrency:
-      group: sleepcoach-macos-${{ inputs.simulator }}-${{ inputs.shard || 'remaining' }}
+      group: sleepcoach-macos-${{ inputs.simulator }}-${{ inputs.tier == 'full' && matrix.shard || 'remaining' }}
       queue: max
-    # Compact full also reserves 16 minutes for a cold build and 16 for AX recovery.
+    # Leave room for simulator recovery, shutdown, log capture and result export.
     timeout-minutes: ${{ inputs.tier == 'full' && (inputs.simulator == 'compact' && 177 || 100) || 45 }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-      TIER: ${{ inputs.tier }}
-      SIMULATOR_CLASS: ${{ inputs.simulator }}
-      SHARD: ${{ inputs.shard }}
+      SHARD: ${{ matrix.shard }}
       SUITES: ${{ inputs.suites }}
     defaults:
       run:
@@ -56,8 +117,7 @@ jobs:
           python3 - <<'PY'
           import json, os
           runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-18-5'
-          models = {'standard': 'iPhone 16 Pro', 'compact': 'iPhone SE (3rd generation)'}
-          model = models[os.environ['SIMULATOR_CLASS']]
+          model = os.environ['SIMULATOR_MODEL']
           with open(os.environ['RUNNER_TEMP'] + '/CIArtifacts/devices.json') as f:
               devices = json.load(f)['devices'].get(runtime, [])
           matches = [d for d in devices if d.get('isAvailable') and d['name'] == model]
@@ -65,8 +125,26 @@ jobs:
               raise SystemExit(f'Required unique {model} on {runtime}; found {len(matches)}')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('udid=' + matches[0]['udid'] + '\n')
+              f.write('state=' + matches[0]['state'] + '\n')
           print(model, runtime, matches[0]['udid'])
           PY
+      - name: Start simulator during product or package setup
+        if: steps.simulator.outputs.state == 'Shutdown'
+        timeout-minutes: 5
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl boot "$SIMULATOR_UDID"
+      - uses: ./.github/actions/ios-packages
+        if: inputs.tier != 'full'
+      # The same run ID survives a failed-job rerun. No cross-run product cache.
+      - uses: actions/download-artifact@v5
+        if: inputs.tier == 'full'
+        with:
+          name: ios-products-${{ inputs.simulator }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/TestProducts
+      - name: Verify and restore signed test products
+        if: inputs.tier == 'full'
+        run: bash .github/scripts/ios-products.sh restore
       - name: Boot selected simulator
         timeout-minutes: 5
         env:
@@ -76,44 +154,6 @@ jobs:
           # bootstatus boots a shutdown destination and waits until it is usable.
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b \
             2>&1 | tee "$RUNNER_TEMP/CIArtifacts/simulator-boot.log"
-      - name: Cache pinned Swift packages
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/SourcePackages
-          key: spm-${{ runner.os }}-${{ runner.arch }}-xcode-16.4-16F6-${{ hashFiles('BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - name: Resolve pinned packages
-        run: |
-          set -o pipefail
-          test -s BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          started=$SECONDS
-          xcodebuild -resolvePackageDependencies \
-            -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -onlyUsePackageVersionsFromResolvedFile \
-            2>&1 | tee "$RUNNER_TEMP/CIArtifacts/packages.log"
-          echo "Package resolution: $((SECONDS-started)) seconds" | tee -a "$GITHUB_STEP_SUMMARY"
-          git diff --exit-code -- BabySleepTracker.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-      - name: Build compact test products
-        if: inputs.tier == 'full' && inputs.simulator == 'compact'
-        timeout-minutes: 16
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          # The Intel cold build previously consumed almost the entire launch check.
-          exec python3 .github/scripts/ios-validation.py run --phase prebuild \
-            --timeout-seconds 900 --grace-seconds 20 -- \
-            xcodebuild build-for-testing -quiet -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
-            -configuration Debug -sdk iphonesimulator \
-            -parallel-testing-enabled NO \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
-            -enableCodeCoverage YES \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
       - name: Verify application startup
         id: startup
         if: inputs.tier != 'fast'
@@ -123,25 +163,11 @@ jobs:
         run: |
           # Detect a shared launch failure before repeating it throughout the UI suite.
           # The full/focused selection below still has to pass after this preflight.
-          coverage=NO
-          if [[ "$TIER" == full ]]; then coverage=YES; fi
-          action=test
-          if [[ "$TIER" == full && "$SIMULATOR_CLASS" == compact ]]; then action=test-without-building; fi
+          source .github/scripts/ios-test-command.sh
           exec python3 .github/scripts/ios-validation.py run --phase startup \
-            --timeout-seconds 600 --grace-seconds 20 -- \
-            xcodebuild "$action" -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
-            -configuration Debug -sdk iphonesimulator \
-            -parallel-testing-enabled NO \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
-            -enableCodeCoverage "$coverage" \
+            --timeout-seconds 600 --grace-seconds 20 -- "${test_command[@]}" \
             -resultBundlePath "$RUNNER_TEMP/startup/TestResults.xcresult" \
-            -only-testing:BabySleepTrackerUITests/PrivacyUITests/testLaunchShowsHome \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+            -only-testing:BabySleepTrackerUITests/PrivacyUITests/testLaunchShowsHome
       - name: Export startup evidence
         timeout-minutes: 5
         if: always() && steps.startup.outcome != 'skipped'
@@ -154,9 +180,8 @@ jobs:
           # Leave a minute for process shutdown, log flushing, and status reporting.
           BUILD_TEST_SECONDS: ${{ inputs.tier == 'full' && (inputs.simulator == 'compact' && 7200 || 4500) || 2040 }}
         run: |
-          action=test
+          source .github/scripts/ios-test-command.sh
           selection=()
-          coverage=NO
           case "$TIER" in
             fast) selection=(-only-testing:BabySleepTrackerTests) ;;
             focused)
@@ -164,8 +189,6 @@ jobs:
               while IFS= read -r item; do selection+=("$item"); done < "$RUNNER_TEMP/ui-selection.txt"
               ;;
             full)
-              coverage=YES
-              if [[ "$SIMULATOR_CLASS" == compact ]]; then action=test-without-building; fi
               if [[ -n "$SHARD" ]]; then
                 python3 .github/scripts/full-shards.py "$SHARD" > "$RUNNER_TEMP/ui-selection.txt"
                 while IFS= read -r item; do selection+=("$item"); done < "$RUNNER_TEMP/ui-selection.txt"
@@ -175,19 +198,8 @@ jobs:
           esac
           # Make the supervisor the step entry process so it receives Actions cancellation signals.
           exec python3 .github/scripts/ios-validation.py run --timeout-seconds "$BUILD_TEST_SECONDS" \
-            --grace-seconds 20 -- xcodebuild "$action" -project BabySleepTracker.xcodeproj -scheme BabySleepTracker \
-            -configuration Debug -sdk iphonesimulator \
-            -parallel-testing-enabled NO \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
-            -enableCodeCoverage "$coverage" \
-            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
-            "${selection[@]}" \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+            --grace-seconds 20 -- "${test_command[@]}" \
+            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" "${selection[@]}"
       - name: Export results and screenshots
         timeout-minutes: 5
         if: always() && steps.validation.outcome != 'skipped'
@@ -209,7 +221,7 @@ jobs:
         id: artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ios-${{ inputs.tier }}-${{ inputs.simulator }}-${{ inputs.shard || 'all' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ios-${{ inputs.tier }}-${{ inputs.simulator }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/CIArtifacts
           if-no-files-found: error
           retention-days: 30

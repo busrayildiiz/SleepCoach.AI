@@ -389,10 +389,7 @@ struct WakeTimeEditorView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button(saveTitle) {
-                        if correctionDraft?.context.requiresPairedConfirmation == true && pairedConfirmation == nil {
-                            proposedCorrectionTime = correctionSelection
-                            confirmPairedCorrection = true
-                        } else if draft?.needsTimeConfirmation == true && !requiresExplicitCancellation {
+                        if draft?.needsTimeConfirmation == true && !requiresExplicitCancellation {
                             confirmSuggestedTime = true
                         } else {
                             save()
@@ -455,8 +452,12 @@ struct WakeTimeEditorView: View {
             let outcome = onCorrectionSave(correctionDraft, correctionSelection, pairedConfirmation)
             if outcome.succeeded {
                 dismiss()
+            } else if outcome == .requiresConfirmation {
+                pairedConfirmation = nil
+                proposedCorrectionTime = correctionSelection
+                confirmPairedCorrection = true
             } else {
-                if case .requiresConfirmation = outcome { pairedConfirmation = nil }
+                if correctionDraft.pendingTime == nil { pairedConfirmation = nil }
                 saveFailureMessage = outcome.message
                 saveFailed = true
             }

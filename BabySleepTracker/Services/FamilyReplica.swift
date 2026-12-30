@@ -1,7 +1,8 @@
 #if DEBUG
 import Foundation
 
-public struct Scope: Codable, Equatable, Sendable {
+// Keep these Debug types distinct from OfflineSync, which owns the separate test vault.
+public struct CaregiverScope: Codable, Equatable, Sendable {
     public let account: UUID
     public let profile: UUID
 
@@ -13,7 +14,7 @@ public struct Scope: Codable, Equatable, Sendable {
     }
 }
 
-public struct Observation: Codable, Equatable, Sendable {
+public struct CaregiverObservation: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case nap, nightSleep, awakeBreak, morningWake }
     public let kind: Kind
     public let time: Date
@@ -39,62 +40,62 @@ public struct Observation: Codable, Equatable, Sendable {
     }
 }
 
-public struct Mutation: Codable, Equatable, Sendable {
+public struct CaregiverMutation: Codable, Equatable, Sendable {
     public let operationID: UUID
     public let recordID: UUID
     public let baseRevision: Int
-    public let value: Observation? // nil is a deletion
+    public let value: CaregiverObservation? // nil is a deletion
 }
 
-public struct Version: Codable, Equatable, Sendable {
+public struct CaregiverVersion: Codable, Equatable, Sendable {
     public let revision: Int
-    public let value: Observation?
+    public let value: CaregiverObservation?
 
     public let caregiver: String?
-    public init(revision: Int, value: Observation?, caregiver: String? = nil) {
+    public init(revision: Int, value: CaregiverObservation?, caregiver: String? = nil) {
         self.caregiver = caregiver
         self.revision = revision
         self.value = value
     }
 }
 
-public enum SyncFailure: Error, Equatable {
+public enum CaregiverSyncFailure: Error, Equatable {
     case wrongScope, invalidChange, conflict, unavailable, forbidden
 }
 
 /// Implementations must authenticate the session, check membership on each call,
 /// and deduplicate operation IDs before checking the expected revision.
-public protocol Transport: Sendable {
-    func apply(_ mutation: Mutation, scope: Scope) async throws
+public protocol CaregiverTransport: Sendable {
+    func apply(_ mutation: CaregiverMutation, scope: CaregiverScope) async throws
     /// Return the full profile, including tombstones. Each accepted operation
     /// advances its record revision by one and record IDs are never reused.
-    func snapshot(scope: Scope) async throws -> [UUID: Version]
+    func snapshot(scope: CaregiverScope) async throws -> [UUID: CaregiverVersion]
 }
 
 /// Store one atomic checkpoint per account/profile. Production requires an encrypted store.
-public protocol Checkpoint {
+public protocol CaregiverCheckpoint {
     func read() throws -> Data?
     func replace(with data: Data, expecting previous: Data?) throws
 }
 
-public struct Replica {
+public struct CaregiverReplica {
     private struct State: Codable {
-        let scope: Scope
-        var remote: [UUID: Version] = [:]
-        var pending: [Mutation] = []
+        let scope: CaregiverScope
+        var remote: [UUID: CaregiverVersion] = [:]
+        var pending: [CaregiverMutation] = []
         var conflicts: Set<UUID> = []
         var initialized: Bool?
     }
     private var persisted: Data?
     private var state: State
-    private let storage: any Checkpoint
+    private let storage: any CaregiverCheckpoint
 
-    public init(scope: Scope, storage: any Checkpoint) throws {
+    public init(scope: CaregiverScope, storage: any CaregiverCheckpoint) throws {
         self.storage = storage
         persisted = try storage.read()
         if let bytes = persisted {
             state = try JSONDecoder().decode(State.self, from: bytes)
-            guard scope == state.scope else { throw SyncFailure.wrongScope }
+            guard scope == state.scope else { throw CaregiverSyncFailure.wrongScope }
         } else {
             state = State(scope: scope)
         }
@@ -103,10 +104,10 @@ public struct Replica {
     var hasBaseline: Bool { state.initialized == true }
     public var pendingCount: Int { state.pending.count }
     public var conflicts: Set<UUID> { state.conflicts }
-    public var serverVersions: [UUID: Version] { state.remote }
+    public var serverVersions: [UUID: CaregiverVersion] { state.remote }
 
     // Pending edits overlay the server view, including unresolved conflicts.
-    public var records: [UUID: Observation] {
+    public var records: [UUID: CaregiverObservation] {
         var result = state.remote.compactMapValues(\.value)
         for op in state.pending { result[op.recordID] = op.value }
         return result
@@ -119,33 +120,33 @@ public struct Replica {
         state = next
     }
 
-    public mutating func write(_ value: Observation?, id: UUID) throws {
+    public mutating func write(_ value: CaregiverObservation?, id: UUID) throws {
         try enqueue([(id, value)])
     }
 
     /// Preserve dependency order and encode the entire batch only once.
-    public mutating func enqueue(_ changes: [(UUID, Observation?)]) throws {
+    public mutating func enqueue(_ changes: [(UUID, CaregiverObservation?)]) throws {
         guard !changes.isEmpty else { return }
         var next = state
-        var latest: [UUID: Mutation] = [:]
+        var latest: [UUID: CaregiverMutation] = [:]
         for op in state.pending { latest[op.recordID] = op }
         for (id, value) in changes {
-            guard !state.conflicts.contains(id) else { throw SyncFailure.conflict }
+            guard !state.conflicts.contains(id) else { throw CaregiverSyncFailure.conflict }
             let revision: Int
             if let previous = latest[id] {
                 guard previous.value != nil, previous.baseRevision < Int.max else {
-                    throw SyncFailure.invalidChange
+                    throw CaregiverSyncFailure.invalidChange
                 }
                 revision = previous.baseRevision + 1
             } else if let version = state.remote[id] {
-                guard version.value != nil else { throw SyncFailure.invalidChange }
+                guard version.value != nil else { throw CaregiverSyncFailure.invalidChange }
                 revision = version.revision
             } else {
-                guard value != nil else { throw SyncFailure.invalidChange }
+                guard value != nil else { throw CaregiverSyncFailure.invalidChange }
                 revision = 0
             }
-            guard revision < Int.max - 1 else { throw SyncFailure.invalidChange }
-            let op = Mutation(operationID: UUID(), recordID: id, baseRevision: revision, value: value)
+            guard revision < Int.max - 1 else { throw CaregiverSyncFailure.invalidChange }
+            let op = CaregiverMutation(operationID: UUID(), recordID: id, baseRevision: revision, value: value)
             next.pending.append(op)
             latest[id] = op
         }
@@ -153,13 +154,13 @@ public struct Replica {
     }
 
     private func validateCheckpoint() throws {
-        guard try storage.read() == persisted else { throw SyncFailure.conflict }
+        guard try storage.read() == persisted else { throw CaregiverSyncFailure.conflict }
         try Task.checkCancellation()
     }
 
-    public mutating func sync(using transport: any Transport) async throws {
+    public mutating func sync(using transport: any CaregiverTransport) async throws {
         var next = state
-        var remaining: [Mutation] = []
+        var remaining: [CaregiverMutation] = []
         for op in state.pending {
             if next.conflicts.contains(op.recordID) {
                 remaining.append(op)
@@ -167,11 +168,11 @@ public struct Replica {
             }
             try validateCheckpoint()
             do {
-                guard op.baseRevision < Int.max else { throw SyncFailure.invalidChange }
+                guard op.baseRevision < Int.max else { throw CaregiverSyncFailure.invalidChange }
                 try await transport.apply(op, scope: state.scope)
                 // Keep the minimum expected version until the full read confirms it.
-                next.remote[op.recordID] = Version(revision: op.baseRevision + 1, value: op.value)
-            } catch SyncFailure.conflict {
+                next.remote[op.recordID] = CaregiverVersion(revision: op.baseRevision + 1, value: op.value)
+            } catch CaregiverSyncFailure.conflict {
                 next.conflicts.insert(op.recordID)
                 remaining.append(op)
             }
@@ -183,14 +184,14 @@ public struct Replica {
         // Never replace a good encrypted checkpoint with a partial or stale read.
         guard snapshot.values.allSatisfy({ $0.revision > 0 && $0.revision < Int.max }),
               next.conflicts.allSatisfy({ snapshot[$0] != nil }) else {
-            throw SyncFailure.unavailable
+            throw CaregiverSyncFailure.unavailable
         }
         for (id, expected) in next.remote {
             guard let received = snapshot[id],
                   received.revision >= expected.revision,
                   received.revision != expected.revision || received.value == expected.value,
                   expected.value != nil || received.value == nil else {
-                throw SyncFailure.unavailable
+                throw CaregiverSyncFailure.unavailable
             }
         }
         // Foreground polling should not rewrite an unchanged encrypted checkpoint.
@@ -208,14 +209,14 @@ public struct Replica {
 
     public mutating func resolve(_ id: UUID, keeping choice: Choice) throws {
         guard state.conflicts.contains(id), let server = state.remote[id] else {
-            throw SyncFailure.invalidChange
+            throw CaregiverSyncFailure.invalidChange
         }
         var next = state
         next.pending.removeAll { $0.recordID == id }
         next.conflicts.remove(id)
         if choice == .local {
-            guard server.value != nil else { throw SyncFailure.invalidChange }
-            next.pending.append(Mutation(operationID: UUID(), recordID: id,
+            guard server.value != nil else { throw CaregiverSyncFailure.invalidChange }
+            next.pending.append(CaregiverMutation(operationID: UUID(), recordID: id,
                                          baseRevision: server.revision, value: records[id]))
         }
         try commit(next)
@@ -227,39 +228,39 @@ public struct Replica {
 #if DEBUG
 // Checkpoints and their index live inside the existing encrypted vault. Scope includes the
 // membership generation, so a fresh invitation never authorizes an old offline operation.
-struct FamilyCheckpoint: Checkpoint {
+struct FamilyCheckpoint: CaregiverCheckpoint {
     let vault: SecureDataStore
-    let scope: Scope
+    let scope: CaregiverScope
     let generation: UUID
     static let index = "familyDevScopes_v1"
     static let selection = "familyDevSelection_v1"
 
-    static func key(_ scope: Scope) -> String {
+    static func key(_ scope: CaregiverScope) -> String {
         "familyDev_v1.\(scope.account).\(scope.profile).\(scope.membership?.uuidString ?? "owner")"
     }
 
     func read() throws -> Data? {
         guard vault.isAvailable, vault.generation == generation,
-              try Self.scopes(vault).contains(scope) else { throw SyncFailure.unavailable }
+              try Self.scopes(vault).contains(scope) else { throw CaregiverSyncFailure.unavailable }
         return vault.data(forKey: Self.key(scope))
     }
 
     func replace(with data: Data, expecting previous: Data?) throws {
-        guard try read() == previous else { throw SyncFailure.conflict }
+        guard try read() == previous else { throw CaregiverSyncFailure.conflict }
         try vault.write([Self.key(scope): data], ifGeneration: generation)
     }
 
-    static func scopes(_ vault: SecureDataStore) throws -> [Scope] {
-        guard vault.isAvailable else { throw SyncFailure.unavailable }
+    static func scopes(_ vault: SecureDataStore) throws -> [CaregiverScope] {
+        guard vault.isAvailable else { throw CaregiverSyncFailure.unavailable }
         guard let data = vault.data(forKey: index) else { return [] }
-        return try JSONDecoder().decode([Scope].self, from: data)
+        return try JSONDecoder().decode([CaregiverScope].self, from: data)
     }
 
-    static func reconcile(_ vault: SecureDataStore, allowed: [Scope], selected: Scope?, generation: UUID) throws {
+    static func reconcile(_ vault: SecureDataStore, allowed: [CaregiverScope], selected: CaregiverScope?, generation: UUID) throws {
         let old = try scopes(vault)
         let next = selected.flatMap { allowed.contains($0) ? $0 : nil }
         let selectedData = try next.map { try JSONEncoder().encode($0) }
-        let priorSelection = try vault.data(forKey: selection).map { try JSONDecoder().decode(Scope.self, from: $0) }
+        let priorSelection = try vault.data(forKey: selection).map { try JSONDecoder().decode(CaregiverScope.self, from: $0) }
         if old == allowed && priorSelection == next { return }
         var remove = Set(old.filter { !allowed.contains($0) }.map(key))
         var updates = [index: try JSONEncoder().encode(allowed)]
@@ -268,8 +269,8 @@ struct FamilyCheckpoint: Checkpoint {
     }
 }
 
-extension Replica {
-    func caregiverEvent(since old: [UUID: Version], now: Date) -> String? {
+extension CaregiverReplica {
+    func caregiverEvent(since old: [UUID: CaregiverVersion], now: Date) -> String? {
         // A first download or replay must not notify. Coalesce a burst into one recent change.
         serverVersions.compactMap { id, version -> (Date, String)? in
             guard version.revision > (old[id]?.revision ?? 0), !conflicts.contains(id),

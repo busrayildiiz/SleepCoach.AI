@@ -1,10 +1,13 @@
 """Partition the complete scheme on each simulator, including future tests."""
 import sys
 
-# Balanced using iOS CI runs 51630236881 and 51827284517. Keep whole suites together except
-# TodayPlan, which alone accounted for nearly half the UI run time.
+# Timings from #66 (52173151540 and 52163714589). The remaining group also
+# runs the app-hosted unit tests, so spread the recording work across groups.
 GROUPS = {
-    'review': ['DaytimeCoverageReviewUITests', 'PrivacyUITests'],
+    'review': [
+        'DaytimeCoverageReviewUITests', 'PrivacyUITests',
+        'RecordingNavigationTests/testAddAwakeBreakFromRecordDoesNotOpenEditorAndRefreshesNetSleep',
+    ],
     'navigation': [
         'TodaySleepHeroUITests', 'HomeDashboardCardUITests',
         'TodayPlanUITests/testHistoricalWakeEditorGatesSaveAndReturnsToSavedDayAtAccessibilitySize',
@@ -12,6 +15,7 @@ GROUPS = {
         'TodayPlanUITests/testRecordedWakeAndNightCoachKeepTheirOwnContextWithoutAnEstimate',
     ],
     'plan': [
+        'RecordingNavigationTests/testAddNapStillSleepingSavesAnActiveNapAndOffersFinish',
         'TodayPlanUITests/testHistoricalEmptyDayActionsRemainReachableAtAccessibilitySize',
         'TodayPlanUITests/testNapArcSurvivesAddingDeletingAndReaddingNightInBothAppearances',
         'TodayPlanUITests/testStandaloneMorningWakeEditPrefillsCancelsAndSavesRecordedAndVerifiedWake',
@@ -24,7 +28,7 @@ GROUPS = {
 
 
 def filters(shard):
-    # The complement includes unit tests, recording, remaining plan cases and
+    # The complement includes unit tests, remaining recording and plan cases and
     # anything added to the scheme without an explicit assignment.
     if shard == 'remaining':
         return ['-skip-testing:BabySleepTrackerUITests/' + case

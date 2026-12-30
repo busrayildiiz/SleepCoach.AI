@@ -5,15 +5,15 @@ import SwiftUI
 final class FamilySharing: ObservableObject {
     static let shared = FamilySharing()
     // Public client configuration is restricted to the development target.
-    let session = try? SupabaseSession(project: "hdhjnkyqazwspuxodaku",
+    let session = try? CaregiverSupabaseSession(project: "hdhjnkyqazwspuxodaku",
                                               publishableKey: "sb_publishable_ei7t8-yzsUJ3pCqnGPp74Q_t6_hryhW")
     private let vault = SecureDataStore.shared
     @Published private(set) var account: UUID?
-    @Published private(set) var profiles: [Scope] = []
-    @Published private(set) var selected: Scope?
-    @Published private(set) var replica: Replica?
-    @Published private(set) var invitations: [SupabaseTransport.Invitation] = []
-    @Published private(set) var members: [SupabaseTransport.Member] = []
+    @Published private(set) var profiles: [CaregiverScope] = []
+    @Published private(set) var selected: CaregiverScope?
+    @Published private(set) var replica: CaregiverReplica?
+    @Published private(set) var invitations: [CaregiverSupabaseTransport.Invitation] = []
+    @Published private(set) var members: [CaregiverSupabaseTransport.Member] = []
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     private var operation: Task<Void, Never>?
@@ -23,7 +23,7 @@ final class FamilySharing: ObservableObject {
     enum Action {
         case refresh, login(String, String), register(String, String), logout, create, select(UUID)
         case invite(UUID), accept(UUID), remove(UUID)
-        case start(Observation.Kind), finish(UUID), resolve(UUID, Replica.Choice)
+        case start(CaregiverObservation.Kind), finish(UUID), resolve(UUID, CaregiverReplica.Choice)
     }
 
     func close() {
@@ -74,11 +74,11 @@ final class FamilySharing: ObservableObject {
                 try await perform(action, session, generation)
             } catch {
                 guard current == epoch, generation == vault.generation else { return }
-                if case SessionFailure.signedOut = error {
+                if case CaregiverSessionFailure.signedOut = error {
                     SmartReminders.shared.clearFamilyAlerts()
                     close()
                     status = "Sign in again to continue."
-                } else if case SyncFailure.forbidden = error {
+                } else if case CaregiverSyncFailure.forbidden = error {
                     members = []
                     status = "Access denied. Check your account and profile permissions."
                 } else {
@@ -90,10 +90,10 @@ final class FamilySharing: ObservableObject {
         }
     }
 
-    private func perform(_ action: Action, _ session: SupabaseSession, _ generation: UUID) async throws {
+    private func perform(_ action: Action, _ session: CaregiverSupabaseSession, _ generation: UUID) async throws {
         func check() throws {
             try Task.checkCancellation()
-            guard vault.generation == generation, vault.isAvailable else { throw SyncFailure.unavailable }
+            guard vault.generation == generation, vault.isAvailable else { throw CaregiverSyncFailure.unavailable }
         }
         try check()
         var target = selected?.profile
@@ -110,7 +110,7 @@ final class FamilySharing: ObservableObject {
             try FamilyCheckpoint.reconcile(vault, allowed: [], selected: nil, generation: generation)
             await CaregiverPush.shared.finishRemoval()
             do { try await session.signOut() }
-            catch SessionFailure.remoteLogout { close(); status = "Signed out locally. Server logout couldn’t be confirmed."; return }
+            catch CaregiverSessionFailure.remoteLogout { close(); status = "Signed out locally. Server logout couldn’t be confirmed."; return }
             close()
             return
         default: break
@@ -119,7 +119,7 @@ final class FamilySharing: ObservableObject {
         try check()
         account = id
         if selected == nil, let data = vault.data(forKey: FamilyCheckpoint.selection) {
-            let scope = try JSONDecoder().decode(Scope.self, from: data)
+            let scope = try JSONDecoder().decode(CaregiverScope.self, from: data)
             if scope.account == id {
                 profiles = try FamilyCheckpoint.scopes(vault).filter { $0.account == id }
                 if profiles.contains(scope) { try load(scope, generation); target = scope.profile }
@@ -139,13 +139,13 @@ final class FamilySharing: ObservableObject {
         case .start(let kind):
             guard var local = replica, !local.records.values.contains(where: { $0.isOngoing == true }) else { return }
             let now = Date()
-            try local.write(Observation(kind: kind, time: now, duration: 0, createdAt: now, isOngoing: true), id: UUID())
+            try local.write(CaregiverObservation(kind: kind, time: now, duration: 0, createdAt: now, isOngoing: true), id: UUID())
             replica = local
         case .finish(let key):
             guard var local = replica, let record = local.records[key], record.isOngoing == true else { return }
             let now = Date()
             guard now > record.time else { return }
-            try local.write(Observation(kind: record.kind, time: record.time,
+            try local.write(CaregiverObservation(kind: record.kind, time: record.time,
                                         duration: Int(now.timeIntervalSince(record.time) / 60),
                                         endDate: now, createdAt: record.createdAt, isOngoing: false), id: key)
             replica = local
@@ -158,9 +158,9 @@ final class FamilySharing: ObservableObject {
 
         let available = try await session.profiles()
         try check()
-        let authorized = try available.map { profile -> Scope in
-            guard profile.isOwner == (profile.membership == nil) else { throw SyncFailure.wrongScope }
-            return Scope(account: id, profile: profile.id, membership: profile.membership)
+        let authorized = try available.map { profile -> CaregiverScope in
+            guard profile.isOwner == (profile.membership == nil) else { throw CaregiverSyncFailure.wrongScope }
+            return CaregiverScope(account: id, profile: profile.id, membership: profile.membership)
         }.sorted { $0.profile.uuidString < $1.profile.uuidString }
         let next = authorized.first { $0.profile == target }
         let revoked = selected.map { !authorized.contains($0) } ?? false
@@ -178,12 +178,12 @@ final class FamilySharing: ObservableObject {
             let initialized = local.hasBaseline
             let old = local.serverVersions
             do { try await local.sync(using: session) }
-            catch SyncFailure.forbidden {
+            catch CaregiverSyncFailure.forbidden {
                 try check()
                 replica = nil
                 members = []
                 SmartReminders.shared.clearFamilyAlerts()
-                throw SyncFailure.forbidden
+                throw CaregiverSyncFailure.forbidden
             }
             try check()
             replica = local
@@ -205,9 +205,9 @@ final class FamilySharing: ObservableObject {
         }
     }
 
-    private func load(_ scope: Scope, _ generation: UUID) throws {
+    private func load(_ scope: CaregiverScope, _ generation: UUID) throws {
         let storage = FamilyCheckpoint(vault: vault, scope: scope, generation: generation)
-        replica = try Replica(scope: scope, storage: storage)
+        replica = try CaregiverReplica(scope: scope, storage: storage)
         selected = scope
     }
 }
