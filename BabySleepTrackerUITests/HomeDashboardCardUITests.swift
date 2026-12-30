@@ -31,17 +31,24 @@ final class HomeDashboardCardUITests: XCTestCase {
     private func revealWakePickerHour(_ hour: XCUIElement, in picker: XCUIElement, app: XCUIApplication) {
         let scroll = app.scrollViews["home.wake.scroll"]
         let navigation = app.navigationBars["Morning wake"]
+        let cancel = navigation.buttons["home.wake.cancel"]
+        let save = app.buttons["home.wake.save"]
+        XCTAssertTrue(cancel.hittableOrWait())
+        XCTAssertTrue(save.existsOrWait(timeout: 5))
+        XCTAssertTrue(hour.existsOrWait(timeout: 5))
         var previousY: CGFloat?
         var stalledMoves = 0
         for move in 0...4 {
-            guard scroll.exists && navigation.buttons["home.wake.cancel"].isHittable else { break }
+            guard scroll.exists && cancel.isHittable && save.exists else { break }
             let window = app.windows.firstMatch
             let bounds = window.frame
             let body = bounds.intersection(scroll.frame)
             let top = max(body.minY, navigation.frame.maxY)
-            guard !body.isEmpty && body.maxY > top else { break }
+            // The fixed footer begins 12 points above the Save button.
+            let bottom = min(body.maxY, save.frame.minY - 12)
+            guard !body.isEmpty && bottom > top else { break }
             let viewport = CGRect(x: body.minX, y: top, width: body.width,
-                                  height: body.maxY - top).insetBy(dx: 2, dy: 2)
+                                  height: bottom - top).insetBy(dx: 2, dy: 2)
             let frame = hour.exists ? hour.frame : .null
             let pickerFrame = picker.exists ? picker.frame : .null
             guard !frame.isNull && !frame.isEmpty &&
@@ -64,7 +71,7 @@ final class HomeDashboardCardUITests: XCTestCase {
                 dy: viewport.minY + viewport.height * (moveDown ? 0.12 : 0.88) - bounds.minY))
             let end = start.withOffset(CGVector(dx: 0, dy: moveDown ? step : -step))
             // Move the sheet content along its margin, not the picker wheels.
-            start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0)
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         screenshot("wake-picker-unreachable", app: app)
         XCTFail("Wake hour is not reachable below the editor navigation bar: \(hour)\n\(app.debugDescription)")
@@ -132,15 +139,28 @@ final class HomeDashboardCardUITests: XCTestCase {
     }
     func testFailedSaveKeepsEditorAndWakeCard() {
         let app = launch(failure: true)
-        tapVisibleRecordingCard(app.buttons["home.wake.open"], app: app)
-        app.buttons["home.wake.save"].tap()
-        app.buttons["Confirm and Save"].tap()
-        XCTAssertTrue(app.alerts["Could not save wake time"].existsOrWait(timeout: 5))
-        app.alerts.buttons["OK"].tap()
-        XCTAssertTrue(app.navigationBars["Morning wake"].exists)
-        app.buttons["home.wake.cancel"].tap()
-        disappears(app.navigationBars["Morning wake"])
-        XCTAssertTrue(app.buttons["home.wake.open"].exists)
+        let open = app.buttons["home.wake.open"]
+        tapVisibleRecordingCard(open, app: app)
+        let editor = app.navigationBars["Morning wake"]
+        XCTAssertTrue(editor.existsOrWait(timeout: 5))
+        let save = app.buttons["home.wake.save"]
+        XCTAssertTrue(save.hittableOrWait())
+        save.tap()
+        let confirm = app.buttons["Confirm and Save"]
+        XCTAssertTrue(confirm.hittableOrWait())
+        confirm.tap()
+        let alert = app.alerts["Could not save wake time"]
+        XCTAssertTrue(alert.existsOrWait(timeout: 5))
+        let ok = alert.buttons["OK"]
+        XCTAssertTrue(ok.hittableOrWait())
+        ok.tap()
+        disappears(alert)
+        XCTAssertTrue(editor.existsOrWait(timeout: 5))
+        let cancel = editor.buttons["home.wake.cancel"]
+        XCTAssertTrue(cancel.hittableOrWait())
+        cancel.tap()
+        disappears(editor)
+        XCTAssertTrue(open.hittableOrWait())
         XCTAssertFalse(app.staticTexts["home.update.status"].exists)
     }
     func testConfirmedNapPreservesAddBreakNavigation() {

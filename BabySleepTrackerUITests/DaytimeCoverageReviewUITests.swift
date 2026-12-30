@@ -217,6 +217,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         reveal(zero, in: app, screen: .review)
         captureReview("zero-nap-answer")
         app.buttons["daytimeReview.later"].tap()
+        waitForDetail(after: app.navigationBars["Daytime review"], app: app)
 
         openReviewLink(app, historical: false)
         expectStatus("Awaiting review", app: app)
@@ -279,7 +280,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         confirmTimes.tap()
         XCTAssertTrue(saveNap.isEnabled)
         saveNap.tap()
-        XCTAssertTrue(app.navigationBars["Daytime review"].existsOrWait(timeout: 5))
+        waitForReview(after: app.navigationBars["Add Nap"], app: app)
         expectStatus("Needs review again", app: app)
         captureReview("invalidated")
         XCTAssertEqual(app.staticTexts["daytimeReview.day"].label, day)
@@ -323,8 +324,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertTrue(time.existsOrWait(timeout: 5))
         time.pickerWheels.element(boundBy: 1).adjust(toPickerWheelValue: "50")
         app.buttons["recording.time.done"].tap()
+        XCTAssertTrue(time.waitForNonExistence(timeout: 5))
         let saveNap = app.buttons["recording.save"]
-        XCTAssertTrue(saveNap.existsOrWait(timeout: 5))
+        XCTAssertTrue(saveNap.hittableOrWait())
         XCTAssertTrue(saveNap.isEnabled)
         saveNap.tap()
         waitForReview(after: editor, app: app)
@@ -538,6 +540,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             XCTAssertTrue(time.existsOrWait(timeout: 5))
             time.pickerWheels.element(boundBy: 1).adjust(toPickerWheelValue: minute)
             app.buttons["recording.time.done"].tap()
+            XCTAssertTrue(time.waitForNonExistence(timeout: 5))
         }
         let saveNap = app.buttons["recording.save"]
         reveal(saveNap, in: app)
@@ -572,7 +575,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         captureReview("confirmed-mixed-verification")
 
         app.buttons["daytimeReview.later"].tap()
-        XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
+        waitForDetail(after: app.navigationBars["Daytime review"], app: app)
         reveal(second, in: app, screen: .dayDetail)
         let unchangedID = second.identifier
         second.press(forDuration: 0.6)

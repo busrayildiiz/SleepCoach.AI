@@ -281,6 +281,20 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertFalse(app.buttons["home.plan.endSleep"].exists)
     }
 
+    private func waitForActiveNight(_ summary: XCUIElement, endSleep: XCUIElement,
+                                    record: XCUIElement? = nil, timeout: TimeInterval) -> Bool {
+        // The status and available actions can refresh in separate accessibility snapshots.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
+        while ContinuousClock.now < deadline {
+            if summary.exists, summary.label.contains("Sleeping now · Night sleep"),
+               endSleep.exists, record?.exists != true {
+                return true
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
+        return false
+    }
+
     func testBedtimeOngoingSaveAndForegroundPreserveConfirmedState() {
         let app = launch("bedtimeRoutine", live: true, large: true)
         let home = app.scrollViews["home.scroll"]
@@ -288,9 +302,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         let status = home.staticTexts["home.plan.status"]
         let endSleep = home.buttons["home.plan.endSleep"]
         func assertActiveNight(_ phase: String, file: StaticString = #filePath, line: UInt = #line) {
-            let active = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "exists == true AND label CONTAINS %@", "Sleeping now · Night sleep"), object: status)
-            guard XCTWaiter.wait(for: [active], timeout: 10) == .completed else {
+            guard waitForActiveNight(status, endSleep: endSleep, record: record, timeout: 10) else {
                 capture("bedtime-active-night-failure", app: app)
                 XCTFail("Expected an ongoing night \(phase).\n\(app.debugDescription)", file: file, line: line)
                 return
@@ -385,15 +397,7 @@ extension TodaySleepHeroUITests {
         reveal(end, app: app); end.tap()
         let editor = app.navigationBars["Edit Night Sleep"]
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
-        let ongoing = app.switches["recording.ongoing"]
-        reveal(ongoing, app: app)
-        XCTAssertEqual(ongoing.value as? String, "0")
-        XCTAssertTrue(ongoing.isEnabled)
-        XCTAssertTrue(ongoing.isHittable)
-        ongoing.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -20, dy: 0)).tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ongoing)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+        enableOngoingNight(in: app, title: "Edit Night Sleep")
         let save = app.buttons["recording.save"]
         reveal(save, app: app); XCTAssertTrue(save.isEnabled); save.tap()
 
@@ -416,16 +420,15 @@ extension TodaySleepHeroUITests {
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: editor)
         guard XCTWaiter.wait(for: [closed], timeout: 5) == .completed,
               app.wait(for: .runningForeground, timeout: 5),
-              home.existsOrWait(timeout: 10), summary.existsOrWait(timeout: 5) else {
+              home.existsOrWait(timeout: 10) else {
             fail("The Home summary did not become accessible after closing the night editor.")
             return
         }
-        let label = summary.label
-        actualLabel = label
-        guard label.contains("Sleeping now · Night sleep"), home.buttons["home.plan.endSleep"].exists else {
+        guard waitForActiveNight(summary, endSleep: home.buttons["home.plan.endSleep"], timeout: 5) else {
             fail("Expected an ongoing night and the End Sleep action on Home.")
             return
         }
+        actualLabel = summary.label
         capture("night-still-sleeping-no-wake-large", app: app)
 
         // The active night’s owning day still has no recorded morning wake in this fixture.
@@ -618,10 +621,7 @@ extension TodaySleepHeroUITests {
         let overviewDay = app.staticTexts["home.overview.date"]
         XCTAssertTrue(overviewDay.label.contains(wakeDay.formatted(.dateTime.day().month(.wide))))
 
-        tapHomeButton("home.plan.date", app: app)
-        let previous = app.buttons["home.date.yesterday"]
-        XCTAssertTrue(previous.existsOrWait(timeout: 5))
-        previous.tap()
+        selectYesterdayOnHome(in: app)
         tapHomeButton("home.overview.details", app: app)
         XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
         let selectedDay = app.staticTexts["history.day.date"]
@@ -760,12 +760,7 @@ extension TodaySleepHeroUITests {
         reveal(review, app: app)
         review.tap()
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
-        let ongoing = app.switches["recording.ongoing"]
-        reveal(ongoing, app: app)
-        ongoing.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -20, dy: 0)).tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ongoing)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+        enableOngoingNight(in: app, title: "Edit Night Sleep")
         let save = app.buttons["recording.save"]
         reveal(save, app: app)
         XCTAssertTrue(save.isEnabled)
@@ -773,8 +768,7 @@ extension TodaySleepHeroUITests {
         dismissed(editor)
 
         let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "Sleeping now · Night sleep"), object: summary)], timeout: 5), .completed)
+        XCTAssertTrue(waitForActiveNight(summary, endSleep: app.buttons["home.plan.endSleep"], timeout: 5))
         XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "Unavailable")
         XCTAssertEqual(app.buttons["home.plan.endSleep"].label, "End Sleep")
         XCTAssertFalse(app.buttons["home.wake.open"].exists)

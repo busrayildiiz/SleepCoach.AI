@@ -479,6 +479,8 @@ Substitute an available destination when using another simulator/runtime. Native
 
 Regression coverage includes accounting across midnight, awake intervals, unresolved sessions, morning-wake synchronization, evidence invalidation, historical corrections, storage failures, privacy permissions, and important recording/review interactions.
 
+Recording UI tests wait for controls to accept taps after tab changes and sheet dismissals. They also check that History stays in the weekly view when you return from Home.
+
 ### Preparing a pull request
 
 Before opening a PR, including a draft, compare each branch with its intended base and add the branch’s contribution to the relevant sections of this README. Preserve existing content and explain any changes to usage, setup, or limitations. For internal changes, describe their impact on development or testing. Recheck the additions if the branch or its base changes before merging.

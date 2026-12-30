@@ -37,6 +37,16 @@ extension XCUIElement {
         exists || waitForExistence(timeout: timeout)
     }
 
+    /// Tab changes and sheet dismissals can expose the destination before it accepts taps.
+    @MainActor
+    func hittableOrWait(timeout: TimeInterval = 5) -> Bool {
+        if exists && isHittable { return true }
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: self
+        )
+        return XCTWaiter.wait(for: [ready], timeout: timeout) == .completed
+    }
+
     /// UIKit can publish an element before it has a usable activation point.
     /// Only query hittability after two matching layout snapshots.
     @MainActor
@@ -76,6 +86,23 @@ struct TestScrollViewport {
         Self(app: app, scroll: app.scrollViews["home.scroll"])
     }
 
+    static func history(_ app: XCUIApplication) -> Self {
+        Self(app: app, scroll: app.scrollViews["history.root"])
+    }
+
+    func selectHistoryDate(_ selected: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        guard selected.existsOrWait(timeout: 5),
+              let viewport = reveal(selected, file: file, line: line),
+              selected.waitForStableHitTarget(in: scroll, clippedTo: viewport) else {
+            XCTFail("History date did not become reachable.\n\(app.debugDescription)", file: file, line: line)
+            return
+        }
+        if selected.isSelected { return }
+        selected.tap()
+        XCTAssertTrue(selected.isSelected || selected.wait(for: \.isSelected, toEqual: true, timeout: 5),
+                      "History did not select the requested day.\n\(app.debugDescription)", file: file, line: line)
+    }
+
     static func dayDetail(_ app: XCUIApplication) -> Self {
         Self(app: app, scroll: app.scrollViews["history.day.scroll"], navigation: app.navigationBars["Day detail"])
     }
@@ -102,6 +129,7 @@ struct TestScrollViewport {
         var previousY: CGFloat?
         var stalledMoves = 0
         var retriedDetails = false
+        var waitedForTransition = false
         let maximumMoves = 18
 
         var move = 0
@@ -132,6 +160,13 @@ struct TestScrollViewport {
                     visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
                 }
                 if visible && target.isHittable { return (viewport, frame) }
+                // A sheet or tab transition can temporarily block an already visible control.
+                // Allow it to finish before attempting a drag, then read the geometry again.
+                if visible && !waitedForTransition {
+                    waitedForTransition = true
+                    _ = target.hittableOrWait(timeout: 2)
+                    continue
+                }
 
                 if let previousY, abs(previousY - frame.midY) < 2 { stalledMoves += 1 }
                 else { stalledMoves = 0 }
@@ -193,6 +228,29 @@ struct TestScrollViewport {
         button.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: visible.midX - frame.minX, dy: visible.midY - frame.minY)).tap()
     }
+}
+
+@MainActor
+func enableOngoingNight(in app: XCUIApplication, title: String,
+                        file: StaticString = #filePath, line: UInt = #line) {
+    let row = app.switches["recording.ongoing"]
+    let save = app.buttons["recording.save"]
+    let form = TestScrollViewport.recording(app, title: title)
+    guard save.existsOrWait(timeout: 5), !save.frame.isEmpty,
+          let viewport = form.reveal(row, file: file, line: line) else {
+        XCTFail("Cannot locate Still Sleeping above Save.", file: file, line: line)
+        return
+    }
+    let control = row.switches.firstMatch
+    guard control.waitForStableHitTarget(in: row, clippedTo: viewport), viewport.contains(control.frame),
+          row.isHittable, row.isEnabled, control.isEnabled, row.value as? String == "0" else {
+        XCTFail("Expected a reachable, off Still Sleeping switch.\n\(app.debugDescription)", file: file, line: line)
+        return
+    }
+    control.tap()
+    let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: row)
+    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed,
+                   "Still Sleeping did not turn on.", file: file, line: line)
 }
 
 /// SwiftUI exposes both a labelled row and a smaller native switch.
