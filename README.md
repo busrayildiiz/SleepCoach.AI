@@ -479,7 +479,7 @@ Substitute an available destination when using another simulator/runtime. Native
 
 Regression coverage includes accounting across midnight, awake intervals, unresolved sessions, morning-wake synchronization, evidence invalidation, historical corrections, storage failures, privacy permissions, and important recording/review interactions.
 
-Recording UI tests wait for controls to accept taps after tab changes and sheet dismissals. They also check that History stays in the weekly view when you return from Home.
+Recording UI tests wait for controls to accept taps after tab changes and sheet dismissals. They also check that History stays in the weekly view when you return from Home. When reviewing yesterday’s naps, the tests wait for the Home date button to settle and verify the selected date before opening Day detail.
 
 ### Preparing a pull request
 

@@ -468,7 +468,7 @@ final class TodayPlanUITests: XCTestCase {
     private func assertNapArcWithoutBedtime(in app: XCUIApplication, dateLabel: String) throws {
         let napID = "home.plan.event.record:\(parentID)"
         XCTAssertTrue(event("record:\(parentID)", app: app).existsOrWait(timeout: 5))
-        reveal(app.buttons["home.plan.date"], app: app)
+        revealHomeDate(in: app)
         let arc = try planElements(in: app)
         XCTAssertEqual(arc.first { $0.identifier == "home.plan.date" && $0.elementType == .button }?.label, dateLabel)
         XCTAssertEqual(arc.first { $0.identifier == "home.plan.status" && $0.elementType == .staticText }?.label, "Awake now")
@@ -530,7 +530,7 @@ final class TodayPlanUITests: XCTestCase {
         waitForDismissal(editor)
         dismissSavedPlanUpdate(in: app)
 
-        reveal(app.buttons["home.plan.date"], app: app)
+        revealHomeDate(in: app)
         let prefix = "home.plan.event.record:"
         let plan = try planElements(in: app)
         let saved = try XCTUnwrap(plan.first {
@@ -1367,16 +1367,37 @@ final class TodayPlanUITests: XCTestCase {
     }
 }
 
-/// Wait for the live Home controls before scrolling, and for the new plan after dismissal.
+/// The date is also the scroll anchor when checking the plan after a recording edit.
+@MainActor
+@discardableResult
+private func revealHomeDate(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement? {
+    let home = TestScrollViewport.home(app)
+    let dates = home.scroll.buttons.matching(identifier: "home.plan.date")
+    let date = dates.firstMatch
+    guard app.wait(for: .runningForeground, timeout: 5),
+          date.existsOrWait(timeout: 10), dates.count == 1,
+          home.reveal(date, waitForStableHit: true, file: file, line: line) != nil else {
+        XCTContext.runActivity(named: "Home date unavailable") { activity in
+            activity.add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
+            let addSleep = app.buttons["recording.addSleep"]
+            let cover = app.descendants(matching: .any)["privacy.windowCover"].firstMatch
+            let state = date.exists
+                ? "frame=\(date.frame), enabled=\(date.isEnabled), hittable=\(date.isHittable)"
+                : "missing"
+            XCTFail("""
+                Home date unavailable: \(state), matches=\(dates.count), app=\(app.state),
+                privacy cover=\(cover.exists), Add Sleep hittable=\(addSleep.exists && addSleep.isHittable).
+                \(app.debugDescription)
+                """, file: file, line: line)
+        }
+        return nil
+    }
+    return date
+}
+
 @MainActor
 private func choosePastDayOnHome(in app: XCUIApplication, select: () -> Void) {
-    let home = TestScrollViewport.home(app)
-    let date = app.buttons["home.plan.date"]
-    guard date.existsOrWait(timeout: 10), let viewport = home.reveal(date),
-          date.waitForStableHitTarget(in: home.scroll, clippedTo: viewport) else {
-        XCTFail("The Home date button did not become reachable.\n\(app.debugDescription)")
-        return
-    }
+    guard let date = revealHomeDate(in: app) else { return }
     date.tap()
     let yesterday = app.buttons["home.date.yesterday"]
     guard yesterday.hittableOrWait() else {

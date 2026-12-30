@@ -448,12 +448,24 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["daytimeReview.select"].existsOrWait(timeout: 5))
     }
 
-    func testHistoricalEntryShowsChronologicalNapsAndReachableActionsAtAccessibilitySize() {
-        let app = launch(scenario: "withNaps", largeType: true)
-        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
-        selectHomeSleepDay(yesterday, in: app)
+    private func openYesterdayWithNaps(in app: XCUIApplication) {
+        let calendar = Calendar.current
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: Date())!
+        selectHomeSleepDay(yesterday, in: app, calendar: calendar)
+        // Back to today alone would also pass if the picker opened the wrong past day.
+        let format = Date.FormatStyle(date: .omitted, time: .omitted, locale: Locale(identifier: "en_US"),
+                                      calendar: calendar, timeZone: calendar.timeZone).day().month(.wide).year()
+        let selected = app.scrollViews["home.scroll"].buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label ENDSWITH %@", "home.plan.date", yesterday.formatted(format)
+        )).firstMatch
+        XCTAssertTrue(selected.existsOrWait(timeout: 5), "Home did not select yesterday's nap records.")
         TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
+    }
+
+    func testHistoricalEntryShowsChronologicalNapsAndReachableActionsAtAccessibilitySize() {
+        let app = launch(scenario: "withNaps", largeType: true)
+        openYesterdayWithNaps(in: app)
         let selectedDay = app.staticTexts["history.day.date"].label
         captureReview("day-detail-historical-accessibility-overview")
         let firstRecord = app.descendants(matching: .any)
@@ -503,10 +515,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
     func testDayDetailEditAndReviewKeepVerificationPerRecord() {
         let app = launch(scenario: "withNaps")
-        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
-        selectHomeSleepDay(yesterday, in: app)
-        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
-        XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
+        openYesterdayWithNaps(in: app)
 
         let day = app.staticTexts["history.day.date"].label
         let detailRecords = app.descendants(matching: .any)

@@ -114,11 +114,13 @@ struct TestScrollViewport {
     }
 
     @discardableResult
-    func reveal(_ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> CGRect? {
-        visibleTarget(target, minimumTapSize: nil, file: file, line: line)?.viewport
+    func reveal(_ target: XCUIElement, waitForStableHit: Bool = false,
+                file: StaticString = #filePath, line: UInt = #line) -> CGRect? {
+        visibleTarget(target, minimumTapSize: nil, waitForStableHit: waitForStableHit,
+                      file: file, line: line)?.viewport
     }
 
-    private func visibleTarget(_ target: XCUIElement, minimumTapSize: CGFloat?,
+    private func visibleTarget(_ target: XCUIElement, minimumTapSize: CGFloat?, waitForStableHit: Bool = false,
                                file: StaticString, line: UInt) -> (viewport: CGRect, frame: CGRect)? {
         guard scroll.existsOrWait(timeout: 5) else {
             XCTFail("Missing scroll view for \(target)\n\(app.debugDescription)", file: file, line: line)
@@ -133,6 +135,7 @@ struct TestScrollViewport {
         let maximumMoves = 18
 
         var move = 0
+        var layoutDeadline: ContinuousClock.Instant?
         var settleDeadline: ContinuousClock.Instant?
         while true {
             guard move == 0 || scroll.exists, navigation?.exists != false else {
@@ -146,10 +149,25 @@ struct TestScrollViewport {
             let bottom = footer.flatMap { $0.exists ? min(body.maxY, $0.frame.minY - 12) : nil } ?? body.maxY
             viewport = CGRect(x: body.minX, y: top, width: body.width, height: max(0, bottom - top))
                 .insetBy(dx: 2, dy: 4)
-            guard !viewport.isEmpty else { break }
-
             let frame = target.exists ? target.frame : .null
+            // There is no reliable scroll direction until both frames are known.
+            if waitForStableHit && (viewport.isEmpty || frame.isEmpty) {
+                let deadline = layoutDeadline ?? ContinuousClock.now.advanced(by: .seconds(5))
+                layoutDeadline = deadline
+                guard ContinuousClock.now < deadline else { return nil }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                continue
+            }
+            guard !viewport.isEmpty else { break }
             let fits = !frame.isEmpty && frame.width <= viewport.width && frame.height <= viewport.height
+            // Dragging down at the top cannot make a visible header hittable.
+            if waitForStableHit && (!fits || viewport.contains(frame)) {
+                guard target.waitForStableHitTarget(in: scroll, clippedTo: viewport),
+                      target.isEnabled else { return nil }
+                let settled = target.frame
+                guard !settled.isEmpty, viewport.contains(settled) else { return nil }
+                return (viewport, settled)
+            }
             if !frame.isEmpty {
                 let visible: Bool
                 if let minimumTapSize {
