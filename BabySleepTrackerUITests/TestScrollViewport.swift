@@ -36,6 +36,28 @@ extension XCUIElement {
     func existsOrWait(timeout: TimeInterval) -> Bool {
         exists || waitForExistence(timeout: timeout)
     }
+
+    /// UIKit can publish an element before it has a usable activation point.
+    /// Only query hittability after two matching layout snapshots.
+    @MainActor
+    func waitForStableHitTarget(in container: XCUIElement, clippedTo bounds: CGRect) -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        var previousContainer = CGRect.null
+        var previousTarget = CGRect.null
+        while ContinuousClock.now < deadline {
+            let parent = container.exists ? container.frame : .null
+            let visible = bounds.intersection(parent)
+            let target = !visible.isEmpty && exists ? frame : .null
+            if !target.isEmpty, visible.contains(CGPoint(x: target.midX, y: target.midY)),
+               parent == previousContainer, target == previousTarget, isHittable {
+                return true
+            }
+            previousContainer = parent
+            previousTarget = target
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
+        return false
+    }
 }
 
 /// Scrolls within the foreground content, with gesture endpoints kept clear
@@ -64,8 +86,9 @@ struct TestScrollViewport {
              footer: app.buttons[saveID ?? "\(prefix).save"])
     }
 
-    func reveal(_ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        _ = visibleTarget(target, minimumTapSize: nil, file: file, line: line)
+    @discardableResult
+    func reveal(_ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> CGRect? {
+        visibleTarget(target, minimumTapSize: nil, file: file, line: line)?.viewport
     }
 
     private func visibleTarget(_ target: XCUIElement, minimumTapSize: CGFloat?,

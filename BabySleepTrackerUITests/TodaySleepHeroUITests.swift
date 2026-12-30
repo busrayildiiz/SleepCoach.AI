@@ -685,11 +685,6 @@ extension TodaySleepHeroUITests {
                             "Expected a minute from 0 through 59 in the wheel value '\(value)'.")
     }
 
-    private func waitUntilHittable(_ element: XCUIElement) -> Bool {
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: element)
-        return XCTWaiter.wait(for: [ready], timeout: 5) == .completed
-    }
-
     private func selectHistoricalDate(_ date: Date, from initialDay: Date, calendar: Calendar, in app: XCUIApplication) {
         let datePicker = app.datePickers["recording.end.date"]
         reveal(datePicker, app: app)
@@ -701,9 +696,10 @@ extension TodaySleepHeroUITests {
         }
         let previousMonthID = "DatePicker.PreviousMonth"
         let popover = app.datePickers.containing(.button, identifier: previousMonthID).firstMatch
+        let window = app.windows.firstMatch.frame
         if !calendar.isDate(date, equalTo: initialDay, toGranularity: .month) {
             let previousMonth = popover.buttons[previousMonthID]
-            guard waitUntilHittable(previousMonth) else {
+            guard previousMonth.waitForStableHitTarget(in: popover, clippedTo: window) else {
                 XCTFail("The opened calendar's previous-month button is unreachable. \(app.debugDescription)")
                 return
             }
@@ -717,7 +713,7 @@ extension TodaySleepHeroUITests {
         formatter.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
         let label = formatter.string(from: date)
         let day = popover.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
-        guard waitUntilHittable(day) else {
+        guard day.waitForStableHitTarget(in: popover, clippedTo: window) else {
             XCTFail("The opened calendar's '\(label)' button is unreachable. \(app.debugDescription)")
             return
         }

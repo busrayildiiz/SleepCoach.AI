@@ -149,8 +149,25 @@ final class HomeDashboardCardUITests: XCTestCase {
         XCTAssertTrue(summary.existsOrWait(timeout: 5))
         XCTAssertTrue(summary.label.contains("Sleeping now"))
         screenshot("confirmed-ongoing", app: app)
-        tapVisibleRecordingCard(app.buttons["home.plan.addBreak"], app: app)
-        XCTAssertTrue(app.navigationBars["Add Awake Break"].existsOrWait(timeout: 5))
+        let addBreak = app.buttons["home.plan.addBreak"]
+        guard let viewport = TestScrollViewport.home(app).reveal(addBreak) else { return }
+        let frame = addBreak.frame
+        XCTAssertTrue(viewport.contains(frame))
+        XCTAssertGreaterThanOrEqual(min(frame.width, frame.height) + TestScrollViewport.coordinateTolerance, 44)
+        XCTAssertTrue(addBreak.isEnabled)
+        addBreak.tap()
+
+        let editor = app.navigationBars["Add Awake Break"]
+        let unavailable = app.alerts["Record unavailable"]
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while ContinuousClock.now < deadline {
+            if unavailable.exists { break }
+            if editor.exists { return }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
+        screenshot("confirmed-nap-add-break-failure", app: app)
+        let reason = unavailable.exists ? "Record unavailable appeared." : "Add Awake Break did not open."
+        XCTFail("\(reason)\n\(app.debugDescription)")
     }
     func testLargeDynamicTypeAndExistingRecordDestination() {
         let app = launch(large: true)
