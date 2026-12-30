@@ -407,7 +407,7 @@ struct HistoryView: View {
 
     private func router(_ sheet: SleepListView.ActiveSheet) -> some View {
         SleepListSheetRouter(sheet: sheet, records: accounting.records, todayWakeTime: nil, defaultWakeTime: now,
-            onRecordUpsert: save, onNightCompletion: { record in
+            onRecordUpsert: save, onNightCompletion: { record, keepingEarlierWake in
                 ObservationStorage.lock.lock()
                 defer { ObservationStorage.lock.unlock() }
                 let time = Date()
@@ -415,7 +415,7 @@ struct HistoryView: View {
                     return .init(state: .overlappingSleep, sleepPersisted: false, wakePersisted: false, evidencePublished: false)
                 }
                 return NightSleepCompletion(submitted: record, now: Date(), calendar: record.recordingCalendar ?? .current,
-                    sleepPersistence: .init(), wakePersistence: .init()).execute()
+                    sleepPersistence: .init(), wakePersistence: .init()).execute(keepingEarlierWake: keepingEarlierWake)
             }, onBackfilledNight: { record, link in
                 BackfilledNightRecording(submitted: record, now: Date(), sleepPersistence: .init(),
                                          wakePersistence: .init()).execute(linkMorningWake: link)

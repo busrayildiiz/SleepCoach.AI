@@ -1011,7 +1011,7 @@ struct SleepWakeTimeWorkflow {
 
 struct NightSleepCompletionResult {
     enum State {
-        case completed, invalidSubmission, staleNight, wakeConflict, wakeCalendarConflict, ambiguousWakes
+        case completed, invalidSubmission, staleNight, earlierWake, wakeConflict, wakeCalendarConflict, ambiguousWakes
         case recoveryPending, recoveryFailure, incomplete, invalidBackfill, existingNight, overlappingSleep
     }
     let state: State
@@ -1022,6 +1022,7 @@ struct NightSleepCompletionResult {
     var succeeded: Bool { state == .completed }
     var message: String {
         switch state {
+        case .earlierWake: return "Morning wake was recorded before this sleep started. Save just the sleep interval and keep the existing morning wake?"
         case .wakeConflict: return "A different morning wake is already recorded for this day. Your existing wake was kept. Review it before finishing this night."
         case .wakeCalendarConflict: return "A wake at this time is already recorded under a different calendar day. Review that wake before finishing this night."
         case .ambiguousWakes: return "More than one morning wake exists for this day. Review those records before finishing this night."
@@ -1179,7 +1180,7 @@ struct NightSleepCompletion {
     let sleepPersistence: SleepRecordPersistence
     let wakePersistence: DailyWakeRecordPersistence
 
-    func execute() -> NightSleepCompletionResult {
+    func execute(keepingEarlierWake: Bool = false) -> NightSleepCompletionResult {
         ObservationStorage.lock.lock()
         defer { ObservationStorage.lock.unlock() }
         let defaults = sleepPersistence.defaults
@@ -1227,6 +1228,29 @@ struct NightSleepCompletion {
         let metadata = ObservationProvenance.load(defaults)
         let workflow = SleepWakeTimeWorkflow(selectedWakeTime: end, now: now, calendar: calendar,
             wakeRecords: [], sleepRecords: [], wakePersistence: wakePersistence, sleepPersistence: sleepPersistence)
+        let day = calendar.startOfDay(for: end)
+        let candidates = wakes.filter { calendar.isDate($0.day, inSameDayAs: day) || $0.wakeTime == end }
+        // A morning observation before this same-day sleep is independent of its end.
+        // Recheck under the write lock on confirmation. Never fall through to a wake write.
+        let earlierWake = candidates.count == 1 && candidates.first.map {
+            $0.day == day && $0.isObserved(on: day, at: now, calendar: calendar) &&
+                $0.wakeTime < current.date && calendar.isDate(current.date, inSameDayAs: end)
+        } == true
+        if keepingEarlierWake {
+            guard earlierWake else { return result(.wakeConflict) }
+            guard defaults.object(forKey: ObservationCompletionPending.key) == nil,
+                  defaults.object(forKey: StandaloneWakePending.key) == nil,
+                  intent.reservation == nil, intent.nightCompletionAcknowledgement == nil else {
+                return result(.recoveryPending)
+            }
+            guard current.kind == .nightSleep, current.isOngoing, current.date == submitted.date,
+                  current.createdAt == submitted.createdAt, current.parentNapID == submitted.parentNapID,
+                  ObservationProvenance.sleepIdentity(current) == submitted.recordingBaseline,
+                  current.persistedRevision == submitted.recordingRevision else { return result(.staleNight) }
+            guard HistoryEdit.fits(submitted, records: sleeps, now: now) else { return result(.overlappingSleep) }
+            guard sleepPersistence.saveRecording(submitted, now: now) else { return result(.recoveryFailure) }
+            return result(.completed)
+        }
         func complete(_ pending: ObservationCompletionPending) -> NightSleepCompletionResult {
             let outcome = workflow.complete(pending)
             let scope = pending.recordedCalendar ?? calendar
@@ -1274,8 +1298,7 @@ struct NightSleepCompletion {
             expectedWake = wake
             return result(.completed, publication: true)
         }
-        let day = calendar.startOfDay(for: end)
-        let candidates = wakes.filter { calendar.isDate($0.day, inSameDayAs: day) || $0.wakeTime == end }
+        if earlierWake { return result(.earlierWake) }
         guard candidates.count <= 1 else { return result(.ambiguousWakes) }
         if let wake = candidates.first {
             guard wake.wakeTime == end else { return result(.wakeConflict) }

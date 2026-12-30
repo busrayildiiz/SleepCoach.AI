@@ -346,6 +346,14 @@ struct SleepStateAssessment {
 }
 
 extension SleepStateCalculator {
+    static func reviewDeadline(_ record: SleepRecord, routine: SleepRoutine?, calendar: Calendar) -> Date {
+        let expires = record.date.addingTimeInterval((record.kind == .nightSleep ? 24 : 4) * 3600)
+        guard record.kind == .nightSleep, let routine,
+              let wake = routine.wake(after: record.date, calendar: calendar),
+              let boundary = routine.graceBoundary(for: wake) else { return expires }
+        return min(boundary, expires)
+    }
+
     static func assess(records: [SleepRecord], wakes: [DailyWakeRecord],
                        evaluation: SleepEvaluation) -> SleepStateAssessment {
         let now = evaluation.now
@@ -383,8 +391,7 @@ extension SleepStateCalculator {
             return routine?.graceBoundary(for: wake)
         }
         func deadline(_ record: SleepRecord) -> Date {
-            let expires = record.date.addingTimeInterval((record.kind == .nightSleep ? 24 : 4) * 3600)
-            return boundary(record).map { record.kind == .nightSleep ? min($0, expires) : expires } ?? expires
+            reviewDeadline(record, routine: routine, calendar: calendar)
         }
 
         let latestUnresolved = unresolved.first

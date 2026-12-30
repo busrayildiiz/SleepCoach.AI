@@ -7,7 +7,7 @@ struct SleepListSheetRouter: View {
     let todayWakeTime: Date?
     let defaultWakeTime: Date
     let onRecordUpsert: (SleepRecord) -> Bool
-    let onNightCompletion: (SleepRecord) -> NightSleepCompletionResult
+    let onNightCompletion: (SleepRecord, Bool) -> NightSleepCompletionResult
     let onBackfilledNight: (SleepRecord, Bool) -> NightSleepCompletionResult
     let onBreakSaved: (SleepRecord) -> Bool
     let onDeleteRecords: (Set<UUID>) -> Void

@@ -244,11 +244,14 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         let app = launch(failSave: true)
         openFromToday(app)
         chooseAndSave("daytimeReview.incomplete", app: app)
+        // The status is already "Awaiting review" before the failed save.
+        let retry = app.buttons["daytimeReview.save"]
+        XCTAssertTrue(retry.wait(for: \.label, toEqual: "Retry save", timeout: 5))
         expectStatus("Awaiting review", app: app)
         let feedback = app.staticTexts["daytimeReview.feedback"]
+        XCTAssertTrue(feedback.existsOrWait(timeout: 5))
         reveal(feedback, in: app, screen: .review)
         XCTAssertTrue(feedback.label.contains("verify the save"))
-        let retry = app.buttons["daytimeReview.save"]
         assertFooterButton(retry, app: app, enabled: true)
         XCTAssertEqual(retry.label, "Retry save")
         XCTAssertTrue(retry.isEnabled)
@@ -379,7 +382,8 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         let confirmation = app.switches["history.wake.confirmation"]
         let control = confirmation.switches.firstMatch
         reveal(control, in: app, towardTop: true)
-        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(setVisibleSwitch(confirmation, to: true, in: app.windows.firstMatch.frame))
+        XCTAssertTrue(saveWake.isEnabled || saveWake.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         reveal(saveWake, in: app)
         XCTAssertTrue(saveWake.isEnabled)
         saveWake.tap()

@@ -109,7 +109,7 @@ final class RecordingNavigationTests: XCTestCase {
         let day = Calendar.current.startOfDay(for: Date().addingTimeInterval(-7200))
         app.buttons["History"].tap()
         let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
-        XCTAssertTrue(selected.existsOrWait(timeout: 5))
+        XCTAssertTrue(waitUntilHittable(selected))
         if !selected.isSelected { selected.tap() }
         let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
         let row = app.buttons["history.records.\(parentID)"]
@@ -139,7 +139,7 @@ final class RecordingNavigationTests: XCTestCase {
         let day = calendar.startOfDay(for: start)
         app.buttons["History"].tap()
         let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
-        XCTAssertTrue(selected.existsOrWait(timeout: 5))
+        XCTAssertTrue(waitUntilHittable(selected))
         selected.tap()
         let row = app.buttons["history.records.\(parentID)"]
         XCTAssertTrue(row.existsOrWait(timeout: 5))
@@ -181,7 +181,7 @@ final class RecordingNavigationTests: XCTestCase {
         let day = calendar.startOfDay(for: nightEnd.addingTimeInterval(-8 * 3600))
         app.buttons["History"].tap()
         let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
-        XCTAssertTrue(selected.existsOrWait(timeout: 5))
+        XCTAssertTrue(waitUntilHittable(selected))
         selected.tap()
         let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
         let add = app.buttons["history.records.add"]
@@ -565,7 +565,7 @@ final class RecordingNavigationTests: XCTestCase {
             night.tap()
             XCTAssertTrue(app.navigationBars["Add Night Sleep"].existsOrWait(timeout: 5))
             capture("recording-night-\(appearance)", app: app)
-            app.switches["recording.ongoing"].tap()
+            setOngoing(true, in: app)
             capture("recording-night-ongoing-\(appearance)", app: app)
             app.buttons["recording.cancel"].tap()
             waitForDismissal(of: app.navigationBars["Add Night Sleep"])

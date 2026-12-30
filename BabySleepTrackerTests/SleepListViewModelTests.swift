@@ -1,4 +1,5 @@
 
+import Combine
 import XCTest
 @testable import BabySleepTracker
 
@@ -374,15 +375,13 @@ final class SleepListViewModelTests: XCTestCase {
             api: api
         )
 
+        let published = expectation(description: "Load failure published")
+        let subscription = viewModel.$errorMessage.dropFirst().first { $0 == "Failed to load" }
+            .sink { _ in published.fulfill() }
+        defer { subscription.cancel() }
+
         viewModel.load()
-
-        for _ in 0..<100 {
-            if viewModel.errorMessage == "Failed to load" {
-                break
-            }
-
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        await fulfillment(of: [published], timeout: 1)
 
         XCTAssertEqual(
             viewModel.errorMessage,
@@ -411,15 +410,13 @@ final class SleepListViewModelTests: XCTestCase {
             api: api
         )
 
+        let published = expectation(description: "Fetched records published")
+        let subscription = viewModel.$records.dropFirst().first { $0.map(\.id) == expectedRecords.map(\.id) }
+            .sink { _ in published.fulfill() }
+        defer { subscription.cancel() }
+
         viewModel.onAppear()
-
-        for _ in 0..<100 {
-            if viewModel.records.count == expectedRecords.count {
-                break
-            }
-
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        await fulfillment(of: [published], timeout: 1)
 
         XCTAssertEqual(viewModel.records.count, 1)
         XCTAssertEqual(viewModel.records.first?.id, expectedRecords.first?.id)

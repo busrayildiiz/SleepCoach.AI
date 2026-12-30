@@ -58,6 +58,31 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTFail("Hero action is not reachable")
     }
 
+    private func turnOnStillSleeping(in app: XCUIApplication) {
+        let ongoing = app.switches["recording.ongoing"]
+        // The switch is the final control above the fixed Save footer.
+        // A partially covered SwiftUI row can still report itself as hittable.
+        let form = app.scrollViews.containing(.switch, identifier: "recording.ongoing").firstMatch
+        XCTAssertTrue(form.existsOrWait(timeout: 5))
+        for _ in 0..<4 {
+            if ongoing.isHittable && ongoing.frame.maxY <= app.buttons["recording.save"].frame.minY - 12 { break }
+            form.swipeUp()
+        }
+        XCTAssertTrue(ongoing.isEnabled)
+        XCTAssertTrue(ongoing.isHittable)
+        XCTAssertLessThanOrEqual(ongoing.frame.maxY, app.buttons["recording.save"].frame.minY - 12)
+        XCTAssertEqual(ongoing.value as? String, "0")
+        let bounds = form.frame.intersection(app.windows.firstMatch.frame)
+        let bottom = min(bounds.maxY, app.buttons["recording.save"].frame.minY - 12)
+        let viewport = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width,
+                              height: max(0, bottom - bounds.minY))
+        XCTAssertTrue(setVisibleSwitch(ongoing, to: true, in: viewport),
+                      "Still Sleeping must turn on using the visible native switch above Save.")
+        XCTAssertEqual(ongoing.value as? String, "1")
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["recording.end.edit"])
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
+    }
+
     private func tapHomeButton(_ identifier: String, app: XCUIApplication) {
         TestScrollViewport.home(app).tap(app.buttons[identifier])
     }
@@ -137,7 +162,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         let owner = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH 'history.strip.' AND value CONTAINS 'Day in progress'"
         )).firstMatch
-        XCTAssertTrue(owner.existsOrWait(timeout: 5))
+        XCTAssertTrue(waitUntilHittable(owner))
         if !owner.isSelected { owner.tap() }
         let segment = app.buttons["history.arc.22222222-2222-2222-2222-222222222222"]
         let total = app.buttons["history.overview.total"]
@@ -298,27 +323,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         capture("bedtime-routine-large-type", app: app)
         tapHomeButton("home.plan.event.bedtime", app: app)
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].existsOrWait(timeout: 5), app.debugDescription)
-        let ongoing = app.switches["recording.ongoing"]
-        // The switch is the final control above the fixed Save footer.
-        // A partially covered SwiftUI row can still report itself as hittable.
-        let form = app.scrollViews.containing(.switch, identifier: "recording.ongoing").firstMatch
-        XCTAssertTrue(form.existsOrWait(timeout: 5))
-        for _ in 0..<4 {
-            if ongoing.isHittable && ongoing.frame.maxY <= app.buttons["recording.save"].frame.minY - 12 { break }
-            form.swipeUp()
-        }
-        XCTAssertTrue(ongoing.isHittable)
-        XCTAssertLessThanOrEqual(ongoing.frame.maxY, app.buttons["recording.save"].frame.minY - 12)
-        XCTAssertEqual(ongoing.value as? String, "0")
-        let bounds = form.frame.intersection(app.windows.firstMatch.frame)
-        let bottom = min(bounds.maxY, app.buttons["recording.save"].frame.minY - 12)
-        let viewport = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width,
-                              height: max(0, bottom - bounds.minY))
-        XCTAssertTrue(setVisibleSwitch(ongoing, to: true, in: viewport),
-                      "Still Sleeping must turn on using the visible native switch above Save.")
-        XCTAssertEqual(ongoing.value as? String, "1")
-        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["recording.end.edit"])
-        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
+        turnOnStillSleeping(in: app)
         let save = app.buttons["recording.save"]
         reveal(save, app: app)
         XCTAssertTrue(save.isEnabled)
@@ -378,15 +383,7 @@ extension TodaySleepHeroUITests {
         reveal(end, app: app); end.tap()
         let editor = app.navigationBars["Edit Night Sleep"]
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
-        let ongoing = app.switches["recording.ongoing"]
-        reveal(ongoing, app: app)
-        XCTAssertEqual(ongoing.value as? String, "0")
-        XCTAssertTrue(ongoing.isEnabled)
-        XCTAssertTrue(ongoing.isHittable)
-        ongoing.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -20, dy: 0)).tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ongoing)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+        turnOnStillSleeping(in: app)
         let save = app.buttons["recording.save"]
         reveal(save, app: app); XCTAssertTrue(save.isEnabled); save.tap()
 
@@ -678,11 +675,6 @@ extension TodaySleepHeroUITests {
                             "Expected a minute from 0 through 59 in the wheel value '\(value)'.")
     }
 
-    private func waitUntilHittable(_ element: XCUIElement) -> Bool {
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: element)
-        return XCTWaiter.wait(for: [ready], timeout: 5) == .completed
-    }
-
     private func selectHistoricalDate(_ date: Date, from initialDay: Date, calendar: Calendar, in app: XCUIApplication) {
         let datePicker = app.datePickers["recording.end.date"]
         reveal(datePicker, app: app)
@@ -757,12 +749,7 @@ extension TodaySleepHeroUITests {
         reveal(review, app: app)
         review.tap()
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
-        let ongoing = app.switches["recording.ongoing"]
-        reveal(ongoing, app: app)
-        ongoing.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -20, dy: 0)).tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ongoing)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+        turnOnStillSleeping(in: app)
         let save = app.buttons["recording.save"]
         reveal(save, app: app)
         XCTAssertTrue(save.isEnabled)

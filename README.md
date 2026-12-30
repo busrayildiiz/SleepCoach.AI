@@ -319,6 +319,8 @@ See [sleep accounting and overview calculations](BabySleepTracker/Services/Sleep
 
 ### Privacy and local storage
 
+**Cloud & Family** in Settings can review local records without uploading them. The separate Debug prototype uses Supabase Auth, PostgreSQL and OfflineSync. Two caregivers with test accounts can share a synthetic profile by invitation. The [encrypted checkpoint](BabySleepTracker/Services/VaultSyncCheckpoint.swift) keeps pending edits, server revisions and conflicts separate for each account and profile. If a caregiver loses access and later rejoins, the server rejects writes queued under the old membership.
+
 Personal profiles, sleep records, observation metadata, recovery information, and cached coaching use an authenticated **AES-GCM encrypted vault** with its key stored in **Keychain**. Vault writes are atomic, and the iOS storage implementation requests Complete file protection.
 
 - If the vault is locked, unreadable, or corrupt, the app reports that storage is unavailable and preserves the existing history.
@@ -451,6 +453,11 @@ open BabySleepTracker.xcodeproj
 1. Allow Xcode to resolve the Swift packages.
 2. Select the **BabySleepTracker** scheme and an installed iOS simulator.
 3. Run the app and create a local profile.
+4. Explore the profile and daily routine.
+   - **Settings → Edit Profile** lets you update names, choose a photo from the camera or library, and set optional wake and bedtime routines. Save applies the changes together. Leaving a time unset keeps it out of the routine.
+   - **Appearance** offers System, Light, Dark and a custom daily dark mode interval. Save both times together, including ranges that cross midnight. The app checks the schedule again when it returns to the foreground.
+   - **Reminders** can alert you 15 minutes before the next nap window and 30 minutes before the bedtime shown on Home. Quiet Hours suppress reminders and custom alarms. Routine reminders use a soft chime. You can choose a silent alarm and check sound and Lock Screen permissions separately in Settings.
+   - **Sleep tracking** uses a pillow and sun to mark daytime naps. Ending an evening sleep can preserve a morning wake already recorded for that day.
 
 Local tracking and deterministic guidance do not require a cloud-provider credential. Optional Debug cloud coaching follows the configuration and consent boundaries in [SECURITY.md](docs/SECURITY.md). Keep provider credentials out of the distributed app.
 
@@ -471,6 +478,12 @@ xcodebuild test \
 ```
 
 Substitute an available destination when using another simulator/runtime. Native app and simulator tests require macOS and Xcode.
+
+History UI tests wait for controls to accept taps during tab transitions and verify that Week stays selected after switching to Home and back.
+
+The [Settings UI tests](BabySleepTrackerUITests/PrivacyUITests.swift) verify appearance and Quiet Hours after a relaunch. Session tests pause a simulated token refresh until sign-out to check that a late reply cannot restore the session.
+
+[Reminder tests](BabySleepTrackerTests/SmartReminderTests.swift) cover notification timing and Quiet Hours. For Debug family sync, [OfflineSync tests](Packages/OfflineSync/Tests/OfflineSyncTests) simulate network responses, [checkpoint tests](BabySleepTrackerTests/VaultSyncCheckpointTests.swift) exercise the encrypted vault, and [PostgreSQL tests](supabase/tests/access.sql) check access after a new invitation.
 
 Regression coverage includes accounting across midnight, awake intervals, unresolved sessions, morning-wake synchronization, evidence invalidation, historical corrections, storage failures, privacy permissions, and important recording/review interactions.
 
@@ -587,6 +600,7 @@ The roadmap groups work by capability. The [personalization status](#personaliza
 
 - [Security and data handling](docs/SECURITY.md)
 - [CI workflows and validation](docs/CI.md)
+- [Cloud migration preview](docs/BULUT_GECISI.md) and [cloud data contract](docs/BULUT_VERI_SOZLESMESI.md) (English)
 - [Product decisions](docs/PRODUCT_DECISIONS.md)
 - [Architecture map](docs/ARCHITECTURE.md)
 - [Local migration preview](https://github.com/busrayildiiz/SleepCoach.AI/blob/540fdab640be7600f02a2871dc6db21cfadb854f/docs/BULUT_GECISI.md) and [cloud data contract](https://github.com/busrayildiiz/SleepCoach.AI/blob/540fdab640be7600f02a2871dc6db21cfadb854f/docs/BULUT_VERI_SOZLESMESI.md) (Turkish)

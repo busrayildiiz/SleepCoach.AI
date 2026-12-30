@@ -132,3 +132,45 @@ final class TimeFormatTests: XCTestCase {
         )
     }
 }
+
+final class AppearanceScheduleTests: XCTestCase {
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+
+    private func time(_ hour: Int, _ minute: Int = 0) -> Date {
+        Date(timeIntervalSinceReferenceDate: Double(hour * 60 + minute) * 60)
+    }
+
+    func testDarkIntervalShowsBothEndsAsOneDailyRange() {
+        let schedule = AppearanceSchedule(darkStart: 20 * 60 + 5, lightStart: 7 * 60)
+        XCTAssertEqual(schedule.darkInterval, "20:05 – 07:00")
+    }
+
+    func testOvernightScheduleIncludesDarkStartAndExcludesLightStart() {
+        let schedule = AppearanceSchedule(darkStart: 20 * 60 + 15, lightStart: 7 * 60)
+        XCTAssertEqual(schedule.scheme(at: time(20, 14), calendar: utc), .light)
+        XCTAssertEqual(schedule.scheme(at: time(20, 15), calendar: utc), .dark)
+        XCTAssertEqual(schedule.scheme(at: time(0), calendar: utc), .dark)
+        XCTAssertEqual(schedule.scheme(at: time(6, 59), calendar: utc), .dark)
+        XCTAssertEqual(schedule.scheme(at: time(7), calendar: utc), .light)
+    }
+
+    func testSameDayScheduleUsesDeviceLocalTime() {
+        let schedule = AppearanceSchedule(darkStart: 12 * 60, lightStart: 14 * 60)
+        var local = utc
+        local.timeZone = TimeZone(secondsFromGMT: 3 * 3600)!
+        XCTAssertEqual(schedule.scheme(at: time(9), calendar: utc), .light)
+        XCTAssertEqual(schedule.scheme(at: time(9), calendar: local), .dark)
+        XCTAssertEqual(schedule.scheme(at: time(11), calendar: local), .light)
+    }
+
+    func testIdenticalOrInvalidTimesFollowSystemAppearance() {
+        for start in [-1, 420, 1440] {
+            let schedule = AppearanceSchedule(darkStart: start, lightStart: 420)
+            XCTAssertNil(schedule.scheme(at: time(21), calendar: utc))
+        }
+    }
+}

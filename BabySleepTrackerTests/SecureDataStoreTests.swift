@@ -42,6 +42,26 @@ final class SecureDataStoreTests: XCTestCase {
         XCTAssertEqual(fresh.sleepRecordCount, 0)
     }
 
+    @MainActor func testLocalReviewSeparatesBreaksWithoutGrantingTransferOrChangingRecords() throws {
+        let store = makeStore()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let night = SleepRecord(date: start, duration: 480, kind: .nightSleep, createdAt: start)
+        let pause = SleepRecord(date: start.addingTimeInterval(3600), duration: 10, kind: .break,
+                                parentNapID: night.id, createdAt: start)
+        let nap = SleepRecord(date: start.addingTimeInterval(36000), duration: 40, createdAt: start)
+        let sleeps = try JSONEncoder().encode([night, pause, nap])
+        let wakes = try JSONEncoder().encode([DailyWakeRecord(day: start, wakeTime: start.addingTimeInterval(28800))])
+        try store.write(["profileSetupComplete_v1": true, "sleepRecords": sleeps, "dailyWakeRecords_v1": wakes])
+        let preview = try XCTUnwrap(store.prepareCloudMigration(.reviewLocally(generation: store.generation)))
+        XCTAssertEqual(preview.sleepRecordCount, 3)
+        XCTAssertEqual(preview.sleepSessionCount, 2)
+        XCTAssertEqual(preview.awakeBreakCount, 1)
+        XCTAssertEqual(preview.morningWakeCount, 1)
+        XCTAssertEqual(store.data(forKey: "sleepRecords"), sleeps)
+        XCTAssertEqual(store.data(forKey: "dailyWakeRecords_v1"), wakes)
+        XCTAssertNil(store.object(forKey: CloudAIPrivacy.consentKey))
+    }
+
     @MainActor func testMigrationPreviewRejectsUnfinishedOrDamagedDataWithoutOverwritingIt() throws {
         let files = VaultTestFiles()
         let store = makeStore(files)

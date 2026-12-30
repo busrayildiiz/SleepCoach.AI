@@ -212,7 +212,7 @@ struct HistoryWeekCard: View {
             Divider()
             layout {
                 metric("TodayPlanWakeTime", "Avg. wake", clock(week.clock(\.wake)))
-                metric("TodaySleepZzzCloud", "Avg. nap total", week.average(\.naps).map(TimeFormat.minutes))
+                metric(HomeArt.nap.rawValue, "Avg. nap total", week.average(\.naps).map(TimeFormat.minutes))
                 metric("TodayPlanBedtime", "Avg. bedtime", clock(week.clock(\.bedtime)))
             }
             PeriodNavigation(next: end < today, move: navigate)

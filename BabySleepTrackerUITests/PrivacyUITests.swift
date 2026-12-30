@@ -30,20 +30,46 @@ final class PrivacyUITests: XCTestCase {
         let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
         app.launch()
-        XCTAssertTrue(app.buttons["recording.addSleep"].existsOrWait(timeout: 5))
+        let add = app.buttons["recording.addSleep"]
+        XCTAssertTrue(add.existsOrWait(timeout: 5))
+        XCTAssertTrue(add.isHittable || add.wait(for: \.isHittable, toEqual: true, timeout: 5))
         return app
     }
 
-    private func openDeletion(in app: XCUIApplication) {
-        app.buttons["Settings"].tap()
-        let scroll = app.scrollViews["settings.scroll"]
-        let button = app.buttons["deleteAllLocalData"]
-        for _ in 0..<8 {
-            if button.exists && button.isHittable { break }
-            scroll.swipeUp()
+    private func tapWhenReady(_ button: XCUIElement, timeout: TimeInterval = 5,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        guard button.existsOrWait(timeout: timeout),
+              button.isHittable || button.wait(for: \.isHittable, toEqual: true, timeout: timeout) else {
+            XCTFail("Control did not become hittable: \(button)", file: file, line: line)
+            return
         }
-        XCTAssertTrue(button.isHittable)
         button.tap()
+    }
+
+    private func openSettings(in app: XCUIApplication, timeout: TimeInterval = 5) -> TestScrollViewport {
+        tapWhenReady(app.buttons["Settings"], timeout: timeout)
+        let scroll = app.scrollViews["settings.scroll"]
+        XCTAssertTrue(scroll.existsOrWait(timeout: 5))
+        return TestScrollViewport(app: app, scroll: scroll)
+    }
+
+    func testProfilePhotoSourcesFromSettingsAndEditor() {
+        let app = launchFixture()
+        let settings = openSettings(in: app)
+        settings.tap(app.buttons["settings.photo"])
+        XCTAssertTrue(app.buttons["Take Photo"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Choose from Library"].exists)
+        tapWhenReady(app.buttons["Cancel"])
+        XCTAssertTrue(app.buttons["Take Photo"].waitForNonExistence(timeout: 3))
+
+        settings.tap(app.buttons["settings.editProfile"])
+        tapWhenReady(app.buttons["profile.photo"])
+        XCTAssertTrue(app.buttons["Take Photo"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Choose from Library"].exists)
+    }
+
+    private func openDeletion(in app: XCUIApplication) {
+        openSettings(in: app).tap(app.buttons["deleteAllLocalData"])
         XCTAssertTrue(app.buttons["privacy.delete.confirm"].existsOrWait(timeout: 3))
     }
 
@@ -97,8 +123,7 @@ final class PrivacyUITests: XCTestCase {
         try tap("edit.settling", capture: "review")
         try tap("answer.easy")
         let save = app.buttons["checkIn.save"]
-        XCTAssertTrue(save.existsOrWait(timeout: 5))
-        XCTAssertTrue(save.isHittable)
+        XCTAssertTrue(waitUntilHittable(save))
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 5))
         history.reveal(start)
@@ -138,8 +163,7 @@ final class PrivacyUITests: XCTestCase {
         try captureCheckIn("skip-naps", app: app, dark: true)
         skip.tap()
         let save = app.buttons["checkIn.save"]
-        XCTAssertTrue(save.existsOrWait(timeout: 5))
-        XCTAssertTrue(save.isHittable)
+        XCTAssertTrue(waitUntilHittable(save))
         try captureCheckIn("review", app: app, dark: true)
         XCTAssertTrue(app.buttons["checkIn.edit.waking"].label.contains("Skipped"))
         XCTAssertTrue(app.buttons["checkIn.edit.outcome"].label.contains("Skipped"))
@@ -147,7 +171,7 @@ final class PrivacyUITests: XCTestCase {
 
     func testHistoryRangeDrillDownAndToday() {
         let app = launchFixture()
-        app.buttons["History"].tap()
+        tapWhenReady(app.buttons["History"])
         func capture(_ state: String) {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             attachment.name = "history-" + state
@@ -155,12 +179,12 @@ final class PrivacyUITests: XCTestCase {
             add(attachment)
         }
         let day = app.buttons["history.range.day"]
-        XCTAssertTrue(day.existsOrWait(timeout: 5))
+        XCTAssertTrue(waitUntilHittable(day))
         XCTAssertTrue(day.isSelected)
         XCTAssertTrue(app.buttons["history.overview.date"].existsOrWait(timeout: 5))
         XCTAssertTrue(app.buttons["history.checkIn"].exists)
         capture("day")
-        app.buttons["history.range.week"].tap()
+        tapWhenReady(app.buttons["history.range.week"])
         let bars = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.bar.'"))
         XCTAssertTrue(bars.firstMatch.existsOrWait(timeout: 5))
         XCTAssertEqual(bars.count, 7)
@@ -168,7 +192,8 @@ final class PrivacyUITests: XCTestCase {
         XCTAssertFalse(app.buttons["history.checkIn"].exists)
         capture("week")
         let date = bars.firstMatch.label
-        bars.firstMatch.tap()
+        tapWhenReady(bars.firstMatch)
+        XCTAssertTrue(waitUntilHittable(day))
         XCTAssertTrue(day.isSelected)
         let strip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.strip.' AND label == %@", date))
         XCTAssertTrue(strip.firstMatch.existsOrWait(timeout: 5))
@@ -176,19 +201,20 @@ final class PrivacyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["history.records.nap"].existsOrWait(timeout: 5))
         XCTAssertFalse(app.buttons["history.checkIn"].exists)
         capture("empty")
-        app.buttons["history.range.month"].tap()
+        tapWhenReady(app.buttons["history.range.month"])
         let monthDay = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.month.' AND label == %@", date)).firstMatch
         XCTAssertTrue(monthDay.existsOrWait(timeout: 5))
         XCTAssertFalse(app.buttons["history.month.coach"].exists)
         capture("month")
         if !monthDay.isHittable { app.scrollViews["history.root"].swipeUp() }
         monthDay.tap()
+        XCTAssertTrue(waitUntilHittable(strip.firstMatch))
         XCTAssertTrue(strip.firstMatch.isSelected)
-        app.buttons["history.picker"].tap()
+        tapWhenReady(app.buttons["history.picker"])
         XCTAssertTrue(app.buttons["history.today"].existsOrWait(timeout: 5))
         if !app.buttons["history.today"].isHittable { app.swipeUp() }
         app.buttons["history.today"].tap()
-        XCTAssertTrue(day.existsOrWait(timeout: 5))
+        XCTAssertTrue(waitUntilHittable(day))
         XCTAssertTrue(day.isSelected)
         let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.strip.' AND selected == true")).firstMatch
         XCTAssertTrue(current.existsOrWait(timeout: 5))
@@ -201,31 +227,30 @@ final class PrivacyUITests: XCTestCase {
         XCTAssertFalse(weekRange.exists, app.debugDescription)
         XCTAssertFalse(app.buttons["privacy.dataHandling"].exists, app.debugDescription)
 
-        app.buttons["History"].tap()
-        XCTAssertTrue(weekRange.existsOrWait(timeout: 5))
-        XCTAssertTrue(weekRange.isHittable, app.debugDescription)
+        tapWhenReady(app.buttons["History"])
+        XCTAssertTrue(waitUntilHittable(weekRange), app.debugDescription)
 
-        app.buttons["recording.addSleep"].tap()
+        tapWhenReady(app.buttons["recording.addSleep"])
         let editor = app.navigationBars["Add Nap"]
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
-        app.buttons["recording.cancel"].tap()
+        tapWhenReady(app.buttons["recording.cancel"])
         let editorDismissed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: editor
         )
         XCTAssertEqual(XCTWaiter.wait(for: [editorDismissed], timeout: 5), .completed)
 
         let weekView = app.buttons["history.week.period"]
+        XCTAssertTrue(waitUntilHittable(weekRange), app.debugDescription)
         XCTAssertFalse(weekView.exists)
-        XCTAssertTrue(weekRange.isHittable)
         weekRange.tap()
-        XCTAssertTrue(weekView.existsOrWait(timeout: 5))
-        XCTAssertTrue(weekView.isHittable)
+        XCTAssertTrue(waitUntilHittable(weekView), app.debugDescription)
+        XCTAssertTrue(weekRange.isSelected)
 
-        app.buttons["Home"].tap()
-        XCTAssertFalse(weekRange.exists, app.debugDescription)
-        app.buttons["History"].tap()
-        XCTAssertTrue(weekView.existsOrWait(timeout: 5))
-        XCTAssertTrue(weekView.isHittable)
+        tapWhenReady(app.buttons["Home"])
+        XCTAssertTrue(weekRange.waitForNonExistence(timeout: 5), app.debugDescription)
+        tapWhenReady(app.buttons["History"])
+        XCTAssertTrue(waitUntilHittable(weekView), app.debugDescription)
+        XCTAssertTrue(weekRange.isSelected)
 
         // Check the top content and bottom tab bar on both simulator sizes.
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -278,7 +303,7 @@ final class PrivacyUITests: XCTestCase {
         let deadline = backgroundWaitStarted.advanced(by: .seconds(10))
         let backgroundStates: [XCUIApplication.State] = [.runningBackground, .runningBackgroundSuspended]
         var state = observeState("after Home")
-        while !backgroundStates.contains(state) && clock.now < deadline {
+        while state != .notRunning && !backgroundStates.contains(state) && clock.now < deadline {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
             state = observeState("after Home")
         }
@@ -293,7 +318,8 @@ final class PrivacyUITests: XCTestCase {
             return
         }
         _ = observeState("after activation")
-        guard addSleep.existsOrWait(timeout: 5), addSleep.isHittable else {
+        guard addSleep.existsOrWait(timeout: 5),
+              addSleep.isHittable || addSleep.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
             fail("Expected a hittable Add Sleep control after activation.")
             return
         }
@@ -312,42 +338,71 @@ final class PrivacyUITests: XCTestCase {
         }
     }
 
+    func testCloudReviewRequiresATapAndSeparatesLinkedBreaks() {
+        continueAfterFailure = false
+        let app = makeTestApplication()
+        app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
+        app.launchEnvironment["RECORDING_REFERENCE_SCREENSHOTS"] = "1"
+        app.launch()
+        let settings = openSettings(in: app)
+        let cloudButton = app.buttons["settings.cloud"]
+        settings.tap(cloudButton)
+        let navigation = app.navigationBars["Cloud & Family"]
+        XCTAssertTrue(navigation.waitForExistence(timeout: 5))
+        let cloud = TestScrollViewport(app: app, scroll: app.scrollViews["cloud.scroll"], navigation: navigation)
+        let review = app.buttons["cloud.review"]
+        let elements = app.descendants(matching: .any)
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertEqual(review.label, "Review local records")
+        XCTAssertFalse(elements["cloud.sessions"].firstMatch.exists)
+        cloud.tap(review)
+        for (key, count) in [("sessions", "1"), ("breaks", "1"), ("wakes", "0")] {
+            let row = elements["cloud." + key].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertEqual(row.value as? String, count)
+        }
+        XCTAssertEqual(review.label, "Refresh counts")
+        let permission = elements["cloud.permission"].firstMatch
+        XCTAssertTrue(permission.waitForExistence(timeout: 5))
+        XCTAssertTrue(permission.label.contains("Off."))
+        cloud.tap(review)
+        XCTAssertEqual(elements["cloud.breaks"].firstMatch.value as? String, "1")
+        XCTAssertFalse(elements["cloud.reviewFailure"].firstMatch.exists)
+        tapWhenReady(app.buttons["cloud.done"])
+        XCTAssertTrue(navigation.waitForNonExistence(timeout: 5))
+        settings.tap(cloudButton)
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertEqual(review.label, "Review local records")
+        XCTAssertFalse(elements["cloud.sessions"].firstMatch.exists)
+    }
+
     func testDataHandlingExplanationIsReachableFromSettings() {
         let app = launchFixture()
-        app.buttons["Settings"].tap()
+        let settings = openSettings(in: app)
         let button = app.buttons["privacy.dataHandling"]
-        let scroll = app.scrollViews["settings.scroll"]
-        XCTAssertTrue(scroll.exists, app.debugDescription)
+        let scroll = settings.scroll
         XCTAssertLessThanOrEqual(scroll.frame.maxY, app.buttons["recording.addSleep"].frame.minY,
                                  app.debugDescription)
-        for _ in 0..<8 {
-            if button.exists && button.isHittable { break }
-            scroll.swipeUp()
-        }
-        XCTAssertTrue(button.isHittable)
-        button.tap()
+        settings.tap(button)
         XCTAssertTrue(app.navigationBars["How Your Data Is Used"].existsOrWait(timeout: 5),
                       app.debugDescription)
         XCTAssertTrue(app.staticTexts["On this device"].exists)
         XCTAssertTrue(app.staticTexts["App preferences"].exists)
         XCTAssertFalse(app.staticTexts["3 members"].exists)
-        app.buttons["privacy.dataHandling.done"].tap()
+        tapWhenReady(app.buttons["privacy.dataHandling.done"])
+        XCTAssertTrue(app.navigationBars["How Your Data Is Used"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(button.existsOrWait(timeout: 3))
     }
 
     func testCancellingDeletionKeepsExistingRecords() {
         let app = launchFixture()
         openDeletion(in: app)
-        app.buttons["Cancel"].tap()
-        app.buttons["Home"].tap()
+        tapWhenReady(app.buttons["Cancel"])
+        XCTAssertTrue(app.buttons["privacy.delete.confirm"].waitForNonExistence(timeout: 3))
+        tapWhenReady(app.buttons["Home"])
         selectHomeSleepDay(Date().addingTimeInterval(-7200), in: app)
         let recordedDay = app.buttons["home.overview.details"]
-        for _ in 0..<8 {
-            if recordedDay.exists && recordedDay.isHittable { break }
-            app.swipeUp()
-        }
-        XCTAssertTrue(recordedDay.isHittable)
-        recordedDay.tap()
+        TestScrollViewport.home(app).tap(recordedDay)
         XCTAssertTrue(app.buttons["sleep.addBreak.11111111-1111-1111-1111-111111111111"]
             .existsOrWait(timeout: 5))
     }
@@ -373,5 +428,85 @@ final class PrivacyUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Your Name"].existsOrWait(timeout: 5))
         XCTAssertFalse(app.textFields["Email"].exists)
         XCTAssertFalse(app.secureTextFields["Password"].exists)
+    }
+
+    func testLiveAppearanceAndQuietHoursSurviveRelaunch() throws {
+        continueAfterFailure = false
+        let app = makeTestApplication()
+        app.launchEnvironment["DAYTIME_COVERAGE_UI_TESTS"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        let appearance = app.buttons["settings.appearance.system"]
+        let hours = app.buttons["settings.quietHours"]
+
+        func openPreferences() -> TestScrollViewport {
+            app.launch()
+            let settings = openSettings(in: app, timeout: 8)
+            settings.reveal(appearance)
+            return settings
+        }
+
+        let viewport = openPreferences()
+
+        func expectValue(_ element: XCUIElement, _ value: String) {
+            let match = NSPredicate(format: "value == %@", value)
+            let ready = XCTNSPredicateExpectation(predicate: match, object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+        }
+
+        func choose(_ mode: String, effective: String) {
+            let option = app.buttons["settings.appearance." + mode.lowercased()]
+            viewport.tap(option)
+            expectValue(option, effective)
+            XCTAssertTrue(option.isSelected)
+        }
+
+        let systemReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value IN %@", ["Light", "Dark"] as NSArray), object: appearance)
+        XCTAssertEqual(XCTWaiter.wait(for: [systemReady], timeout: 5), .completed)
+        let system = try XCTUnwrap(appearance.value as? String)
+        XCTAssertTrue(appearance.isSelected)
+        choose("Light", effective: "Light")
+        choose("Dark", effective: "Dark")
+        choose("Light", effective: "Light")
+        choose("Dark", effective: "Dark")
+        choose("System", effective: system)
+        choose("Light", effective: "Light")
+        choose("System", effective: system)
+        choose("Dark", effective: "Dark")
+
+        viewport.tap(app.buttons["settings.appearance.custom"])
+        XCTAssertTrue(app.buttons["settings.appearance.saveInterval"].waitForExistence(timeout: 3))
+        tapWhenReady(app.buttons["Cancel"])
+        XCTAssertTrue(app.buttons["settings.appearance.saveInterval"].waitForNonExistence(timeout: 5))
+        expectValue(app.buttons["settings.appearance.dark"], "Dark")
+        viewport.tap(app.buttons["settings.reminders"])
+        XCTAssertTrue(app.switches["sleepcoach.reminder.nap"].waitForExistence(timeout: 3))
+        tapWhenReady(app.buttons["Done"])
+        XCTAssertTrue(app.navigationBars["Smart Reminders"].waitForNonExistence(timeout: 5))
+        viewport.reveal(hours)
+        expectValue(hours, "Off")
+        for action in ["Cancel", "Save"] {
+            viewport.tap(hours)
+            let toggle = app.switches["quietHours.enabled"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+            XCTAssertEqual(toggle.value as? String, "0")
+            let control = toggle.switches.firstMatch
+            tapWhenReady(control.exists ? control : toggle)
+            expectValue(toggle, "1")
+            tapWhenReady(app.navigationBars["Quiet Hours"].buttons[action])
+            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                      object: app.navigationBars["Quiet Hours"])
+            XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        }
+        let saved = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value CONTAINS '10:00' AND value CONTAINS '7:00'"), object: hours)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
+        let summary = try XCTUnwrap(hours.value as? String)
+        try app.terminateAndWait()
+        app.launchEnvironment["DAYTIME_COVERAGE_RESET"] = "0"
+        let restored = openPreferences()
+        expectValue(app.buttons["settings.appearance.dark"], "Dark")
+        restored.reveal(hours)
+        expectValue(hours, summary)
     }
 }

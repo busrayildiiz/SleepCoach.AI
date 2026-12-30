@@ -11,10 +11,25 @@ private final class MemorySession: SessionStore, @unchecked Sendable {
 }
 
 private actor Gate {
+    private let started: XCTestExpectation
     private var waiter: CheckedContinuation<Void, Never>?
-    func pause() async { await withCheckedContinuation { waiter = $0 } }
-    var waiting: Bool { waiter != nil }
-    func resume() { waiter?.resume(); waiter = nil }
+    private var released = false
+
+    init(started: XCTestExpectation) { self.started = started }
+
+    func pause() async {
+        guard !released else { return }
+        await withCheckedContinuation {
+            waiter = $0
+            started.fulfill()
+        }
+    }
+
+    func resume() {
+        released = true
+        waiter?.resume()
+        waiter = nil
+    }
 }
 
 final class SupabaseSessionTests: XCTestCase {
@@ -97,17 +112,23 @@ final class SupabaseSessionTests: XCTestCase {
     }
 
     func testLogoutDuringRefreshDiscardsLateReply() async throws {
-        let gate = Gate()
+        let started = expectation(description: "Refresh reply is held until sign-out")
+        let gate = Gate(started: started)
         let stub = Stub([token("old", 120), token("late", 500), (204, "")])
         let session = try manager(stub, gate: gate)
         try await session.signIn(email: "anne@example.com", password: "fixture")
         let task = Task { try await session.profiles() }
-        for _ in 0..<200 {
-            if await gate.waiting { break }
-            try await Task.sleep(nanoseconds: 1_000_000)
+        guard await XCTWaiter.fulfillment(of: [started], timeout: 1) == .completed else {
+            task.cancel()
+            await gate.resume()
+            return XCTFail("Refresh did not start")
         }
-        guard await gate.waiting else { task.cancel(); return XCTFail("Refresh did not start") }
-        try await session.signOut()
+        do {
+            try await session.signOut()
+        } catch {
+            await gate.resume()
+            throw error
+        }
         await gate.resume()
         do { _ = try await task.value; XCTFail() } catch SessionFailure.signedOut {}
         XCTAssertNil(try store.read())

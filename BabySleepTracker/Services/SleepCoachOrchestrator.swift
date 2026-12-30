@@ -122,6 +122,7 @@ final class SleepCoachOrchestrator: ObservableObject {
     private let calendar: Calendar
     private let defaults: any PrivateDataStore
     private let cloudAIPrivacy: CloudAIPrivacy?
+    private let reminders: SmartReminders?
     private var privacyObserver: NSObjectProtocol?
     private var activeLLMTask: Task<Void, Never>?
     private var llmRequestToken = 0
@@ -136,7 +137,7 @@ final class SleepCoachOrchestrator: ObservableObject {
                return SleepCoachOrchestrator(llmAgent: RecordingUITestLLMAgent())
            }
            #endif
-           return SleepCoachOrchestrator()
+           return SleepCoachOrchestrator(reminders: .shared)
        }()
 
        // MARK: - Init
@@ -153,9 +154,10 @@ final class SleepCoachOrchestrator: ObservableObject {
            profileProvider: AgeBasedSleepProfileProviding  = DefaultAgeBasedSleepProfileProvider(),
            ageCalculator: BabyAgeCalculating? = nil,
            calendar: Calendar = .autoupdatingCurrent,
-           defaults: any PrivateDataStore = SecureDataStore.shared
-
+           defaults: any PrivateDataStore = SecureDataStore.shared,
+           reminders: SmartReminders? = nil
        ) {
+           self.reminders = reminders
            self.phaseAgent      = phaseAgent
            self.patternAgent    = patternAgent
            self.daytimeAgent    = daytimeAgent ?? DefaultDaytimePredictionAgent(profileProvider: profileProvider, calendar: calendar, defaults: defaults)
@@ -914,6 +916,9 @@ final class SleepCoachOrchestrator: ObservableObject {
                 else { clearPrivateState() }
                 return
             }
+            if case .weeklyReview = trigger {
+                reminders?.weeklyReady()
+            }
         }
 
     }
@@ -932,8 +937,11 @@ final class SleepCoachOrchestrator: ObservableObject {
         let cal   = snapshot.evaluationCalendar
         let now   = snapshot.generatedAt
 
-        // Yeni gün başladıysa
+        // Reuse the existing daily request. Weekly reminders never start a cloud request.
         if !cal.isDate(lastGenerated, inSameDayAs: now) {
+            if reminders?.weeklyReviewDue(at: now, calendar: cal) == true {
+                return .weeklyReview
+            }
             return .newDayStarted
         }
 
@@ -954,12 +962,6 @@ final class SleepCoachOrchestrator: ObservableObject {
         // Transition sinyali güçlendiyse
         if snapshot.transition.isReadyToTransit && snapshot.transition.signalStrength == .strong {
             return .transitionSignalHigh
-        }
-
-        // Haftalık review — son LLM'den 7 gün geçtiyse
-        let daysSinceLast = cal.dateComponents([.day], from: lastGenerated, to: now).day ?? 0
-        if daysSinceLast >= 7 {
-            return .weeklyReview
         }
 
         // Trigger yok — LLM çağırma

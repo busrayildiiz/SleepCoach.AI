@@ -173,6 +173,9 @@ struct SleepListView: View {
             Text("This record or its linked wake changed. Review the current records in Day Detail and try again.")
         }
         .onAppear(perform: loadOnAppear)
+        .onChange(of: orchestrator.snapshot?.generatedAt) { _ in
+            if !forecastsPending { updateReminders() }
+        }
         .onChange(of: refreshRequest) { _ in retryRefresh() }
         .onReceive(observationChanges) { _ in refreshObservations() }
         .onReceive(clockChanges) { change in
@@ -400,10 +403,10 @@ struct SleepListView: View {
         }
     }
 
-    private func completeNight(_ record: SleepRecord) -> NightSleepCompletionResult {
+    private func completeNight(_ record: SleepRecord, keepingEarlierWake: Bool) -> NightSleepCompletionResult {
         saveChange(.sleep(.nightSleep), on: record.date, accepted: \.succeeded) {
             NightSleepCompletion(submitted: record, now: Date(), calendar: record.recordingCalendar ?? .current,
-                                 sleepPersistence: sleepPersistence, wakePersistence: wakePersistence).execute()
+                                 sleepPersistence: sleepPersistence, wakePersistence: wakePersistence).execute(keepingEarlierWake: keepingEarlierWake)
         }
     }
 
@@ -542,11 +545,19 @@ struct SleepListView: View {
     private func regenerateForecasts() {
         orchestrator.generate(now: referenceNow(Date()), confirmation: sleepConfirmation)
         forecastsPending = false
+        updateReminders()
         if let coach, let estimate = coach.request.event?.estimate,
            refreshCoach(coach.request.key)?.event?.estimate != estimate {
             self.coach = nil
         }
         finishRefresh()
+    }
+
+    private func updateReminders() {
+        let now = Date()
+        let plan = makePlan(evidence, at: now, calendar: calendar, day: nil,
+                            forecast: orchestrator.homeForecast(at: now, calendar: calendar))
+        SmartReminders.shared.update(plan)
     }
 
     private func retryRefresh() {

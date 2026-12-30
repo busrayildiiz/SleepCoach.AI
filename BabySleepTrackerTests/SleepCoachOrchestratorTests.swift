@@ -1,4 +1,5 @@
 
+import Combine
 import XCTest
 @testable import BabySleepTracker
 
@@ -586,17 +587,13 @@ final class SleepCoachOrchestratorTests: XCTestCase {
 
         llmAgent.response = expectedResponse
 
+        let received = expectation(description: "First coaching response published")
+        let subscription = orchestrator.$llmResponse.dropFirst().first { $0 != nil }
+            .sink { _ in received.fulfill() }
+        defer { subscription.cancel() }
+
         orchestrator.generate(now: now)
-
-        for _ in 0..<100 {
-            if llmAgent.receivedTriggers.count == 1 {
-                break
-            }
-
-            try await Task.sleep(
-                nanoseconds: 10_000_000
-            )
-        }
+        await fulfillment(of: [received], timeout: 1)
 
         XCTAssertEqual(
             llmAgent.receivedTriggers.count,
@@ -607,16 +604,6 @@ final class SleepCoachOrchestratorTests: XCTestCase {
             triggerName(llmAgent.receivedTriggers.first),
             "newDayStarted"
         )
-
-        for _ in 0..<100 {
-            if orchestrator.llmResponse != nil {
-                break
-            }
-
-            try await Task.sleep(
-                nanoseconds: 10_000_000
-            )
-        }
 
         XCTAssertEqual(
             orchestrator.llmResponse?.coachMessage,

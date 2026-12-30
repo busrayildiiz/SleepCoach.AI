@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
 import Security
+import UIKit
+import SwiftUI
 @testable import BabySleepTracker
 
 /// These tests require the hosted iOS XCTest target. Portable crypto tests do not
@@ -105,5 +107,103 @@ private final class RecordingProtectionFileManager: FileManager, @unchecked Send
     override func setAttributes(_ attributes: [FileAttributeKey: Any], ofItemAtPath path: String) throws {
         attributeUpdates.append((path, attributes))
         try FileManager.default.setAttributes(attributes, ofItemAtPath: path)
+    }
+}
+
+final class ProfileEditDraftTests: XCTestCase {
+    private final class MemoryFiles: PrivateVaultFiles {
+        var data: Data?
+        func read() throws -> Data? { data }
+        func replace(with ciphertext: Data) throws { data = ciphertext }
+        func delete() throws { data = nil }
+    }
+
+    private final class MemoryKeys: PrivateVaultKeys {
+        var key: Data?
+        func read() throws -> Data? { key }
+        func create(_ proposed: Data) throws -> Data { key = proposed; return proposed }
+        func delete() throws { key = nil }
+    }
+
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let calendar = Calendar(identifier: .gregorian)
+
+    private func fixture() throws -> SecureDataStore {
+        let store = SecureDataStore(files: MemoryFiles(), keys: MemoryKeys())
+        try store.write(["babyName": "Luna", "parentName": "Alex", "babyBirthDate": 1_730_000_000.0,
+                         "avatarImageData": Data([1, 2]), "sleepRecords": Data([3, 4])])
+        return store
+    }
+
+    @MainActor
+    func testProfileAvatarAndCameraPhotoConversion() throws {
+        let fallback = try XCTUnwrap(ImageRenderer(content: ProfileAvatar(avatarImage: nil)).uiImage)
+        XCTAssertEqual(fallback.size, CGSize(width: 68, height: 68))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 1200, height: 900)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.purple.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let saved = try XCTUnwrap(UIImage(data: ProfileAvatar.photoData(from: image)))
+        XCTAssertEqual(saved.size, CGSize(width: 512, height: 384))
+        XCTAssertThrowsError(try ProfileAvatar.photoData(from: UIImage()))
+    }
+
+    func testNameEditPreservesMissingRoutineAndLegacyBirthDate() throws {
+        let store = try fixture()
+        let original = try ProfileEditDraft(store: store)
+        var draft = original
+        draft.babyName = "  Maya "
+        try draft.save(to: store, original: original, now: now, calendar: calendar)
+        XCTAssertEqual(store.string(forKey: "babyName"), "Maya")
+        XCTAssertEqual(store.object(forKey: "babyBirthDate") as? Date, Date(timeIntervalSince1970: 1_730_000_000))
+        XCTAssertNil(SleepRoutine.load(defaults: store))
+        XCTAssertEqual(store.data(forKey: "avatarImageData"), Data([1, 2]))
+    }
+
+    func testPhotoAndRoutineEditsStayLocalUntilSavedTogether() throws {
+        let store = try fixture()
+        try store.write(["typicalWakeHour": 7.0, "typicalWakeMinute": 30.0])
+        let original = try ProfileEditDraft(store: store)
+        XCTAssertEqual(original.wake, 450)
+        var draft = original
+        draft.photo = nil
+        draft.wake = nil
+        draft.bedtime = 20 * 60 + 15
+        XCTAssertEqual(try ProfileEditDraft(store: store), original)
+        try draft.save(to: store, original: original, now: now, calendar: calendar)
+        XCTAssertNil(store.data(forKey: "avatarImageData"))
+        XCTAssertNil(store.object(forKey: "typicalWakeHour"))
+        XCTAssertNil(store.object(forKey: "typicalWakeMinute"))
+        XCTAssertEqual(SleepRoutine.load(defaults: store)?.bedHour, 20)
+        XCTAssertEqual(SleepRoutine.load(defaults: store)?.bedMinute, 15)
+        XCTAssertEqual(store.data(forKey: "sleepRecords"), Data([3, 4]))
+    }
+
+    func testOpenDraftCannotOverwriteNewerRoutine() throws {
+        let store = try fixture()
+        let original = try ProfileEditDraft(store: store)
+        var draft = original
+        draft.wake = 450
+        try store.write(["typicalWakeHour": 8.0, "typicalWakeMinute": 15.0])
+        XCTAssertThrowsError(try draft.save(to: store, original: original, now: now, calendar: calendar))
+        XCTAssertEqual(try ProfileEditDraft(store: store).wake, 495)
+    }
+
+    func testInvalidOrStaleEditCannotReplaceProfile() throws {
+        let store = try fixture()
+        let original = try ProfileEditDraft(store: store)
+        var draft = original
+        draft.photo = Data([7])
+        draft.babyName = " "
+        XCTAssertThrowsError(try draft.save(to: store, original: original, now: now, calendar: calendar))
+        XCTAssertEqual(try ProfileEditDraft(store: store), original)
+        draft.babyName = "Maya"
+        store.reload()
+        XCTAssertThrowsError(try draft.save(to: store, original: original, now: now, calendar: calendar))
+        XCTAssertEqual(store.string(forKey: "babyName"), "Luna")
+        XCTAssertEqual(store.data(forKey: "avatarImageData"), Data([1, 2]))
     }
 }
