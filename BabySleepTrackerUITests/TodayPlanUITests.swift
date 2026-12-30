@@ -329,7 +329,7 @@ final class TodayPlanUITests: XCTestCase {
             let app = launch("nap-without-bedtime", dark: dark, arcReferenceNow: reference)
             app.buttons["History"].tap()
             let day = app.buttons["history.strip.\(Int(yesterday.timeIntervalSince1970))"]
-            XCTAssertTrue(day.existsOrWait(timeout: 5))
+            XCTAssertTrue(waitUntilHittable(day))
             day.tap()
             let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
             let addRecord = app.buttons["history.records.add"]
@@ -337,7 +337,7 @@ final class TodayPlanUITests: XCTestCase {
             let nap = app.buttons["history.records.nap"]
             let night = app.buttons["history.records.night"]
             XCTAssertTrue(nap.existsOrWait(timeout: 5))
-            XCTAssertTrue(night.isHittable)
+            XCTAssertTrue(waitUntilHittable(night))
             XCTAssertFalse(app.buttons["history.records.wake"].exists)
             XCTAssertFalse(app.buttons["Day details"].exists)
             capture("history-add-\(dark ? "dark" : "light")", app: app)

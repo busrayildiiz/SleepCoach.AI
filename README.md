@@ -479,6 +479,8 @@ xcodebuild test \
 
 Substitute an available destination when using another simulator/runtime. Native app and simulator tests require macOS and Xcode.
 
+History UI tests wait for controls to accept taps during tab transitions and verify that Week stays selected after switching to Home and back.
+
 The [Settings UI tests](BabySleepTrackerUITests/PrivacyUITests.swift) verify appearance and Quiet Hours after a relaunch. Session tests pause a simulated token refresh until sign-out to check that a late reply cannot restore the session.
 
 [Reminder tests](BabySleepTrackerTests/SmartReminderTests.swift) cover notification timing and Quiet Hours. For Debug family sync, [OfflineSync tests](Packages/OfflineSync/Tests/OfflineSyncTests) simulate network responses, [checkpoint tests](BabySleepTrackerTests/VaultSyncCheckpointTests.swift) exercise the encrypted vault, and [PostgreSQL tests](supabase/tests/access.sql) check access after a new invitation.

@@ -1,6 +1,16 @@
 import XCTest
 
 extension XCTestCase {
+    // SwiftUI can expose a button before the incoming tab or sheet accepts taps.
+    @MainActor
+    func waitUntilHittable(_ element: XCUIElement) -> Bool {
+        if element.exists && element.isHittable { return true }
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: element
+        )
+        return XCTWaiter.wait(for: [ready], timeout: 5) == .completed
+    }
+
     /// Close the app through the instance that launched it, before the next test starts.
     @MainActor
     func makeTestApplication() -> XCUIApplication {

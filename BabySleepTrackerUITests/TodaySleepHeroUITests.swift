@@ -162,7 +162,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         let owner = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH 'history.strip.' AND value CONTAINS 'Day in progress'"
         )).firstMatch
-        XCTAssertTrue(owner.existsOrWait(timeout: 5))
+        XCTAssertTrue(waitUntilHittable(owner))
         if !owner.isSelected { owner.tap() }
         let segment = app.buttons["history.arc.22222222-2222-2222-2222-222222222222"]
         let total = app.buttons["history.overview.total"]
@@ -673,11 +673,6 @@ extension TodaySleepHeroUITests {
         let number = value.split(whereSeparator: \.isWhitespace).first.flatMap { Int($0) }
         return try XCTUnwrap(number.flatMap { (0...59).contains($0) ? $0 : nil },
                             "Expected a minute from 0 through 59 in the wheel value '\(value)'.")
-    }
-
-    private func waitUntilHittable(_ element: XCUIElement) -> Bool {
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: element)
-        return XCTWaiter.wait(for: [ready], timeout: 5) == .completed
     }
 
     private func selectHistoricalDate(_ date: Date, from initialDay: Date, calendar: Calendar, in app: XCUIApplication) {
