@@ -115,6 +115,10 @@ The [eligibility model](BabySleepTracker/Models/LearningEligibility.swift) and [
 
 - **Wake-up tracking** — Log an observed morning wake, recover a missing past wake, or correct a saved time. A linked correction asks for confirmation before changing both records.
 
+- **Adjust recording times** — Drag the minute ruler or use the five-minute buttons for morning wake and Finish Nap. In a nap or night sleep, tap Start or End to reveal the ruler, then tap the pencil for the date and time picker. Use Still sleeping to leave an end open. Start settling or enter minutes below the sleep card to track time before sleep.
+
+- **Add Awake Break** — Choose the wake time and a duration of 5, 10, 15, 20 or 30 minutes. Adjust by one minute or edit the return to sleep directly. The sheet shows the new net sleep for a completed session, including breaks that cross midnight.
+
 - **Wake periods** — Add awake intervals inside naps or night sleep and subtract them from net sleep.
 
 - **Smart home dashboard** — See the next nap, bedtime window, daily rhythm, wake-up status, and sleep summary. Open the guidance for a specific sleep to see the assumptions behind it.

@@ -61,6 +61,11 @@ struct SleepListView: View {
             }
         }
 
+        var usesFullScreenCover: Bool {
+            if case .addBreak = self { return false }
+            return isRecording
+        }
+
         var id: String {
             switch self {
             case .addSleep(let record, let date): return "sleep-\(record?.id.uuidString ?? "new")-\(date.timeIntervalSince1970)"
@@ -270,13 +275,13 @@ struct SleepListView: View {
         coach = nil
     }
 
-    private func presentationSheet(recording: Bool) -> Binding<ActiveSheet?> {
+    private func presentationSheet(recording fullScreen: Bool) -> Binding<ActiveSheet?> {
         Binding(get: {
-            guard let sheet = activeSheet, sheet.isRecording == recording else { return nil }
+            guard let sheet = activeSheet, sheet.usesFullScreenCover == fullScreen else { return nil }
             return sheet
         }, set: { value in
             if let value { activeSheet = value }
-            else if activeSheet?.isRecording == recording {
+            else if activeSheet?.usesFullScreenCover == fullScreen {
                 if case .dayDetail? = activeSheet, update?.surface == .dayDetail { update = nil }
                 activeSheet = nil
             }

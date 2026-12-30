@@ -45,6 +45,7 @@ struct TestScrollViewport {
     let app: XCUIApplication
     let scroll: XCUIElement
     var navigation: XCUIElement? = nil
+    var footer: XCUIElement? = nil
 
     static func home(_ app: XCUIApplication) -> Self {
         Self(app: app, scroll: app.scrollViews["home.scroll"])
@@ -52,6 +53,12 @@ struct TestScrollViewport {
 
     static func dayDetail(_ app: XCUIApplication) -> Self {
         Self(app: app, scroll: app.scrollViews["history.day.scroll"], navigation: app.navigationBars["Day detail"])
+    }
+
+    static func recording(_ app: XCUIApplication, title: String, prefix: String = "recording",
+                          saveID: String? = nil) -> Self {
+        Self(app: app, scroll: app.scrollViews["\(prefix).scroll"], navigation: app.navigationBars[title],
+             footer: app.buttons[saveID ?? "\(prefix).save"])
     }
 
     func reveal(_ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -81,7 +88,9 @@ struct TestScrollViewport {
             let screen = window.frame
             let body = screen.intersection(scroll.frame)
             let top = max(body.minY, navigation?.frame.maxY ?? screen.minY + 44)
-            viewport = CGRect(x: body.minX, y: top, width: body.width, height: max(0, body.maxY - top))
+            // The recording footer starts 12 points above the fixed save button.
+            let bottom = footer.flatMap { $0.exists ? min(body.maxY, $0.frame.minY - 12) : nil } ?? body.maxY
+            viewport = CGRect(x: body.minX, y: top, width: body.width, height: max(0, bottom - top))
                 .insetBy(dx: 2, dy: 4)
             guard !viewport.isEmpty else { break }
 

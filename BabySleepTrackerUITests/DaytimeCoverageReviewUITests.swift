@@ -359,26 +359,26 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         edit.tap()
         let editor = app.navigationBars["Historical Morning Wake"]
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
-        let picker = app.descendants(matching: .any).matching(identifier: "history.wake.dateTime").firstMatch
+        let form = TestScrollViewport.recording(app, title: "Historical Morning Wake", prefix: "history.wake")
+        let picker = app.datePickers["history.wake.dateTime"]
+        let editTime = app.buttons["history.wake.dateTime.edit"]
+        XCTAssertFalse(picker.exists)
+        form.tap(editTime)
         XCTAssertTrue(picker.existsOrWait(timeout: 5))
-        let minute = app.pickerWheels.element(boundBy: 1)
-        let opensCompactPicker = !minute.exists
-        if opensCompactPicker {
-            let timeButton = picker.buttons.firstMatch
-            (timeButton.exists ? timeButton : picker).tap()
-        }
+        form.reveal(picker)
+        let minute = picker.pickerWheels.element(boundBy: 1)
         XCTAssertTrue(minute.existsOrWait(timeout: 5), app.debugDescription)
         minute.adjust(toPickerWheelValue: "15")
-        if opensCompactPicker && minute.exists {
-            editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
+        form.tap(editTime)
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: picker)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed)
 
         let saveWake = app.buttons["history.wake.save"]
         reveal(saveWake, in: app, requireHittable: false)
         XCTAssertFalse(saveWake.isEnabled)
         let confirmation = app.switches["history.wake.confirmation"]
         let control = confirmation.switches.firstMatch
-        reveal(control, in: app, towardTop: true)
+        form.reveal(control)
         control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         reveal(saveWake, in: app)
         XCTAssertTrue(saveWake.isEnabled)

@@ -112,14 +112,141 @@ struct SleepListSheetRouter: View {
             let wakes = DailyWakeRecordPersistence().load() ?? []
             let existing = DailyWakeRecord.uniqueObservation(in: wakes, on: morning,
                 at: max(Date(), todayWakeTime ?? .distantPast), calendar: calendar)
-            let routineWake = association.flatMap { SleepRoutine.load(defaults: SecureDataStore.shared)?.wake(on: $0.morning, calendar: $0.calendar) }
-            let suggestion = existing?.wakeTime ?? routineWake ?? todayWakeTime ?? defaultWakeTime
+            let routineWake = SleepRoutine.load(defaults: SecureDataStore.shared)?.wake(on: morning, calendar: calendar)
+            let suggestion = existing?.wakeTime ?? (association == nil ? nil : routineWake) ?? todayWakeTime ?? defaultWakeTime
             let time = RecordingEndpointSelection.combine(day: morning, time: suggestion,
                 preserving: suggestion, calendar: calendar) ?? morning
             WakeTimeEditorView(
-                initialTime: time, association: association, calendar: calendar, existing: existing,
+                initialTime: time, association: association, calendar: calendar, existing: existing, usualWake: routineWake,
                 onSave: onWakeTimeSave
             )
+        }
+    }
+}
+
+// MARK: - Single-time recording
+
+enum RecordingMomentPrompt {
+    case wake, confirmMorning, finishNap
+
+    var title: LocalizedStringKey {
+        if self == .finishNap { return "When did the nap end?" }
+        let name = SecureDataStore.shared.string(forKey: "babyName")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let baby = name.isEmpty ? "your baby" : name
+        return self == .confirmMorning ? "Is \(baby) up for the day?" : "When did \(baby) wake up?"
+    }
+}
+
+struct RecordingMomentCard<Context: View, Details: View>: View {
+    let prompt: RecordingMomentPrompt
+    let timeLabel: LocalizedStringKey
+    @Binding var selection: Date
+    @Binding var expanded: Bool
+    let calendar: Calendar
+    let identifier: String
+    var fixedDay: Date? = nil
+    var wheelIdentifier: String? = nil
+    var wheelLocale: Locale? = nil
+    var editingDisabled = false
+    @ViewBuilder let context: () -> Context
+    @ViewBuilder let details: () -> Details
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        VStack(spacing: 22) {
+            VStack(spacing: 8) {
+                RecordingArt.wake.image(size: 112)
+                Text(prompt.title)
+                    .homeFont(23, weight: .bold, relativeTo: .title3)
+                    .foregroundStyle(HomeColor.heading)
+                    .accessibilityAddTraits(.isHeader)
+                context()
+                    .homeFont(14, weight: .medium, relativeTo: .subheadline)
+                    .foregroundStyle(HomeColor.muted)
+            }
+            VStack(spacing: 14) {
+                adjustments
+                if expanded || dynamicType.isAccessibilitySize {
+                    timeWheel
+                        .datePickerStyle(.wheel)
+                        .labelsHidden()
+                        .accessibilityLabel(timeLabel)
+                        .accessibilityIdentifier(wheelIdentifier ?? "\(identifier).time")
+                        .frame(minWidth: 0, maxWidth: .infinity)
+                }
+            }
+            .environment(\.locale, wheelLocale ?? locale)
+            .disabled(editingDisabled)
+            details()
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, dynamicType.isAccessibilitySize ? 0 : 8)
+        .padding(.top, 6)
+    }
+
+    @ViewBuilder private var adjustments: some View {
+        let ruler = RecordingTimeRuler(selection: $selection, calendar: calendar, identifier: identifier, ticksOnly: true)
+        if dynamicType >= .xxLarge {
+            timeControl
+            HStack(spacing: 14) {
+                ruler.step(-5)
+                ruler.step(5)
+            }
+            .buttonStyle(.plain)
+        } else {
+            HStack(spacing: 6) {
+                ruler.step(-5)
+                timeControl.frame(maxWidth: .infinity)
+                ruler.step(5)
+            }
+            .buttonStyle(.plain)
+        }
+        ruler
+    }
+
+    @ViewBuilder private var timeControl: some View {
+        if dynamicType.isAccessibilitySize {
+            time
+        } else {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 6) {
+                    time
+                    Image(systemName: expanded ? "chevron.up" : "pencil")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(HomeColor.accent)
+                }
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(timeLabel)
+            .accessibilityValue(Text(selection, style: .time))
+            .accessibilityHint(expanded ? "Hide the time picker" : "Show the time picker")
+            .accessibilityIdentifier("\(identifier).edit")
+        }
+    }
+
+    private var time: some View {
+        let style = HomeDateFormat(calendar: calendar, locale: wheelLocale ?? locale).base.hour().minute(.twoDigits)
+        var value = selection.formatted(style.attributed)
+        for run in value.runs where run.dateField == .amPM {
+            value[run.range].font = .system(.title3, design: .rounded).weight(.semibold)
+        }
+        return Text(value)
+            .homeFont(46, weight: .bold, relativeTo: .largeTitle)
+            .foregroundStyle(HomeColor.heading)
+            .lineLimit(1)
+            .minimumScaleFactor(0.50)
+    }
+
+    @ViewBuilder private var timeWheel: some View {
+        if let fixedDay, let interval = calendar.dateInterval(of: .day, for: fixedDay) {
+            let lastInstant = Date(timeIntervalSinceReferenceDate: interval.end.timeIntervalSinceReferenceDate.nextDown)
+            DatePicker(timeLabel, selection: $selection, in: interval.start...lastInstant, displayedComponents: .hourAndMinute)
+        } else {
+            DatePicker(timeLabel, selection: $selection, displayedComponents: .hourAndMinute)
         }
     }
 }
@@ -132,6 +259,7 @@ private struct FinishNapEditorView: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.dismiss) private var dismiss
     @State private var draft: NapCompletionDraft
+    @State private var showsTimeWheel = false
     @State private var saveFailed = false
     @State private var cancellationFailed = false
     @State private var failureMessage: String?
@@ -156,52 +284,31 @@ private struct FinishNapEditorView: View {
     @ViewBuilder private func editor(now: Date) -> some View {
         let validation = draft.validationMessage(records: records, now: now)
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 12) {
-                    VStack(spacing: 6) {
-                        Text("When did the nap end?")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(Color.sleepInk)
-                        Text("Started \(RecordingFormat.timestamp(draft.parent.date, calendar: draft.calendar))")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(Color.sleepMuted)
-                            .accessibilityIdentifier("home.nap.start")
-                    }
-                    .multilineTextAlignment(.center)
+            RecordingScreen(title: "Finish Nap", saveTitle: "Save End Time",
+                            saveEnabled: validation == nil && !draft.isSubmitted, onCancel: cancel, onSave: save,
+                            spacing: 16, identifierPrefix: "home.nap",
+                            saveIdentifier: "recording.save", usesHorizon: true) {
+                RecordingMomentCard(prompt: .finishNap, timeLabel: "Nap end time",
+                                    selection: pickerBinding(changesDay: false), expanded: $showsTimeWheel,
+                                    calendar: draft.calendar, identifier: "home.nap.end") {
+                    Text("Nap started at \(RecordingFormat.timestamp(draft.parent.date, calendar: draft.calendar)).")
+                        .accessibilityIdentifier("home.nap.start")
                     DatePicker("End date", selection: pickerBinding(changesDay: true), displayedComponents: .date)
                         .datePickerStyle(.compact)
                         .accessibilityIdentifier("home.nap.end.date")
-                    DatePicker("Nap end time", selection: pickerBinding(changesDay: false), displayedComponents: .hourAndMinute)
-                        .datePickerStyle(.wheel)
-                        .labelsHidden()
-                        .accessibilityLabel("Nap end time")
-                        .accessibilityIdentifier("home.nap.end.time")
-                        .frame(maxWidth: .infinity)
+                } details: {
+                    if validation == nil, let minutes = napMinutes {
+                        Text("Nap duration  \(TimeFormat.minutes(minutes))")
+                            .homeFont(15, weight: .semibold)
+                            .foregroundStyle(HomeColor.heading)
+                            .accessibilityIdentifier("home.nap.duration")
+                    }
                     Text(RecordingFormat.timestamp(draft.end, calendar: draft.calendar))
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(Color.sleepMuted)
+                        .homeFont(13, weight: .medium, relativeTo: .footnote)
+                        .foregroundStyle(HomeColor.muted)
                         .accessibilityIdentifier("home.nap.end.selection")
-                    if let validation { RecordingValidation(message: validation) }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 16)
-            }
-            .background(Color.sleepBackground)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                RecordingSaveButton(title: "Save End Time", enabled: validation == nil && !draft.isSubmitted, action: save)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
-                    .padding(.bottom, 16)
-                    .background(Color.sleepBackground)
-            }
-            .navigationTitle("Finish Nap")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: cancel)
-                        .accessibilityIdentifier("home.nap.cancel")
-                }
+                if let validation { RecordingValidation(message: validation) }
             }
         }
         .alert(cancellationFailed ? "Could Not Cancel" : "Could Not Finish Nap", isPresented: $saveFailed) {
@@ -213,11 +320,17 @@ private struct FinishNapEditorView: View {
         }
         .environment(\.calendar, draft.calendar)
         .environment(\.timeZone, draft.calendar.timeZone)
-        .tint(RecordingColor.accent)
-        .presentationDetents(dynamicType.isAccessibilitySize ? [.large] : [.height(520), .large])
+        .tint(HomeColor.accent)
+        .presentationDetents(dynamicType >= .xxLarge || showsTimeWheel ? [.large] : [.height(640), .large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(draft.requiresExplicitCancellation)
         .onDisappear { _ = draft.abandon() }
+    }
+
+    private var napMinutes: Int? {
+        let breaks = records.filter { $0.kind == .break && $0.parentNapID == draft.parent.id }
+        guard breaks.allSatisfy({ $0.completedEnd(at: draft.end) != nil }) else { return nil }
+        return draft.parent.totalMinutes(breaks: breaks, at: draft.end)
     }
 
     private func save() {
@@ -243,10 +356,12 @@ struct WakeTimeEditorView: View {
     let onSave: ((Date, WakeObservationCapture?, HomeWakeOperation, Calendar) -> String?)?
     let onCorrectionSave: ((MorningWakeCorrectionDraft, Date, MorningWakeCorrectionConfirmation?) -> MorningWakeCorrectionOutcome)?
     let association: AssociatedHomeWake?
+    let usualWake: Date?
     @State private var calendar: Calendar
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.dismiss) private var dismiss
     @State private var draft: WakeObservationDraft?
+    @State private var showsTimeWheel = false
     @State private var correctionDraft: MorningWakeCorrectionDraft?
     @State private var correctionSelection: Date
     @State private var pairedConfirmation: MorningWakeCorrectionConfirmation?
@@ -259,10 +374,12 @@ struct WakeTimeEditorView: View {
     @State private var confirmAbandonCorrection = false
 
     init(initialTime: Date, association: AssociatedHomeWake?, calendar: Calendar, existing: DailyWakeRecord?,
+         usualWake: Date? = nil,
          onSave: @escaping (Date, WakeObservationCapture?, HomeWakeOperation, Calendar) -> String?) {
         self.onSave = onSave
         onCorrectionSave = nil
         self.association = association
+        self.usualWake = usualWake
         _calendar = State(initialValue: calendar)
         _draft = State(initialValue: WakeObservationDraft(initial: initialTime, existing: existing))
         _correctionSelection = State(initialValue: initialTime)
@@ -273,6 +390,7 @@ struct WakeTimeEditorView: View {
         self.onSave = nil
         onCorrectionSave = onSave
         association = nil
+        usualWake = nil
         _calendar = State(initialValue: correction.context.calendar)
         _correctionDraft = State(initialValue: correction)
         _correctionSelection = State(initialValue: correction.context.wake.wakeTime)
@@ -295,9 +413,9 @@ struct WakeTimeEditorView: View {
             }
         })
     }
-    private var saveTitle: LocalizedStringKey {
+    private var saveTitle: String {
         if isCorrection { return correctionDraft?.pendingTime == nil ? "Save Changes" : "Retry Save" }
-        return association == nil ? "Save" : "Save and End Sleep"
+        return association == nil ? "Save wake time" : "Save and End Sleep"
     }
 
     @ViewBuilder private var explanation: some View {
@@ -308,94 +426,84 @@ struct WakeTimeEditorView: View {
             Text("Correct the morning wake time you observed.")
         } else {
             Text(association.map { "This also ends the night started \(RecordingFormat.timestamp($0.nightStart, calendar: calendar))." }
-                 ?? "Record an observed wake time to help plan today.")
+                 ?? "I’ll use this time to plan the first nap.")
         }
     }
 
-    @ViewBuilder private var wakePicker: some View {
-        if let context = correctionDraft?.context,
-           let interval = calendar.dateInterval(of: .day, for: context.day) {
-            let lastInstant = Date(timeIntervalSinceReferenceDate: interval.end.timeIntervalSinceReferenceDate.nextDown)
-            DatePicker("Wake-up time", selection: selection, in: interval.start...lastInstant,
-                       displayedComponents: .hourAndMinute)
-        } else {
-            DatePicker("Wake-up time", selection: selection, displayedComponents: .hourAndMinute)
+    private func shortcut(_ title: LocalizedStringKey, time: Date, id: String) -> some View {
+        let selected = calendar.isDate(selectedTime, equalTo: time, toGranularity: .minute)
+        return Button {
+            selection.wrappedValue = time
+        } label: {
+            (Text(title) + Text(" · ") + Text(time, style: .time))
+                .homeFont(14, weight: .semibold, relativeTo: .subheadline)
+                .foregroundStyle(selected ? HomeColor.accent : HomeColor.muted)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(selected ? HomeColor.inset : HomeColor.card, in: Capsule())
+                .overlay(Capsule().strokeBorder(selected ? HomeColor.ribbon : HomeColor.line))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("home.wake.\(id)")
+    }
+
+    private var shortcuts: some View {
+        TimelineView(.everyMinute) { context in
+            if calendar.isDate(selectedTime, inSameDayAs: context.date) {
+                let layout = dynamicType >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    if let usualWake, calendar.isDate(usualWake, inSameDayAs: context.date) {
+                        shortcut("Usual", time: usualWake, id: "usual")
+                            .disabled(usualWake > context.date)
+                            .opacity(usualWake > context.date ? 0.5 : 1)
+                    }
+                    shortcut("Now", time: RecordingEndpointSelection.minute(context.date, calendar: calendar), id: "now")
+                }
+                .frame(maxWidth: dynamicType >= .xxLarge ? .infinity : 312)
+            }
         }
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    ZStack {
-                        Circle().fill(Color.orange.opacity(0.12)).frame(width: 58, height: 58)
-                        Image(systemName: "sunrise.fill")
-                            .font(.system(size: 27, weight: .semibold))
-                            .foregroundStyle(Color.orange)
+            RecordingScreen(title: isCorrection ? "Edit Morning Wake" : association == nil ? "Morning wake" : "Morning Wake",
+                            saveTitle: saveTitle, saveEnabled: true, onCancel: {
+                                if correctionDraft?.pendingTime != nil { confirmAbandonCorrection = true }
+                                else { cancel() }
+                            }, onSave: {
+                                if draft?.needsTimeConfirmation == true && !requiresExplicitCancellation {
+                                    confirmSuggestedTime = true
+                                } else {
+                                    save()
+                                }
+                            }, spacing: 16, identifierPrefix: "home.wake", usesHorizon: true) {
+                RecordingMomentCard(prompt: association == nil ? .wake : .confirmMorning, timeLabel: "Wake-up time",
+                                    selection: selection, expanded: $showsTimeWheel, calendar: calendar,
+                                    identifier: "home.wake",
+                                    fixedDay: correctionDraft?.context.day,
+                                    editingDisabled: correctionDraft?.pendingTime != nil) {
+                    explanation
+                    if let morning = correctionDraft?.context.day ?? association?.morning {
+                        Text("Wake date \(RecordingFormat.date(morning, calendar: calendar))")
+                            .accessibilityIdentifier("home.wake.date")
                     }
-                    VStack(spacing: 6) {
-                        Text("When did your baby wake up?")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(Color.sleepInk)
-                            .multilineTextAlignment(.center)
-                        explanation
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(Color.sleepMuted)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                        if let morning = correctionDraft?.context.day ?? association?.morning {
-                            Text("Wake date \(RecordingFormat.date(morning, calendar: calendar))")
-                                .font(.subheadline.weight(.semibold))
-                                .accessibilityIdentifier("home.wake.date")
-                        }
-                    }
-                    wakePicker
-                        .datePickerStyle(.wheel)
-                        .labelsHidden()
-                        .accessibilityLabel("Wake-up time")
-                        .accessibilityIdentifier("home.wake.time")
-                        .frame(maxWidth: .infinity)
-                        .disabled(correctionDraft?.pendingTime != nil)
+                } details: {
                     if isCorrection {
                         Text(RecordingFormat.timestamp(selectedTime, calendar: calendar))
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(Color.sleepMuted)
-                            .multilineTextAlignment(.center)
+                            .homeFont(13, weight: .medium, relativeTo: .footnote)
+                            .foregroundStyle(HomeColor.muted)
                             .accessibilityIdentifier("home.wake.selection")
                         if correctionDraft?.pendingTime != nil {
                             Text("This correction has not finished. Retry the same time to complete it.")
                                 .font(.footnote)
                                 .foregroundStyle(ObservationStatusColor.caution)
-                                .multilineTextAlignment(.center)
                                 .accessibilityIdentifier("home.wake.pending")
                         }
+                    } else {
+                        shortcuts
                     }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 24)
-                .padding(.horizontal, isCorrection ? 20 : 0)
-                .padding(.bottom, 16)
-            }
-            .accessibilityIdentifier("home.wake.scroll")
-            .background(Color.sleepBackground)
-            .navigationTitle(isCorrection ? "Edit Morning Wake" : association == nil ? "Today's Wake-up" : "Morning Wake")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
-                        if correctionDraft?.pendingTime != nil { confirmAbandonCorrection = true }
-                        else { cancel() }
-                    }.accessibilityIdentifier("home.wake.cancel")
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(saveTitle) {
-                        if draft?.needsTimeConfirmation == true && !requiresExplicitCancellation {
-                            confirmSuggestedTime = true
-                        } else {
-                            save()
-                        }
-                    }.accessibilityIdentifier("home.wake.save")
-                        .fontWeight(.semibold)
                 }
             }
         }
@@ -439,8 +547,9 @@ struct WakeTimeEditorView: View {
         }
         .environment(\.calendar, calendar)
         .environment(\.timeZone, calendar.timeZone)
-        .tint(Color.sleepPurpleDeep)
-        .presentationDetents(dynamicType.isAccessibilitySize || isCorrection ? [.large] : [.height(390), .large])
+        .tint(HomeColor.accent)
+        .presentationDetents(dynamicType >= .xxLarge || isCorrection || showsTimeWheel
+                             ? [.large] : [.height(610), .large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(requiresExplicitCancellation)
         .onDisappear { _ = abandon() }

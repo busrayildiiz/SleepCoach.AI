@@ -90,9 +90,9 @@ final class TodayPlanUITests: XCTestCase {
 
         let home = TestScrollViewport.home(app)
         home.tap(event("morningWake", app: app))
-        let wakeEditor = app.navigationBars["Today's Wake-up"]
+        let wakeEditor = app.navigationBars["Morning wake"]
         XCTAssertTrue(wakeEditor.existsOrWait(timeout: 5))
-        XCTAssertTrue(app.datePickers["home.wake.time"].exists)
+        XCTAssertTrue(wakeTimePicker(app, title: "Morning wake").exists)
         app.buttons["home.wake.cancel"].tap()
         waitForDismissal(wakeEditor)
 
@@ -157,24 +157,38 @@ final class TodayPlanUITests: XCTestCase {
             let displayDate = Date.FormatStyle(date: .long, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
             XCTAssertTrue(app.staticTexts[expectedDay.formatted(displayDate)].exists)
             XCTAssertFalse(app.datePickers["history.wake.date"].exists)
-            let wheels = app.datePickers["history.wake.dateTime"].pickerWheels
+            let wakeForm = TestScrollViewport.recording(app, title: "Historical Morning Wake", prefix: "history.wake")
+            let timePicker = app.datePickers["history.wake.dateTime"]
+            let editTime = app.buttons["history.wake.dateTime.edit"]
+            XCTAssertFalse(timePicker.exists)
+            XCTAssertFalse(app.buttons["history.wake.dateTime.earlier"].isEnabled,
+                           "The quick ruler cannot move midnight into the previous day.")
+            wakeForm.tap(editTime)
+            let wheels = timePicker.pickerWheels
             let hour = wheels.element(boundBy: 0)
             let minute = wheels.element(boundBy: 1)
             XCTAssertTrue(minute.waitForExistence(timeout: 5))
+            wakeForm.reveal(timePicker)
             XCTAssertEqual(wheels.count, 2)
             let paddedHour = (hour.value as? String)?.hasPrefix("00") == true
             hour.adjust(toPickerWheelValue: paddedHour ? "07" : "7")
             minute.adjust(toPickerWheelValue: "30")
+            wakeForm.tap(editTime)
+            waitForDismissal(timePicker)
             let saveWake = app.buttons["history.wake.save"]
             XCTAssertFalse(saveWake.isEnabled)
             XCTAssertGreaterThanOrEqual(saveWake.frame.height, 52)
             let observed = app.switches["history.wake.confirmation"]
             let toggle = observed.switches.firstMatch
+            wakeForm.reveal(toggle.exists ? toggle : observed)
             (toggle.exists ? toggle : observed).tap()
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: saveWake)
             XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
             XCTAssertTrue(saveWake.isHittable)
             capture(dark ? "historical-wake-confirmed-dark" : "historical-wake-confirmed-light", app: app)
+            wakeForm.tap(editTime)
+            XCTAssertTrue(minute.waitForExistence(timeout: 5))
+            wakeForm.reveal(timePicker)
             minute.adjust(toPickerWheelValue: "15")
             let reset = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: saveWake)
             XCTAssertEqual(XCTWaiter.wait(for: [reset], timeout: 5), .completed)
@@ -801,7 +815,7 @@ final class TodayPlanUITests: XCTestCase {
         let dayLabel = openDayDetailForWakeCorrection(app)
         openWakeCorrection(app)
         assertWakeSelection("8:20", app: app)
-        let wheels = app.datePickers["home.wake.time"].pickerWheels
+        let wheels = wakeTimePicker(app).pickerWheels
         let hour = wheels.element(boundBy: 0)
         revealWakeControl(hour, app: app, editor: true)
         if wheels.count == 3 {
@@ -862,9 +876,17 @@ final class TodayPlanUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed, selected.label)
     }
 
-    private func selectWakeMinute(_ minute: String, app: XCUIApplication) {
+    private func wakeTimePicker(_ app: XCUIApplication, title: String = "Edit Morning Wake") -> XCUIElement {
         let picker = app.datePickers["home.wake.time"]
+        if !picker.exists {
+            TestScrollViewport.recording(app, title: title, prefix: "home.wake").tap(app.buttons["home.wake.edit"])
+        }
         XCTAssertTrue(picker.existsOrWait(timeout: 5), app.debugDescription)
+        return picker
+    }
+
+    private func selectWakeMinute(_ minute: String, app: XCUIApplication) {
+        let picker = wakeTimePicker(app)
         let minuteWheel = picker.pickerWheels.element(boundBy: 1)
         revealWakeControl(minuteWheel, app: app, editor: true)
         XCTAssertTrue(minuteWheel.isEnabled && minuteWheel.isHittable)

@@ -307,6 +307,16 @@ struct RecordingEndpointSelection {
         calendar.dateInterval(of: .minute, for: date)?.start ?? date
     }
 
+    /// A horizontal adjustment can cross a clock change, but never the selected
+    /// local date. Leaving the ruler in place preserves a recorded timestamp.
+    static func adjustedMinute(_ date: Date, by amount: Int, calendar: Calendar) -> Date? {
+        guard amount != 0 else { return date }
+        let anchor = minute(date, calendar: calendar)
+        guard let next = calendar.date(byAdding: .minute, value: amount, to: anchor),
+              calendar.isDate(next, inSameDayAs: date) else { return nil }
+        return next
+    }
+
     static func combine(day: Date, time: Date, preserving existing: Date, calendar: Calendar) -> Date? {
         let components = calendar.dateComponents([.hour, .minute], from: time)
         guard let hour = components.hour, let minute = components.minute else { return nil }
@@ -480,9 +490,12 @@ struct RecordingSubmission {
     }
 
     mutating func submit(draft: AwakeBreakDraft, existing: [SleepRecord], now: Date,
+                         confirmedEndOrDuration: Bool = true,
                          save: (SleepRecord) -> Bool, dismiss: () -> Void) {
         guard var record = draft.record(existing: existing, now: now) else { return }
-        record.observationCapture = draft.captureForSubmission(record)
+        // Moving the start also moves the suggested end. That automatic change
+        // is not the parent's confirmation of a second observation.
+        if confirmedEndOrDuration { record.observationCapture = draft.captureForSubmission(record) }
         submit(record, save: save, dismiss: dismiss)
     }
 

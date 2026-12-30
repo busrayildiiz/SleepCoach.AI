@@ -152,11 +152,13 @@ struct HistoryView: View {
         .sheet(isPresented: $picker) { datePicker }
         .sheet(item: $editor, onDismiss: refresh) { destination in router(destination) }
         .fullScreenCover(item: $sleepEditor, onDismiss: refresh) { destination in router(destination) }
-        .fullScreenCover(item: $pause, onDismiss: refresh) { record in
+        .sheet(item: $pause, onDismiss: refresh) { record in
             if let parent = accounting.records.first(where: { $0.id == record.parentNapID && $0.kind != .break }) {
                 AddBreakView(parent: parent, editingBreak: record,
                     existingBreaks: accounting.records.filter { $0.parentNapID == parent.id && $0.kind == .break },
                     records: accounting.records, onSave: save)
+                    .environment(\.calendar, calendar)
+                    .environment(\.timeZone, calendar.timeZone)
             } else {
                 Button("Session unavailable. Close") { pause = nil }
             }

@@ -30,7 +30,7 @@ final class HomeDashboardCardUITests: XCTestCase {
 
     private func revealWakePickerHour(_ hour: XCUIElement, in picker: XCUIElement, app: XCUIApplication) {
         let scroll = app.scrollViews["home.wake.scroll"]
-        let navigation = app.navigationBars["Today's Wake-up"]
+        let navigation = app.navigationBars["Morning wake"]
         var previousY: CGFloat?
         var stalledMoves = 0
         for move in 0...4 {
@@ -74,11 +74,17 @@ final class HomeDashboardCardUITests: XCTestCase {
         let app = launch()
         screenshot("wake-visible", app: app)
         tapVisibleRecordingCard(app.buttons["home.wake.open"], app: app)
-        XCTAssertTrue(app.navigationBars["Today's Wake-up"].existsOrWait(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Morning wake"].existsOrWait(timeout: 5))
 
         // The suggested 07:00 is still in the future when CI runs after midnight.
         // Enter an observed time that has already elapsed on the local wake day.
         let picker = app.datePickers["home.wake.time"]
+        XCTAssertFalse(picker.exists)
+        XCTAssertTrue(app.buttons["home.wake.now"].exists)
+        XCTAssertTrue(app.buttons["home.wake.earlier"].exists)
+        XCTAssertTrue(app.buttons["home.wake.later"].exists)
+        TestScrollViewport.recording(app, title: "Morning wake", prefix: "home.wake")
+            .tap(app.buttons["home.wake.edit"])
         XCTAssertTrue(picker.existsOrWait(timeout: 5), app.debugDescription)
         let wheels = picker.pickerWheels
         XCTAssertTrue(wheels.count == 2 || wheels.count == 3, picker.debugDescription)
@@ -109,7 +115,7 @@ final class HomeDashboardCardUITests: XCTestCase {
         app.buttons["home.wake.save"].tap()
         XCTAssertFalse(app.buttons["Confirm and Save"].exists,
                        "An explicitly edited wake time must not use the untouched-time confirmation.")
-        disappears(app.navigationBars["Today's Wake-up"])
+        disappears(app.navigationBars["Morning wake"])
         dismissSavedPlanUpdate(in: app) {
             let rows = app.descendants(matching: .any).matching(identifier: "home.update.change")
             XCTAssertEqual(rows.count, 1)
@@ -131,9 +137,9 @@ final class HomeDashboardCardUITests: XCTestCase {
         app.buttons["Confirm and Save"].tap()
         XCTAssertTrue(app.alerts["Could not save wake time"].existsOrWait(timeout: 5))
         app.alerts.buttons["OK"].tap()
-        XCTAssertTrue(app.navigationBars["Today's Wake-up"].exists)
+        XCTAssertTrue(app.navigationBars["Morning wake"].exists)
         app.buttons["home.wake.cancel"].tap()
-        disappears(app.navigationBars["Today's Wake-up"])
+        disappears(app.navigationBars["Morning wake"])
         XCTAssertTrue(app.buttons["home.wake.open"].exists)
         XCTAssertFalse(app.staticTexts["home.update.status"].exists)
     }
@@ -153,9 +159,10 @@ final class HomeDashboardCardUITests: XCTestCase {
         TestScrollViewport.home(app).reveal(wake)
         screenshot("large-dynamic-type-wake", app: app)
         tapVisibleRecordingCard(wake, app: app)
-        XCTAssertTrue(app.navigationBars["Today's Wake-up"].existsOrWait(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["Morning wake"].existsOrWait(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.datePickers["home.wake.time"].exists)
         app.buttons["home.wake.cancel"].tap()
-        disappears(app.navigationBars["Today's Wake-up"])
+        disappears(app.navigationBars["Morning wake"])
         // The contextual Add Nap action opens the existing recording editor.
         let add = app.buttons["home.plan.addNap"]
         tapVisibleRecordingCard(add, app: app)

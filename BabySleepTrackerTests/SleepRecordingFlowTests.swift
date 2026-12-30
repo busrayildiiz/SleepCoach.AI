@@ -22,7 +22,11 @@ final class SleepRecordingFlowTests: XCTestCase {
         XCTAssertTrue(SleepListView.ActiveSheet.addNightSleep(defaultDate: start).isRecording)
         XCTAssertNotEqual(SleepListView.ActiveSheet.addNightSleep(defaultDate: start).id,
                           SleepListView.ActiveSheet.addSleep(editing: nil, defaultDate: start).id)
-        XCTAssertTrue(SleepListView.ActiveSheet.addBreak(parentID: parent.id).isRecording)
+        let awakeBreak = SleepListView.ActiveSheet.addBreak(parentID: parent.id)
+        XCTAssertTrue(awakeBreak.isRecording)
+        XCTAssertFalse(awakeBreak.usesFullScreenCover)
+        XCTAssertTrue(SleepListView.ActiveSheet.addNightSleep(defaultDate: start).usesFullScreenCover)
+        XCTAssertTrue(SleepListView.ActiveSheet.addSleep(editing: nil, defaultDate: start).usesFullScreenCover)
         XCTAssertTrue(SleepListView.ActiveSheet.endSleep(parent: parent).isRecording)
         let nap = SleepRecord(date: start, duration: 0, kind: .dayNap, isOngoing: true)
         let finishNap = SleepListView.ActiveSheet.finishNap(parent: nap)
@@ -318,6 +322,63 @@ final class SleepRecordingFlowTests: XCTestCase {
         XCTAssertEqual(record.endDate, draft.end)
         XCTAssertEqual(record.duration, 10)
         XCTAssertEqual(draft.netMinutes(existing: [], now: now), 49)
+    }
+
+    func testMovingBreakAndSteppingPreserveExactIntervalAndEditingIdentityAcrossMidnight() throws {
+        let midnight = Date(timeIntervalSince1970: 1_704_067_200)
+        let night = SleepRecord(date: midnight.addingTimeInterval(-3600), duration: 120, kind: .nightSleep)
+        let original = SleepRecord(date: midnight.addingTimeInterval(-1442), duration: 5, kind: .break,
+                                   parentNapID: night.id, endDate: midnight.addingTimeInterval(-1125))
+        let reference = midnight.addingTimeInterval(4500)
+        let draft = AwakeBreakDraft(parent: night, editing: original, now: reference)
+        let moved = draft.movingStart(to: midnight.addingTimeInterval(-240))
+        XCTAssertEqual(moved.end, midnight.addingTimeInterval(77))
+        XCTAssertEqual(draft.start, original.date)
+        let longer = try XCTUnwrap(moved.changingDuration(.step(1), existing: [original], now: reference))
+        let record = try XCTUnwrap(longer.record(existing: [original], now: reference))
+        XCTAssertEqual(record.id, original.id)
+        XCTAssertEqual(record.parentNapID, night.id)
+        XCTAssertEqual(record.observedEnd, midnight.addingTimeInterval(137))
+        let shorter = try XCTUnwrap(longer.changingDuration(.step(-1), existing: [original], now: reference))
+        XCTAssertEqual(shorter.end, moved.end)
+    }
+
+    func testShiftingSuggestedBreakDoesNotAttestAnAutomaticallyMovedEnd() throws {
+        let draft = AwakeBreakDraft(parent: parent, now: now).movingStart(to: start.addingTimeInterval(600))
+        var submission = RecordingSubmission()
+        var saved: SleepRecord?
+        submission.submit(draft: draft, existing: [], now: now, confirmedEndOrDuration: false,
+                          save: { saved = $0; return true }, dismiss: {})
+        let suggested = try XCTUnwrap(saved)
+        XCTAssertNil(suggested.observationCapture)
+        XCTAssertEqual(suggested.observedEnd, start.addingTimeInterval(900))
+
+        let explicit = try XCTUnwrap(draft.changingDuration(.preset(10), existing: [], now: now))
+        var confirmed = RecordingSubmission()
+        confirmed.submit(draft: explicit, existing: [], now: now, confirmedEndOrDuration: true,
+                         save: { saved = $0; return true }, dismiss: {})
+        XCTAssertNotNil(saved?.observationCapture)
+        XCTAssertEqual(saved?.observedEnd, start.addingTimeInterval(1200))
+    }
+
+    func testQuickBreakDurationsRespectParentOtherBreaksAndCurrentTime() throws {
+        let sleep = parent
+        let draft = AwakeBreakDraft(parent: sleep, now: now)
+        let next = SleepRecord(date: start.addingTimeInterval(600), duration: 3, kind: .break, parentNapID: sleep.id)
+        let ten = try XCTUnwrap(draft.changingDuration(.preset(10), existing: [next], now: now))
+        XCTAssertEqual(ten.start, start)
+        XCTAssertEqual(ten.end, next.date)
+        XCTAssertNil(ten.changingDuration(.step(1), existing: [next], now: now))
+        XCTAssertNil(ten.changingDuration(.preset(15), existing: [next], now: now))
+        let last = draft.movingStart(to: start.addingTimeInterval(3540))
+        let one = try XCTUnwrap(last.changingDuration(.preset(1), existing: [], now: now))
+        XCTAssertNil(one.changingDuration(.step(-1), existing: [], now: now))
+        XCTAssertNil(one.changingDuration(.step(1), existing: [], now: now))
+        let live = SleepRecord(date: start, duration: 0, kind: .dayNap, isOngoing: true)
+        let current = AwakeBreakDraft(parent: live, now: start.addingTimeInterval(360))
+        XCTAssertNil(current.changingDuration(.preset(10), existing: [], now: start.addingTimeInterval(360)))
+        XCTAssertEqual(current.changingDuration(.step(1), existing: [], now: start.addingTimeInterval(360))?.end,
+                       start.addingTimeInterval(360))
     }
 
     func testEditingBreakKeepsItsIdentityAndDoesNotOverlapItself() throws {
@@ -698,6 +759,21 @@ extension SleepRecordingFlowTests {
         XCTAssertNil(draft.record(kind: .nightSleep, editing: night, now: now))
         draft.isOngoing = true
         XCTAssertTrue(draft.isReadyToSubmit)
+    }
+
+    func testMinuteRulerPreservesUntouchedSecondsAndStaysOnTheSelectedLocalDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8)))
+        let original = midnight.addingTimeInterval(117 * 60 + 32)
+        XCTAssertEqual(RecordingEndpointSelection.adjustedMinute(original, by: 0, calendar: calendar), original)
+        XCTAssertNil(RecordingEndpointSelection.adjustedMinute(midnight, by: -1, calendar: calendar))
+        let moved = try XCTUnwrap(RecordingEndpointSelection.adjustedMinute(original, by: 5, calendar: calendar))
+        XCTAssertEqual(calendar.component(.hour, from: moved), 3)
+        XCTAssertEqual(calendar.component(.minute, from: moved), 2)
+        XCTAssertEqual(calendar.component(.second, from: moved), 0)
+        let nextDay = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: midnight))
+        XCTAssertNil(RecordingEndpointSelection.adjustedMinute(nextDay.addingTimeInterval(-60), by: 5, calendar: calendar))
     }
 
     func testHistoricalEndpointCompositionPreservesDateAndTimeInBothPickerOrders() throws {

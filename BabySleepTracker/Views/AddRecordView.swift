@@ -16,7 +16,8 @@ struct AddRecordView: View {
     let onBackfilledNight: ((SleepRecord, Bool) -> NightSleepCompletionResult)?
 
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject var vm: AddRecordViewModel
+    @Environment(\.dynamicTypeSize) private var type
+    @StateObject private var vm: AddRecordViewModel
     @State private var draft: SleepRecordingDraft
     @State private var submission = RecordingSubmission()
     @State private var saveFailed = false
@@ -60,10 +61,11 @@ struct AddRecordView: View {
         self.onSave = onSave
         self.onNightCompletion = onNightCompletion
         self.onBackfilledNight = onBackfilledNight
-        self.vm = vm
         if napOnly { vm.kind = .dayNap }
         else if let editingRecord { vm.kind = editingRecord.kind }
         else if let initialKind { vm.kind = initialKind }
+        // Keep the parent's type selection when the presenting dashboard refreshes.
+        _vm = StateObject(wrappedValue: vm)
         // The source of a new nap changes its recording rules, not its presentation.
         isNewSleep = editingRecord == nil && backfillCalendar == nil
         var initialDraft = isNewSleep && !napOnly && napWindow == nil
@@ -88,6 +90,7 @@ struct AddRecordView: View {
     private var saveTitle: String? {
         guard !timing else { return nil }
         if editingRecord != nil { return "Save Changes" }
+        if isNewSleep && draft.isOngoing { return vm.kind == .nightSleep ? "Start Night Sleep" : "Start Nap" }
         return vm.kind == .nightSleep ? "Save Night Sleep" : "Save Nap"
     }
 
@@ -96,7 +99,7 @@ struct AddRecordView: View {
             RecordingScreen(title: timing ? "Settling" : title,
                             saveTitle: saveTitle,
                             saveEnabled: validSettling && !submission.isSubmitted && draft.isReadyToSubmit && draft.validationMessage(now: Date()) == nil,
-                            onCancel: cancel, onSave: save, spacing: 16, usesEntryCard: true,
+                            onCancel: cancel, onSave: save, spacing: 16,
                             cancelTitle: timing ? "Close" : (reviewUnconfirmed && !draft.requiresExplicitCancellation ? "Review later" : "Cancel")) {
                 if let clock, timing {
                     liveTimer(clock)
@@ -120,7 +123,7 @@ struct AddRecordView: View {
             .onDisappear { if breakParent == nil { _ = draft.abandon() } }
             .interactiveDismissDisabled(draft.requiresExplicitCancellation)
             .onReceive(NotificationCenter.default.publisher(for: .sleepRecordsDidChange)) { _ in loadBreaks() }
-            .fullScreenCover(item: $breakParent) { parent in
+            .sheet(item: $breakParent) { parent in
                 AddBreakView(parent: parent, existingBreaks: existingBreaks, records: records, onSave: onSave)
             }
         }
@@ -139,14 +142,10 @@ struct AddRecordView: View {
         if !napOnly && draft.completionCalendar == nil && draft.backfillCalendar == nil {
             SleepTypeSelector(selection: $vm.kind)
         }
-        // Historical nights use the same card, with settling details after their time confirmation.
         VStack(spacing: 12) {
             let tracksOngoing = (isNewSleep && recordingCalendar == nil) || vm.kind == .nightSleep ||
                 editingRecord?.isOngoing == true || draft.isOngoing
             let liveWindow = draft.napWindow.map { $0.nextSleep == nil && $0.calendar.isDateInToday($0.start) } ?? false
-            if draft.completionCalendar == nil && draft.backfillCalendar == nil {
-                settlingControls
-            }
             RecordingIntervalCard(start: $draft.start, end: $draft.end,
                                   ongoing: (liveWindow || (!napOnly && tracksOngoing)) ? $draft.isOngoing : nil,
                                   entryKind: vm.kind,
@@ -178,7 +177,7 @@ struct AddRecordView: View {
             }
             if draft.backfillCalendar != nil {
                 if !draft.isOngoing {
-                    RecordingSwitchRow(title: "This night ended at morning wake", art: .morningWake,
+                    RecordingSwitchRow(title: "This night ended at morning wake", art: .wake,
                                        isOn: $linkMorningWake, identifier: "recording.backfill.linkWake",
                                        hint: EmptyView())
                 }
@@ -191,6 +190,8 @@ struct AddRecordView: View {
                 .buttonStyle(HomeActionStyle(borderColor: draft.hasConfirmedBackfillTimes ? HomeColor.line : HomeColor.accent))
                 .disabled(draft.hasConfirmedBackfillTimes || draft.validationMessage(now: Date()) != nil)
                 .accessibilityIdentifier("recording.backfill.confirm")
+            }
+            if draft.completionCalendar == nil || draft.backfillCalendar != nil {
                 settlingControls
             }
             if let message = draft.validationMessage(now: Date()) {
@@ -211,14 +212,21 @@ struct AddRecordView: View {
 
     private func liveTimer(_ clock: SettlingClock) -> some View {
         VStack(spacing: 12) {
-            Label(clock.kind.title, systemImage: clock.kind == .dayNap ? "sun.max.fill" : "moon.stars.fill")
-                .font(.subheadline.bold()).foregroundStyle(HomeColor.accent)
-            Text(clock.started, style: .timer)
-                .font(.system(.largeTitle, design: .rounded).weight(.semibold))
-                .monospacedDigit().foregroundStyle(HomeColor.heading)
-                .multilineTextAlignment(.center)
-            Text("Started \(clock.started.formatted(date: .abbreviated, time: .shortened))")
-                .font(.footnote).foregroundStyle(HomeColor.muted)
+            VStack(spacing: 8) {
+                Label(clock.kind.title, systemImage: clock.kind == .dayNap ? "sun.max.fill" : "moon.stars.fill")
+                    .homeFont(14, weight: .semibold, relativeTo: .subheadline)
+                    .foregroundStyle(HomeColor.accent)
+                RecordingArt.sleeping.image(size: 86)
+                Text(clock.started, style: .timer)
+                    .homeFont(44, weight: .semibold, relativeTo: .largeTitle)
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                    .foregroundStyle(HomeColor.heading)
+                Text("Started \(clock.started.formatted(date: .abbreviated, time: .shortened))")
+                    .homeFont(14, relativeTo: .subheadline).foregroundStyle(HomeColor.muted)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 10)
             if napOnly && clock.kind != .dayNap {
                 Text("Open Add to resume the night timer.").font(.subheadline)
             } else {
@@ -234,7 +242,7 @@ struct AddRecordView: View {
                         draft = next
                     }
                 }
-                .buttonStyle(HomeActionStyle(primary: true, minHeight: 50))
+                .buttonStyle(HomeActionStyle(primary: true, minHeight: 54))
                 .accessibilityIdentifier("settling.asleep")
                 Button("End without sleep") { endAwake(clock, reason: nil) }
                     .buttonStyle(HomeActionStyle())
@@ -246,11 +254,14 @@ struct AddRecordView: View {
                 .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
             }
             Text("Close to keep timing. Return through Add. You can add a reason later in History.")
-                .font(.footnote).foregroundStyle(HomeColor.muted).multilineTextAlignment(.center)
+                .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
+                .multilineTextAlignment(.center)
             Button("Discard timer", role: .destructive) { _ = changeClock(nil) }
-                .font(.footnote).frame(minHeight: 44)
+                .homeFont(14, weight: .medium, relativeTo: .subheadline).frame(minHeight: 44)
         }
-        .padding(18)
+        .padding(16)
+        .background(alignment: .top) { RecordingHorizon() }
+        .clipShape(RoundedRectangle(cornerRadius: 24))
         .modifier(HomeCardSurface())
     }
 
@@ -268,46 +279,72 @@ struct AddRecordView: View {
     }
 
     private var settlingControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Time to fall asleep · Optional", systemImage: "timer").font(.subheadline.bold())
+        let layout = type >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 10) {
+            Label("Time to fall asleep", systemImage: "timer")
+                .homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
+                .accessibilityLabel("Time to fall asleep · Optional")
+                .accessibilityAddTraits(.isHeader)
             if enteringMinutes {
                 TextField("Minutes, including 0", text: $manualMinutes)
-                    .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                    .keyboardType(.numberPad)
+                    .homeFont(16, weight: .medium).monospacedDigit().foregroundStyle(HomeColor.heading)
+                    .padding(.horizontal, 14).frame(minHeight: 48)
+                    .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 14))
                     .accessibilityIdentifier("settling.minutes")
                     .onChange(of: manualMinutes) { value in
                         if let minutes = Int(value), minutes >= 0, minutes <= Int(Int32.max) {
                             draft.settling = .manual(minutes: minutes)
                         } else { draft.settling = nil }
                     }
-                if draft.settling == nil { Text("Enter whole minutes or skip this field.").font(.footnote) }
+                if draft.settling == nil {
+                    Text("Enter whole minutes or skip this field.")
+                        .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
+                }
                 Button("Skip this field") { clearSettling() }
+                    .buttonStyle(HomeActionStyle())
             } else if let value = draft.settling {
                 if let minutes = value.minutes(before: draft.start) {
-                    Text("Time to fall asleep: \(minutes) min").monospacedDigit()
+                    Text("\(minutes) min").homeFont(18, weight: .semibold)
+                        .monospacedDigit().foregroundStyle(HomeColor.value)
                 }
-                Button("Edit minutes") {
-                    manualMinutes = value.minutes(before: draft.start).map(String.init) ?? ""
-                    enteringMinutes = true
+                layout {
+                    Button {
+                        manualMinutes = value.minutes(before: draft.start).map(String.init) ?? ""
+                        enteringMinutes = true
+                    } label: {
+                        Label("Edit minutes", systemImage: "pencil")
+                    }
+                    .buttonStyle(SettlingActionStyle())
+                    Button("Remove time", role: .destructive) { clearSettling() }
+                        .homeFont(14, weight: .medium, relativeTo: .subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                Button("Remove time", role: .destructive) { clearSettling() }
             } else {
-                if canTimeLive {
-                    Button("Start settling") {
-                        _ = changeClock(.init(kind: vm.kind, started: Date()))
+                layout {
+                    if canTimeLive {
+                        Button {
+                            _ = changeClock(.init(kind: vm.kind, started: Date()))
+                        } label: {
+                            Label("Start settling", systemImage: "play.fill")
+                        }
+                        .buttonStyle(SettlingActionStyle())
+                        .accessibilityIdentifier("settling.start")
+                    }
+                    Button { enteringMinutes = true } label: {
+                        Label("Enter minutes", systemImage: "pencil")
                     }
                     .buttonStyle(HomeActionStyle())
-                    .accessibilityIdentifier("settling.start")
-                }
-                Button("Enter minutes") { enteringMinutes = true }
-                    .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("settling.manual")
+                }
             }
         }
         .buttonStyle(.borderless)
         .tint(HomeColor.accent)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 16))
+        .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 21))
+        .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(HomeColor.line).allowsHitTesting(false) }
     }
 
     private func clearSettling() {
@@ -399,53 +436,17 @@ struct AddRecordView: View {
     }
 }
 
-private struct SleepRecordingFeedback: View {
-    let draft: SleepRecordingDraft
-    let kind: SleepKind
-    @Environment(\.dynamicTypeSize) private var dynamicType
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let end = draft.isOngoing ? context.date : draft.end
-            let minutes = max(0, Int(end.timeIntervalSince(draft.start) / 60))
-            VStack(alignment: .leading, spacing: 12) {
-                Group {
-                    if dynamicType.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: 10) { durationLabel; value(minutes) }
-                    } else {
-                        HStack(spacing: 12) { durationLabel; Spacer(minLength: 0); value(minutes) }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 16).fill(RecordingColor.inset))
-            }
-            .padding(10)
-            .background(RecordingSurface())
-        }
-    }
-
-    private var durationLabel: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "clock")
-                .recordingFont(20, weight: .medium)
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(RecordingColor.accent.opacity(0.06)))
-                .accessibilityHidden(true)
-            Text(draft.isOngoing ? "Elapsed so far" : (kind == .nightSleep ? "Sleep duration" : "Nap duration"))
-                .recordingFont(14)
-        }
-        .foregroundStyle(RecordingColor.accent)
-    }
-
-    private func value(_ minutes: Int) -> some View {
-        Text(RecordingFormat.duration(minutes))
-            .recordingFont(22, weight: .semibold, rounded: true)
-            .foregroundStyle(RecordingColor.accent)
-            .monospacedDigit()
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("recording.duration")
+private struct SettlingActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .homeFont(14, weight: .semibold, relativeTo: .subheadline)
+            .foregroundStyle(HomeColor.accent)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 8).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(HomeColor.inset, in: RoundedRectangle(cornerRadius: 22))
+            .contentShape(RoundedRectangle(cornerRadius: 22))
+            .opacity(configuration.isPressed ? 0.78 : 1)
     }
 }
 
@@ -465,7 +466,7 @@ private struct EditSleepBreakCard: View {
         VStack(alignment: .leading, spacing: 10) {
             Button(action: add) {
                 HStack(spacing: 10) {
-                    HomeArt.morningWake.image(size: 39)
+                    RecordingArt.wake.image(size: 39)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Add Awake Break").homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
                         if let savedNet {

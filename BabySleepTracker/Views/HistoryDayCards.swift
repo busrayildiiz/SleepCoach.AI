@@ -785,8 +785,10 @@ private struct AwakeAttemptEditor: View {
     let day: Date
     let calendar: Calendar
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @State private var start: Date
     @State private var end: Date
+    @State private var precise: RecordingEndpoint?
     @State private var kind = SleepKind.dayNap
     @State private var failed = false
     @State private var generation = SecureDataStore.shared.generation
@@ -802,37 +804,63 @@ private struct AwakeAttemptEditor: View {
 
     @State private var reason: AwakeAttempt.Reason?
 
+    private var format: HomeDateFormat { HomeDateFormat(calendar: calendar, locale: locale) }
+
     var body: some View {
         NavigationStack {
             RecordingScreen(title: "Settling attempt", saveTitle: "Save attempt",
                             saveEnabled: end > start && end <= Date() && calendar.isDate(start, inSameDayAs: day),
-                            onCancel: { dismiss() }, onSave: save, spacing: 16, usesEntryCard: true) {
+                            onCancel: { dismiss() }, onSave: save, spacing: 16) {
                 SleepTypeSelector(selection: $kind)
-                VStack(alignment: .leading, spacing: 12) {
-                    Label("Ended without sleep", systemImage: "timer")
-                        .font(.headline).foregroundStyle(HomeColor.heading)
-                    Text(HomeDateFormat(calendar: calendar, locale: .current).fullDay(day))
-                        .font(.footnote).foregroundStyle(HomeColor.muted)
-                    DatePicker("Started", selection: $start, displayedComponents: .hourAndMinute)
-                    DatePicker("Stopped", selection: $end, displayedComponents: [.date, .hourAndMinute])
-                    if end <= start || end > Date() {
-                        RecordingValidation(message: "Choose an end after the start and no later than now.")
+                RecordingEntryCard(kind: kind, start: $start, end: $end, now: Date(), ongoingBinding: nil,
+                                   showsDates: !calendar.isDate(start, inSameDayAs: end), settlingAttempt: true,
+                                   editStart: { precise = .start }, editEnd: { precise = .end }) {
+                    HStack(spacing: 8) {
+                        RecordingArt.plan.image(size: 36)
+                        Text(format.fullDay(day)).homeFont(15, weight: .semibold)
+                            .foregroundStyle(HomeColor.heading)
+                        Spacer(minLength: 0)
                     }
-                    Divider()
-                    AttemptReasonMenu(selected: reason) { reason = $0 }
                 }
-                .foregroundStyle(HomeColor.ink)
-                .padding(16)
-                .modifier(HomeCardSurface())
+                if end <= start || end > Date() {
+                    RecordingValidation(message: "Choose an end after the start and no later than now.")
+                }
+                AttemptReasonMenu(selected: reason) { reason = $0 }
+                    .foregroundStyle(HomeColor.ink)
+                    .padding(16)
+                    .modifier(HomeCardSurface())
                 Text("Save each try separately, leaving out any pause. This won’t add sleep minutes.")
-                    .font(.footnote).foregroundStyle(HomeColor.muted)
+                    .homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
                 if failed {
                     RecordingValidation(message: "Check for a running timer, an overlapping entry, or dates before birth.")
                 }
             }
+            .sheet(item: $precise, content: timeEditor)
             .environment(\.calendar, calendar)
             .environment(\.timeZone, calendar.timeZone)
         }
+    }
+
+    private func timeEditor(_ endpoint: RecordingEndpoint) -> some View {
+        let title: LocalizedStringKey = endpoint == .start ? "Started" : "Stopped"
+        return NavigationStack {
+            ScrollView {
+                if endpoint == .end {
+                    DatePicker("Date", selection: $end, displayedComponents: .date)
+                        .padding(.horizontal, 16)
+                }
+                DatePicker(title, selection: endpoint == .start ? $start : $end, displayedComponents: .hourAndMinute)
+                    .datePickerStyle(.wheel).labelsHidden().accessibilityLabel(Text(title))
+            }
+            .background(HomeColor.stage)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { precise = nil } }
+            }
+        }
+        .tint(HomeColor.accent)
+        .presentationDetents([.medium, .large])
     }
 
     private func save() {
