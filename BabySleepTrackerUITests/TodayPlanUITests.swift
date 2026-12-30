@@ -1003,8 +1003,13 @@ final class TodayPlanUITests: XCTestCase {
     }
 
     private func revealWakeControl(_ element: XCUIElement, app: XCUIApplication, editor: Bool = false) {
-        let scroll = app.scrollViews[editor ? "home.wake.scroll" : "history.day.scroll"]
-        let navigation = app.navigationBars[editor ? "Edit Morning Wake" : "Day detail"]
+        if editor {
+            // Start scroll gestures above the fixed Save Changes footer, even at AX sizes.
+            TestScrollViewport.recording(app, title: "Edit Morning Wake", prefix: "home.wake").reveal(element)
+            return
+        }
+        let scroll = app.scrollViews["history.day.scroll"]
+        let navigation = app.navigationBars["Day detail"]
         guard navigation.existsOrWait(timeout: 10), scroll.existsOrWait(timeout: 10) else {
             XCTFail("The expected editor did not appear: \(app.debugDescription)")
             return

@@ -377,8 +377,9 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(preset.isSelected)
         XCTAssertEqual(duration.label, "15 m")
         for control in [decrease, increase] {
-            XCTAssertGreaterThanOrEqual(control.frame.height, 44)
-            XCTAssertGreaterThanOrEqual(control.frame.width, 44)
+            let frame = control.frame
+            XCTAssertGreaterThanOrEqual(frame.height + TestScrollViewport.coordinateTolerance, 44)
+            XCTAssertGreaterThanOrEqual(frame.width + TestScrollViewport.coordinateTolerance, 44)
         }
         form.tap(decrease)
         XCTAssertEqual(duration.label, "14 m")

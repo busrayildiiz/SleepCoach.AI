@@ -42,6 +42,9 @@ extension XCUIElement {
 /// of row actions and the fixed navigation controls.
 @MainActor
 struct TestScrollViewport {
+    // XCUI can report a 44-point edge as 43.99999999999994 after coordinate conversion.
+    static let coordinateTolerance: CGFloat = 1e-9
+
     let app: XCUIApplication
     let scroll: XCUIElement
     var navigation: XCUIElement? = nil
@@ -100,7 +103,8 @@ struct TestScrollViewport {
                 let visible: Bool
                 if let minimumTapSize {
                     let intersection = viewport.intersection(frame)
-                    visible = intersection.width >= minimumTapSize && intersection.height >= minimumTapSize
+                    visible = intersection.width + Self.coordinateTolerance >= minimumTapSize
+                        && intersection.height + Self.coordinateTolerance >= minimumTapSize
                 } else {
                     visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
                 }
