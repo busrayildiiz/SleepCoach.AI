@@ -347,7 +347,7 @@ final class SleepRecordingFlowTests: XCTestCase {
         let draft = AwakeBreakDraft(parent: parent, now: now).movingStart(to: start.addingTimeInterval(600))
         var submission = RecordingSubmission()
         var saved: SleepRecord?
-        submission.submit(draft: draft, existing: [], now: now, confirmedEndOrDuration: false,
+        submission.submit(draft: draft, existing: [], now: now,
                           save: { saved = $0; return true }, dismiss: {})
         let suggested = try XCTUnwrap(saved)
         XCTAssertNil(suggested.observationCapture)
@@ -355,10 +355,38 @@ final class SleepRecordingFlowTests: XCTestCase {
 
         let explicit = try XCTUnwrap(draft.changingDuration(.preset(10), existing: [], now: now))
         var confirmed = RecordingSubmission()
-        confirmed.submit(draft: explicit, existing: [], now: now, confirmedEndOrDuration: true,
+        confirmed.submit(draft: explicit, existing: [], now: now,
                          save: { saved = $0; return true }, dismiss: {})
         XCTAssertNotNil(saved?.observationCapture)
         XCTAssertEqual(saved?.observedEnd, start.addingTimeInterval(1200))
+    }
+
+    func testMovingBreakStartRetainsOnlyExplicitDurationConfirmation() throws {
+        func save(_ draft: AwakeBreakDraft) throws -> SleepRecord {
+            var submission = RecordingSubmission()
+            var saved: SleepRecord?
+            submission.submit(draft: draft, existing: [], now: now,
+                              save: { saved = $0; return true }, dismiss: {})
+            return try XCTUnwrap(saved)
+        }
+
+        let initial = AwakeBreakDraft(parent: parent, now: now)
+        let laterStart = start.addingTimeInterval(600)
+        var clock = initial
+        clock.end = start.addingTimeInterval(900)
+        var moved = clock.movingStart(to: laterStart)
+        let automatic = try save(moved)
+        XCTAssertEqual(automatic.observedEnd, start.addingTimeInterval(1500))
+        XCTAssertNil(automatic.observationCapture)
+
+        let duration = try XCTUnwrap(initial.changingDuration(.preset(15), existing: [], now: now))
+        let relative = try save(duration.movingStart(to: laterStart))
+        XCTAssertEqual(relative.observedEnd, automatic.observedEnd)
+        XCTAssertNotNil(relative.observationCapture)
+
+        moved.end = start.addingTimeInterval(1620)
+        XCTAssertNotNil(try save(moved).observationCapture)
+        XCTAssertNil(try save(moved.movingStart(to: laterStart.addingTimeInterval(60))).observationCapture)
     }
 
     func testQuickBreakDurationsRespectParentOtherBreaksAndCurrentTime() throws {
@@ -759,6 +787,15 @@ extension SleepRecordingFlowTests {
         XCTAssertNil(draft.record(kind: .nightSleep, editing: night, now: now))
         draft.isOngoing = true
         XCTAssertTrue(draft.isReadyToSubmit)
+    }
+
+    @MainActor
+    func testRulerUsesFinalHorizontalDisplacementAndRejectsScrollDrift() {
+        XCTAssertEqual(RecordingTimeRuler.minuteOffset(for: CGSize(width: 25, height: 3)), -5)
+        XCTAssertEqual(RecordingTimeRuler.minuteOffset(for: CGSize(width: -25, height: 3)), 5)
+        XCTAssertEqual(RecordingTimeRuler.minuteOffset(for: CGSize(width: 8, height: 60)), 0)
+        XCTAssertEqual(RecordingTimeRuler.minuteOffset(for: CGSize(width: 24, height: 24)), 0)
+        XCTAssertEqual(RecordingTimeRuler.minuteOffset(for: CGSize(width: 4, height: 1)), 0)
     }
 
     func testMinuteRulerPreservesUntouchedSecondsAndStaysOnTheSelectedLocalDay() throws {

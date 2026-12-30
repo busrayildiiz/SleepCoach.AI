@@ -1,38 +1,11 @@
 import SwiftUI
 
-extension AwakeBreakDraft {
-    enum DurationChange {
-        case preset(Int)
-        case step(Int)
-    }
-
-    /// Move both endpoints together. Keeping the exact interval avoids losing
-    /// seconds from an existing break or changing its length across midnight.
-    func movingStart(to date: Date) -> Self {
-        guard date != start else { return self }
-        var copy = self
-        copy.start = date
-        copy.end = date.addingTimeInterval(end.timeIntervalSince(start))
-        return copy
-    }
-
-    func changingDuration(_ change: DurationChange, existing: [SleepRecord], now: Date) -> Self? {
-        var copy = self
-        switch change {
-        case .preset(let minutes): copy.end = start.addingTimeInterval(TimeInterval(minutes) * 60)
-        case .step(let minutes): copy.end = end.addingTimeInterval(TimeInterval(minutes) * 60)
-        }
-        return copy.validationMessage(existing: existing, now: now) == nil ? copy : nil
-    }
-}
-
 struct AddBreakView: View {
     let existingBreaks: [SleepRecord]
     let records: [SleepRecord]
     let onSave: (SleepRecord) -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var draft: AwakeBreakDraft
-    @State private var confirmedEndOrDuration = false
     @State private var submission = RecordingSubmission()
     @State private var saveFailed = false
     @State private var cancellationFailed = false
@@ -95,7 +68,7 @@ struct AddBreakView: View {
             VStack(spacing: 0) {
                 timeButton(.start)
                 Divider()
-                BreakDurationControls(draft: $draft, confirmed: $confirmedEndOrDuration, existing: existingBreaks, now: now)
+                BreakDurationControls(draft: $draft, existing: existingBreaks, now: now)
                 Divider()
                 timeButton(.end)
             }
@@ -205,7 +178,6 @@ struct AddBreakView: View {
                 return candidate(value).validationMessage(existing: existingBreaks, now: now)
             },
             onDone: { selection in
-                if endpoint == .end && selection.hasChanged { confirmedEndOrDuration = true }
                 draft = candidate(selection.value)
             }
         )
@@ -227,7 +199,7 @@ struct AddBreakView: View {
     private func save() {
         cancellationFailed = false
         submission.submit(draft: draft, existing: existingBreaks, now: Date(),
-                          confirmedEndOrDuration: confirmedEndOrDuration, save: { record in
+                          save: { record in
             let saved = onSave(record)
             saveFailed = !saved
             return saved
@@ -237,7 +209,6 @@ struct AddBreakView: View {
 
 private struct BreakDurationControls: View {
     @Binding var draft: AwakeBreakDraft
-    @Binding var confirmed: Bool
     let existing: [SleepRecord]
     let now: Date
     @Environment(\.dynamicTypeSize) private var type
@@ -249,7 +220,6 @@ private struct BreakDurationControls: View {
     private func apply(_ change: AwakeBreakDraft.DurationChange) {
         guard let next = draft.changingDuration(change, existing: existing, now: Date()) else { return }
         draft = next
-        confirmed = true
     }
 
     var body: some View {

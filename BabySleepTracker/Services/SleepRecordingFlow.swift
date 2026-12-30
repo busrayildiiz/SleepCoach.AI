@@ -354,8 +354,12 @@ struct AwakeBreakDraft {
     private let creationIntent: ObservationCreationIntent?
     private let initialStart: Date
     private let initialEnd: Date
+    private enum EndSource { case suggested, clock, duration }
+    private var endSource: EndSource = .suggested
     var start: Date
-    var end: Date
+    var end: Date {
+        didSet { if end != oldValue { endSource = .clock } }
+    }
     var requiresExplicitCancellation: Bool { creationIntent?.requiresExplicitCancellation == true }
     @discardableResult
     func abandon() -> Bool { creationIntent?.abandon() ?? true }
@@ -370,6 +374,33 @@ struct AwakeBreakDraft {
             ?? min(parent.date.addingTimeInterval(300), parent.observedEnd ?? now, now)
         initialStart = start
         initialEnd = end
+    }
+
+    enum DurationChange {
+        case preset(Int)
+        case step(Int)
+    }
+
+    /// Move both endpoints together. Keeping the exact interval avoids losing
+    /// seconds from an existing break or changing its length across midnight.
+    func movingStart(to date: Date) -> Self {
+        guard date != start else { return self }
+        var copy = self
+        copy.start = date
+        copy.end = date.addingTimeInterval(end.timeIntervalSince(start))
+        // A duration is relative to the start. An explicitly chosen clock time is not.
+        copy.endSource = endSource == .duration ? .duration : .suggested
+        return copy
+    }
+
+    func changingDuration(_ change: DurationChange, existing: [SleepRecord], now: Date) -> Self? {
+        var copy = self
+        switch change {
+        case .preset(let minutes): copy.end = start.addingTimeInterval(TimeInterval(minutes) * 60)
+        case .step(let minutes): copy.end = end.addingTimeInterval(TimeInterval(minutes) * 60)
+        }
+        copy.endSource = .duration
+        return copy.validationMessage(existing: existing, now: now) == nil ? copy : nil
     }
 
     func validationMessage(existing: [SleepRecord], now: Date) -> String? {
@@ -405,7 +436,7 @@ struct AwakeBreakDraft {
     }
 
     fileprivate func captureForSubmission(_ record: SleepRecord) -> SleepObservationCapture? {
-        guard start != initialStart, end != initialEnd else { return nil }
+        guard start != initialStart, end != initialEnd, endSource != .suggested else { return nil }
         return SleepObservationCapture(record: record, previous: editing, confirmsStart: true,
                                        intent: "parent-entered-awake-break-v1")
     }
@@ -490,12 +521,9 @@ struct RecordingSubmission {
     }
 
     mutating func submit(draft: AwakeBreakDraft, existing: [SleepRecord], now: Date,
-                         confirmedEndOrDuration: Bool = true,
                          save: (SleepRecord) -> Bool, dismiss: () -> Void) {
         guard var record = draft.record(existing: existing, now: now) else { return }
-        // Moving the start also moves the suggested end. That automatic change
-        // is not the parent's confirmation of a second observation.
-        if confirmedEndOrDuration { record.observationCapture = draft.captureForSubmission(record) }
+        record.observationCapture = draft.captureForSubmission(record)
         submit(record, save: save, dismiss: dismiss)
     }
 

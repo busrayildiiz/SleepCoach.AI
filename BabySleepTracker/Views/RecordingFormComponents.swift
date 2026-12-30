@@ -215,8 +215,19 @@ struct RecordingTimeRuler: View {
     var ticksOnly = false
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var type
-    @GestureState private var anchor: Date?
-    private let pitch: CGFloat = 5
+    @GestureState private var preview: Date?
+    private static let pitch: CGFloat = 5
+
+    static func minuteOffset(for translation: CGSize) -> Int {
+        guard abs(translation.width) >= 6,
+              abs(translation.width) > 1.5 * abs(translation.height) else { return 0 }
+        return Int((-translation.width / pitch).rounded())
+    }
+
+    private func proposedTime(for translation: CGSize) -> Date? {
+        let offset = Self.minuteOffset(for: translation)
+        return offset == 0 ? nil : shifted(selection, by: offset)
+    }
 
     private func shifted(_ date: Date, by minutes: Int) -> Date? {
         RecordingEndpointSelection.adjustedMinute(date, by: minutes, calendar: calendar)
@@ -242,11 +253,13 @@ struct RecordingTimeRuler: View {
     private var ticks: some View {
         let style = HomeDateFormat(calendar: calendar, locale: locale).base
             .hour(.defaultDigits(amPM: .omitted)).minute(.twoDigits)
+        let pitch = Self.pitch
+        let displayed = preview ?? selection
         return Canvas { context, size in
             let center = size.width / 2
             let count = Int(center / pitch)
             for offset in -count...count {
-                guard let date = shifted(selection, by: offset) else { continue }
+                guard let date = shifted(displayed, by: offset) else { continue }
                 let x = center + CGFloat(offset) * pitch
                 let minute = calendar.component(.minute, from: date)
                 let major = minute.isMultiple(of: 15)
@@ -255,23 +268,29 @@ struct RecordingTimeRuler: View {
                 let rect = CGRect(x: x - width / 2, y: 28 - height, width: width, height: height)
                 let ink = offset == 0 ? HomeColor.accent : (major ? HomeColor.ribbon : HomeColor.track)
                 context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(ink))
-                if major && x > 20 && x < size.width - 20 && !type.isAccessibilitySize {
+                if preview == nil && major && x > 20 && x < size.width - 20 && !type.isAccessibilitySize {
                     let text = Text(date.formatted(style)).font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundColor(HomeColor.muted)
                     context.draw(text, at: CGPoint(x: x, y: 42))
                 }
             }
+            if let preview {
+                let text = Text(RecordingFormat.clock(preview, calendar: calendar, locale: locale))
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundColor(HomeColor.accent)
+                context.draw(text, at: CGPoint(x: center, y: 42))
+            }
         }
         .frame(height: 54)
         .contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 6)
-            .updating($anchor) { _, original, _ in
-                if original == nil { original = selection }
+        // A scroll may start with horizontal drift. Preview locally so canceled
+        // or vertical drags never invalidate a confirmation on the actual draft.
+        .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .updating($preview) { value, preview, _ in
+                preview = proposedTime(for: value.translation)
             }
-            .onChanged { value in
-                guard let anchor, abs(value.translation.width) >= abs(value.translation.height) else { return }
-                let delta = Int((-value.translation.width / pitch).rounded())
-                if let next = shifted(anchor, by: delta), next != selection { selection = next }
+            .onEnded { value in
+                if let next = proposedTime(for: value.translation) { selection = next }
             })
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Adjust time")

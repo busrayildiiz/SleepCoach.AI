@@ -377,9 +377,12 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         reveal(saveWake, in: app, requireHittable: false)
         XCTAssertFalse(saveWake.isEnabled)
         let confirmation = app.switches["history.wake.confirmation"]
-        let control = confirmation.switches.firstMatch
+        let inner = confirmation.switches.firstMatch
+        let control = inner.exists ? inner : confirmation
         form.reveal(control)
-        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        control.tap()
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: saveWake)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
         reveal(saveWake, in: app)
         XCTAssertTrue(saveWake.isEnabled)
         saveWake.tap()
