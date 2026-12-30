@@ -10,7 +10,8 @@ struct HistoryPeriod {
     }
 
     func shift(_ date: Date, _ days: Int) -> Date {
-        calendar.date(byAdding: .day, value: days, to: date) ?? date
+        // A midnight clock change can make 01:00 the start of just one day.
+        calendar.startOfDay(for: calendar.date(byAdding: .day, value: days, to: date) ?? date)
     }
 
     func seven(ending date: Date) -> [Date] {
@@ -201,6 +202,10 @@ struct HistoryDay: Identifiable {
     let linkedWake: DailyWakeRecord?
     var naps: [SleepRecord] { sleeps.filter { $0.kind == .dayNap } }
     var bedtime: SleepRecord? { sleeps.first { $0.kind == .nightSleep } }
+    var nightEndTitle: String {
+        guard let wake = linkedWake, wake.wakeTime == bedtime?.observedEnd else { return "Night end" }
+        return "Morning wake"
+    }
 
     struct NapSegment: Identifiable {
         let record: SleepRecord

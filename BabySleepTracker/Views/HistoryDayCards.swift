@@ -561,7 +561,7 @@ struct HistoryDayCards: View {
             VStack(spacing: 0) {
                 fact("Bedtime", dates.day(night.date) + " · " + dates.historyTime(night.date))
                 Divider()
-                fact("Morning wake", end.map { dates.day($0) + " · " + dates.historyTime($0) } ??
+                fact(day.nightEndTitle, end.map { dates.day($0) + " · " + dates.historyTime($0) } ??
                      (live ? "Ongoing" : "End missing"))
                 if let end {
                     fact("Time in bed", TimeFormat.minutes(Int(end.timeIntervalSince(night.date) / 60)))

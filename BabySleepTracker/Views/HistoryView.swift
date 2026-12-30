@@ -227,7 +227,8 @@ struct HistoryView: View {
                 stripEnd = nil
             }
         case (.month, .week):
-            if !period.seven(ending: end).contains(selected) { weekEnd = selected }
+            // Returning via Month must use the same default window as entering from Day.
+            if let anchor = weekEnd, !period.seven(ending: anchor).contains(selected) { weekEnd = nil }
         case (.month, .day):
             select(selected)
             return
@@ -273,7 +274,7 @@ struct HistoryView: View {
     private func moveMonth(_ step: Int) {
         guard let first = calendar.dateInterval(of: .month, for: displayed)?.start,
               let date = calendar.date(byAdding: .month, value: step, to: first), date <= today else { return }
-        selected = calendar.isDate(date, equalTo: today, toGranularity: .month) ? today : date
+        selected = calendar.isDate(date, equalTo: today, toGranularity: .month) ? today : calendar.startOfDay(for: date)
         stripEnd = nil
         rebuild()
     }

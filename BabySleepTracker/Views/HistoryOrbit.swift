@@ -5,6 +5,7 @@ import SwiftUI
 struct HistoryDayTimeline {
     let start: Date
     let end: Date
+    private let activeID: UUID?
 
     init?(day: HistoryDay, now: Date) {
         guard let wake = day.wake, let last = day.sleeps.last, let first = day.sleeps.first,
@@ -15,10 +16,44 @@ struct HistoryDayTimeline {
               stop > wake else { return nil }
         start = wake
         end = stop
+        activeID = day.active?.id
     }
 
     func fraction(_ date: Date) -> Double {
         min(1, max(0, date.timeIntervalSince(start) / end.timeIntervalSince(start)))
+    }
+
+    struct Mark: Identifiable {
+        let record: SleepRecord
+        let stop: Date
+        let bar: CGRect
+        let target: CGRect
+        var id: UUID { record.id }
+    }
+
+    // Lay out sleeps and breaks separately so breaks remain tappable over their parent.
+    // Neighbouring targets share the space between intervals without covering each other.
+    func marks(for records: [SleepRecord], width: CGFloat) -> [Mark] {
+        func x(_ date: Date) -> CGFloat { width * CGFloat(fraction(date)) }
+        let intervals = records.compactMap { record -> (record: SleepRecord, stop: Date)? in
+            guard let stop = record.id == activeID ? end : record.completedEnd(at: end) else { return nil }
+            return (record, stop)
+        }
+        return intervals.enumerated().map { index, interval in
+            let record = interval.record
+            let left = x(record.date)
+            let right = x(interval.stop)
+            let previous = index > 0 ? (x(intervals[index - 1].stop) + left) / 2 : 0
+            let next = index + 1 < intervals.count ? (right + x(intervals[index + 1].record.date)) / 2 : width
+            let center = (left + right) / 2
+            let lower = max(previous, min(left, center - 22))
+            let upper = min(next, max(right, center + 22))
+            let target = CGRect(x: lower, y: 0, width: max(0, upper - lower), height: 44)
+            let size = min(target.width, max(record.kind == .break ? 5 : 7, right - left))
+            let origin = max(lower, min(upper - size, center - size / 2))
+            return Mark(record: record, stop: interval.stop,
+                        bar: CGRect(x: origin, y: 14, width: size, height: 16), target: target)
+        }
     }
 }
 
@@ -144,7 +179,7 @@ struct HistoryDayBand: View {
                     .accessibilityIdentifier("history.overview.bedtime")
             }
             stamp(live ? "Now" : dates.historyTime(span.end),
-                  live ? "In progress" : next ? "Next day" : (last.kind == .nightSleep ? "Wake" : "Nap end"),
+                  live ? "In progress" : next ? "Next day" : (last.kind == .nightSleep ? day.nightEndTitle : "Nap end"),
                   align: .trailing) { action(.edit(last)) }
                 .accessibilityIdentifier("history.overview.end")
         }
@@ -168,24 +203,18 @@ struct HistoryDayBand: View {
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 7).fill(HistoryPalette.control)
                     .frame(height: 16)
-                ForEach(day.sleeps + day.breaks) { record in
-                    if let stop = record.completedEnd(at: accounting.now) ?? (record.id == day.active?.id ? accounting.now : nil) {
-                        segment(record, stop: stop, span: span, width: proxy.size.width)
-                    }
-                }
+                ForEach(span.marks(for: day.sleeps, width: proxy.size.width)) { segment($0) }
+                ForEach(span.marks(for: day.breaks, width: proxy.size.width)) { segment($0) }
             }
             .frame(height: 44)
         }
         .frame(height: 44)
     }
 
-    private func segment(_ record: SleepRecord, stop: Date, span: HistoryDayTimeline, width: CGFloat) -> some View {
+    private func segment(_ mark: HistoryDayTimeline.Mark) -> some View {
+        let record = mark.record
         let pause = record.kind == .break
         let nap = record.kind == .dayNap
-        let startX = width * CGFloat(span.fraction(record.date))
-        let endX = width * CGFloat(span.fraction(stop))
-        let size = min(width, max(pause ? 5 : 7, endX - startX))
-        let center = max(size / 2, min(width - size / 2, (startX + endX) / 2))
         let shape = RoundedRectangle(cornerRadius: pause ? 2 : 6)
         let label = pause ? "Awake break" : nap ? "Nap" : "Night sleep"
         let color = pause ? HistoryPalette.awake : nap ? HistoryPalette.nap : HistoryPalette.night
@@ -198,13 +227,14 @@ struct HistoryDayBand: View {
                 .overlay {
                     if pause { shape.stroke(HomeColor.card, lineWidth: 1.5) }
                 }
-                .frame(width: size, height: 16)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(width: mark.bar.width, height: mark.bar.height)
+                .offset(x: mark.bar.midX - mark.target.midX)
+                .frame(width: mark.target.width, height: mark.target.height)
                 .contentShape(Rectangle())
         }
-        .position(x: center, y: 22)
+        .position(x: mark.target.midX, y: mark.target.midY)
         .accessibilityLabel(label + ", " + dates.historyTime(record.date) + " – " +
-            (record.id == day.active?.id ? "Ongoing" : dates.historyEnd(stop, after: record.date)))
+            (record.id == day.active?.id ? "Ongoing" : dates.historyEnd(mark.stop, after: record.date)))
         .accessibilityIdentifier("history.arc." + record.id.uuidString)
     }
 }

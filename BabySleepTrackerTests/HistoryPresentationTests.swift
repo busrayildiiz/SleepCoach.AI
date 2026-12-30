@@ -267,6 +267,25 @@ final class HistoryPresentationTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(HistoryDayTimeline(day: live, now: now)).end, now)
     }
 
+    func testNearbyBreaksHaveSeparateTargetsOverTheSameNight() throws {
+        let night = SleepRecord(date: at(16, 20), duration: 660, kind: .nightSleep)
+        let pauses = [1, 2].map {
+            SleepRecord(date: at(17, $0), duration: 5, kind: .break, parentNapID: night.id)
+        }
+        let day = project([night] + pauses)
+        let band = try XCTUnwrap(HistoryDayTimeline(day: day, now: at(17, 12, 41)))
+        let marks = band.marks(for: day.breaks, width: 300)
+        XCTAssertEqual(marks.map(\.id), pauses.map(\.id))
+        guard marks.count == 2 else { return }
+        XCTAssertLessThanOrEqual(marks[0].target.maxX, marks[1].target.minX)
+        for mark in marks {
+            XCTAssertTrue(mark.target.contains(mark.bar))
+            XCTAssertEqual(mark.target.height, 44)
+            XCTAssertEqual(mark.bar.midX, 300 * CGFloat(band.fraction(mark.record.date.addingTimeInterval(150))),
+                           accuracy: 0.001)
+        }
+    }
+
     func testMonthMapUsesSeparateBandsForTotalNightAndNaps() {
         func sample(night: Int, naps: Int) -> HistorySample {
             HistorySample(total: night + naps, naps: naps, night: night, wake: at(16, 7), bedtime: at(16, 20))
@@ -320,6 +339,20 @@ final class HistoryPresentationTests: XCTestCase {
         XCTAssertNil(revised.sample)
         XCTAssertNil(revised.daytime)
         XCTAssertEqual(revised.linkedWake?.id, next.record.id)
+        XCTAssertEqual(revised.nightEndTitle, "Morning wake")
+        // The same clock time without the night link is still an independent observation.
+        XCTAssertEqual(project([night]).nightEndTitle, "Night end")
+    }
+
+    func testDayIDsStayAtLocalDayStartAcrossAMidnightClockChange() throws {
+        var cal = calendar
+        cal.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Havana"))
+        let noon = try XCTUnwrap(cal.date(from: DateComponents(year: 2024, month: 3, day: 10, hour: 12)))
+        let period = HistoryPeriod(now: noon, calendar: cal)
+        let week = period.seven(ending: period.today)
+        XCTAssertEqual(week.map { cal.component(.day, from: $0) }, Array(4...10))
+        XCTAssertEqual(week, week.map { cal.startOfDay(for: $0) })
+        XCTAssertEqual(period.shift(period.today, 1), period.month(noon)[10])
     }
 
     func testCalendarWindows() {
