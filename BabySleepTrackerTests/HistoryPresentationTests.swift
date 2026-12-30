@@ -226,6 +226,82 @@ final class HistoryPresentationTests: XCTestCase {
         XCTAssertEqual(HistoryWeek(samples: midnight, calendar: calendar).clock(\.bedtime), 0)
     }
 
+    func testHistoryTimelineUsesTheObservedEndAndKeepsTheBreakWithItsNight() throws {
+        let nap = SleepRecord(date: at(16, 12), duration: 60)
+        let night = SleepRecord(date: at(16, 20), duration: 660, kind: .nightSleep)
+        let pause = SleepRecord(date: at(17, 2), duration: 15, kind: .break, parentNapID: night.id)
+        let day = project([nap, night, pause])
+        let now = at(17, 12, 41)
+        let band = try XCTUnwrap(HistoryDayTimeline(day: day, now: now))
+        XCTAssertEqual(band.start, at(16, 7))
+        XCTAssertEqual(band.end, at(17, 7))
+        XCTAssertEqual(band.fraction(nap.date), 5.0 / 24, accuracy: 0.0001)
+        let segments = HistoryStripSegment.segments(day: day, calendar: calendar, now: now)
+        XCTAssertEqual(segments.map(\.id), [nap.id, night.id, pause.id])
+        guard segments.count == 3 else { return }
+        XCTAssertEqual(segments[0].start, 6.0 / 26, accuracy: 0.0001)
+        XCTAssertEqual(segments[1].end, 25.0 / 26, accuracy: 0.0001)
+        XCTAssertEqual(segments[2].owner, .nightSleep)
+        XCTAssertEqual(segments[2].start, 20.0 / 26, accuracy: 0.0001)
+        XCTAssertEqual(day.sample?.total, 705)
+        XCTAssertEqual(day.sample?.night, 645)
+    }
+
+    func testWeekClippingDoesNotChangeDailyDurationOrCompleteMissingRecords() throws {
+        let nap = SleepRecord(date: at(16, 12), duration: 60)
+        let longNight = SleepRecord(date: at(16, 21), duration: 720, kind: .nightSleep)
+        let day = project([nap, longNight])
+        let now = at(17, 12, 41)
+        let strips = HistoryStripSegment.segments(day: day, calendar: calendar, now: now)
+        XCTAssertEqual(strips.last?.end, 1)
+        XCTAssertEqual(try XCTUnwrap(HistoryDayTimeline(day: day, now: now)).end, at(17, 9))
+        XCTAssertEqual(day.sample?.total, 780)
+
+        let open = SleepRecord(date: at(16, 21), duration: 0, kind: .nightSleep, isOngoing: true)
+        let missing = project([nap, open])
+        XCTAssertNil(HistoryDayTimeline(day: missing, now: now))
+        XCTAssertNil(missing.sample)
+        XCTAssertEqual(HistoryStripSegment.segments(day: missing, calendar: calendar, now: now).map(\.id), [nap.id])
+        let live = project([nap, open], active: open.id)
+        XCTAssertNil(live.sample)
+        XCTAssertEqual(try XCTUnwrap(HistoryDayTimeline(day: live, now: now)).end, now)
+    }
+
+    func testNearbyBreaksHaveSeparateTargetsOverTheSameNight() throws {
+        let night = SleepRecord(date: at(16, 20), duration: 660, kind: .nightSleep)
+        let pauses = [1, 2].map {
+            SleepRecord(date: at(17, $0), duration: 5, kind: .break, parentNapID: night.id)
+        }
+        let day = project([night] + pauses)
+        let band = try XCTUnwrap(HistoryDayTimeline(day: day, now: at(17, 12, 41)))
+        let marks = band.marks(for: day.breaks, width: 300)
+        XCTAssertEqual(marks.map(\.id), pauses.map(\.id))
+        guard marks.count == 2 else { return }
+        XCTAssertLessThanOrEqual(marks[0].target.maxX, marks[1].target.minX)
+        for mark in marks {
+            XCTAssertTrue(mark.target.contains(mark.bar))
+            XCTAssertEqual(mark.target.height, 44)
+            XCTAssertEqual(mark.bar.midX, 300 * CGFloat(band.fraction(mark.record.date.addingTimeInterval(150))),
+                           accuracy: 0.001)
+        }
+    }
+
+    func testMonthMapUsesSeparateBandsForTotalNightAndNaps() {
+        func sample(night: Int, naps: Int) -> HistorySample {
+            HistorySample(total: night + naps, naps: naps, night: night, wake: at(16, 7), bedtime: at(16, 20))
+        }
+        let first = sample(night: 690, naps: 90)
+        let second = sample(night: 720, naps: 110)
+        for metric in HistoryMapMetric.allCases {
+            XCTAssertEqual(metric.tone(for: sample(night: 689, naps: 89)), .light)
+            XCTAssertEqual(metric.tone(for: first), .middle)
+        }
+        XCTAssertEqual(HistoryMapMetric.total.tone(for: second), .middle)
+        XCTAssertEqual(HistoryMapMetric.night.tone(for: second), .deep)
+        XCTAssertEqual(HistoryMapMetric.naps.tone(for: second), .deep)
+        XCTAssertEqual(HistoryMapMetric.total.tone(for: sample(night: 720, naps: 120)), .deep)
+    }
+
     func testEditRejectsOverlapAndCannotLeaveBreakOutsideParent() {
         let nap = SleepRecord(date: at(16, 10), duration: 60)
         let pause = SleepRecord(date: at(16, 10, 40), duration: 10, kind: .break, parentNapID: nap.id)
@@ -263,6 +339,20 @@ final class HistoryPresentationTests: XCTestCase {
         XCTAssertNil(revised.sample)
         XCTAssertNil(revised.daytime)
         XCTAssertEqual(revised.linkedWake?.id, next.record.id)
+        XCTAssertEqual(revised.nightEndTitle, "Morning wake")
+        // The same clock time without the night link is still an independent observation.
+        XCTAssertEqual(project([night]).nightEndTitle, "Night end")
+    }
+
+    func testDayIDsStayAtLocalDayStartAcrossAMidnightClockChange() throws {
+        var cal = calendar
+        cal.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Havana"))
+        let noon = try XCTUnwrap(cal.date(from: DateComponents(year: 2024, month: 3, day: 10, hour: 12)))
+        let period = HistoryPeriod(now: noon, calendar: cal)
+        let week = period.seven(ending: period.today)
+        XCTAssertEqual(week.map { cal.component(.day, from: $0) }, Array(4...10))
+        XCTAssertEqual(week, week.map { cal.startOfDay(for: $0) })
+        XCTAssertEqual(period.shift(period.today, 1), period.month(noon)[10])
     }
 
     func testCalendarWindows() {

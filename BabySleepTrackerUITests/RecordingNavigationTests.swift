@@ -130,6 +130,64 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(selected.isSelected)
     }
 
+    private func selectHistoryDate(_ selected: XCUIElement, in history: TestScrollViewport) {
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
+        // A tap during the History transition can be consumed by the scroll view.
+        // Only retry the date selection, never a recording action.
+        for _ in 0..<2 {
+            if selected.isSelected { return }
+            history.reveal(selected)
+            selected.tap()
+            if selected.isSelected || selected.wait(for: \.isSelected, toEqual: true, timeout: 5) { return }
+        }
+        XCTFail("History did not select the requested past day.\n\(history.app.debugDescription)")
+    }
+
+    func testHistoryMonthPreviewOpensTheSelectedNightAndItsAwakeBreak() throws {
+        let app = launch(appearance: "dark", referenceCapture: true)
+        let calendar = Calendar.current
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: Date()))
+        let end = try XCTUnwrap(calendar.date(bySettingHour: 6, minute: 30, second: 0, of: yesterday))
+        let owner = calendar.startOfDay(for: end.addingTimeInterval(-8 * 3600))
+        // The fixture ends yesterday, so there is always a second selectable date in this month.
+        let step = calendar.component(.day, from: owner) == 1 ? 1 : -1
+        let other = calendar.startOfDay(for: try XCTUnwrap(calendar.date(byAdding: .day, value: step, to: owner)))
+        let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
+        app.buttons["History"].tap()
+        let selected = app.buttons["history.strip.\(Int(owner.timeIntervalSince1970))"]
+        selectHistoryDate(selected, in: history)
+        app.buttons["history.range.month"].tap()
+
+        let original = app.buttons["history.month.\(Int(owner.timeIntervalSince1970))"]
+        let adjacent = app.buttons["history.month.\(Int(other.timeIntervalSince1970))"]
+        let metric = app.buttons["history.month.metric.night"]
+        XCTAssertTrue(metric.existsOrWait(timeout: 5))
+        metric.tap()
+        XCTAssertTrue(metric.isSelected)
+        history.reveal(adjacent)
+        adjacent.tap()
+        XCTAssertTrue(adjacent.isSelected)
+        XCTAssertFalse(selected.exists)
+        history.reveal(original)
+        original.tap()
+        XCTAssertTrue(original.isSelected)
+        history.tap(app.buttons["history.month.preview"])
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
+        XCTAssertTrue(selected.isSelected)
+
+        let pause = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.break.'")).firstMatch
+        history.reveal(pause)
+        XCTAssertTrue(pause.label.contains("37"), pause.label)
+        pause.tap()
+        XCTAssertTrue(app.buttons["history.break.edit"].existsOrWait(timeout: 5))
+        let duration = app.descendants(matching: .any).matching(identifier: "history.break.duration").firstMatch
+        XCTAssertTrue(duration.existsOrWait(timeout: 5))
+        XCTAssertTrue(duration.label.contains("37m"), duration.label)
+        app.buttons["history.break.done"].tap()
+        XCTAssertTrue(app.buttons["history.break.done"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(selected.isSelected)
+    }
+
     func testHistoryEditNightShowsBothDatesAndSavedBreakAndCancelPreservesRecord() throws {
         let app = launch(appearance: "dark", referenceCapture: true)
         let calendar = Calendar.current
@@ -219,21 +277,8 @@ final class RecordingNavigationTests: XCTestCase {
         let day = try XCTUnwrap(calendar.date(byAdding: .day, value: -3, to: calendar.startOfDay(for: Date())))
         app.buttons["History"].tap()
         let selected = app.buttons["history.strip.\(Int(day.timeIntervalSince1970))"]
-        XCTAssertTrue(selected.existsOrWait(timeout: 5))
         let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
-        // A tap during the History transition can be consumed by the scroll view.
-        // Only retry the date selection, never a recording action.
-        for _ in 0..<2 {
-            if selected.isSelected { break }
-            history.reveal(selected)
-            selected.tap()
-            let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: selected)
-            if XCTWaiter.wait(for: [chosen], timeout: 5) == .completed { break }
-        }
-        guard selected.isSelected else {
-            XCTFail("History did not select the requested past day.\n\(app.debugDescription)")
-            return
-        }
+        selectHistoryDate(selected, in: history)
         // The night action can be below the compact viewport until we scroll.
         let night = app.buttons["history.records.night"]
         history.tap(night)

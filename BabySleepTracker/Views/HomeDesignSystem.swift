@@ -29,7 +29,7 @@ enum HomeColor {
     static let overviewStart = adaptive(0xFFFCF8, 0x29232F)
     static let overviewEnd = adaptive(0xFAF5FB, 0x2D2533)
 
-    private static func adaptive(_ light: UInt32, _ dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
+    static func adaptive(_ light: UInt32, _ dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
         Color(uiColor: UIColor { traits in
             let isDark = traits.userInterfaceStyle == .dark
             let hex = isDark ? dark : light
