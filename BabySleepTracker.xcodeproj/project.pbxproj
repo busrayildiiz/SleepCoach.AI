@@ -88,6 +88,8 @@
 		BCAC20261221123456789021 /* DailyCheckInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCAC20261221123456789020 /* DailyCheckInView.swift */; };
 		A07D4E51F09D92CA80AD0321 /* HistoryOrbit.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07D4E51F09D92CA80AD0320 /* HistoryOrbit.swift */; };
 		A07D4E51F09D92CA80AD0331 /* HistoryPeriods.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07D4E51F09D92CA80AD0330 /* HistoryPeriods.swift */; };
+		B57988DA4AB544EFAC58DD61 /* HistoryWeekCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B57988DA4AB544EFAC58DD60 /* HistoryWeekCard.swift */; };
+		1E923D6C24D340D6A4D77C41 /* HistoryMonthCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E923D6C24D340D6A4D77C40 /* HistoryMonthCard.swift */; };
 		FA9DB09D2FD44997000B9211 /* InsightView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9DB09C2FD44997000B9211 /* InsightView.swift */; };
 		FA9DB09F2FD44B3F000B9211 /* SettingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9DB09E2FD44B3F000B9211 /* SettingView.swift */; };
 		2122E85D6EEC449B8B81C282 /* FamilyDemoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 878370DF60F447F08B9AB585 /* FamilyDemoView.swift */; };
@@ -247,6 +249,8 @@
 		BCAC20261221123456789020 /* DailyCheckInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyCheckInView.swift; sourceTree = "<group>"; };
 		A07D4E51F09D92CA80AD0320 /* HistoryOrbit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryOrbit.swift; sourceTree = "<group>"; };
 		A07D4E51F09D92CA80AD0330 /* HistoryPeriods.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryPeriods.swift; sourceTree = "<group>"; };
+		B57988DA4AB544EFAC58DD60 /* HistoryWeekCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryWeekCard.swift; sourceTree = "<group>"; };
+		1E923D6C24D340D6A4D77C40 /* HistoryMonthCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryMonthCard.swift; sourceTree = "<group>"; };
 		FA9DB09C2FD44997000B9211 /* InsightView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightView.swift; sourceTree = "<group>"; };
 		FA9DB09E2FD44B3F000B9211 /* SettingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingView.swift; sourceTree = "<group>"; };
 		878370DF60F447F08B9AB585 /* FamilyDemoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyDemoView.swift; sourceTree = "<group>"; };
@@ -528,6 +532,8 @@
 				BCAC20261221123456789020 /* DailyCheckInView.swift */,
 				A07D4E51F09D92CA80AD0320 /* HistoryOrbit.swift */,
 				A07D4E51F09D92CA80AD0330 /* HistoryPeriods.swift */,
+				B57988DA4AB544EFAC58DD60 /* HistoryWeekCard.swift */,
+				1E923D6C24D340D6A4D77C40 /* HistoryMonthCard.swift */,
 				FAEF106F2F530D3100E76FD4 /* SleepRecordRow.swift */,
 				FAEF10712F536DB200E76FD4 /* NapPickerView.swift */,
 				FAEF106D2F53066D00E76FD4 /* AddBreakView.swift */,
@@ -840,6 +846,8 @@
 				BCAC20261221123456789021 /* DailyCheckInView.swift in Sources */,
 				A07D4E51F09D92CA80AD0321 /* HistoryOrbit.swift in Sources */,
 				A07D4E51F09D92CA80AD0331 /* HistoryPeriods.swift in Sources */,
+				B57988DA4AB544EFAC58DD61 /* HistoryWeekCard.swift in Sources */,
+				1E923D6C24D340D6A4D77C41 /* HistoryMonthCard.swift in Sources */,
 				FA7232E32FDCCC6500647487 /* Date+Extensions.swift in Sources */,
 				FAEF10682F4E5A7200E76FD4 /* AddRecordViewModel.swift in Sources */,
 				FAEF10462F4E207F00E76FD4 /* SleepListView.swift in Sources */,

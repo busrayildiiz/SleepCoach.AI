@@ -124,6 +124,8 @@ The [eligibility model](BabySleepTracker/Models/LearningEligibility.swift) and [
 - **AI Coach** — Switch between **Coach** and **Reasoning** to inspect the recommendation, its source, recording coverage, and decision flow.
 
 - **History and day detail** — Review earlier dates, add or correct records, and compare weeks or months with sufficient observations. Home, History, Day Detail, and Daytime Review share a consistent summary of a saved wake.
+- **History timelines** — Tap a sleep or awake interval in Day to inspect it. Week aligns seven days from 6 a.m. to 8 a.m. the next day. Tap the average to see which days were excluded. The chart window does not shorten recorded durations.
+- **Monthly sleep map** — Switch between Total, Night and Naps. Select a date to preview its records, then tap the preview to open Day. The summary uses complete days only. Colors describe recorded duration, without setting sleep targets.
 
 - **Daytime coverage and daily check-in** — Confirm that all naps are present, including a day with zero naps, or withdraw a previous confirmation. Optional [check-in answers](BabySleepTracker/Services/DailySleepCheckIn.swift) about settling, feeding, and routine changes give Coach context without creating observations.
 

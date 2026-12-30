@@ -11,7 +11,7 @@ struct HistoryView: View {
     @State private var selected = Calendar.current.startOfDay(for: Date())
     @State private var stripEnd: Date?
     @State private var weekEnd: Date?
-    @State private var month: Date?
+    @State private var mapMetric = HistoryMapMetric.total
     @State private var range = Range.day
     @State private var days: [HistoryDay] = []
     @State private var wakeUpdate: HomePlanUpdate?
@@ -35,16 +35,10 @@ struct HistoryView: View {
     private var today: Date { period.today }
     private var accounting: SleepAccounting { .init(records: snapshot.sleeps.map(\.record), now: now, calendar: calendar) }
     private var end: Date { weekEnd ?? min(selected, period.shift(today, -1)) }
-    private var displayed: Date {
-        switch range {
-        case .day: return selected
-        case .week: return end
-        case .month: return month ?? selected
-        }
-    }
+    private var displayed: Date { range == .week ? end : selected }
 
     private var showLiveProgress: Bool {
-        visible && scenePhase == .active && range == .day && days.contains { $0.id == selected && $0.showsLiveProgress }
+        visible && scenePhase == .active && days.contains { $0.id == displayed && $0.showsLiveProgress }
     }
 
     private var changes: some Publisher<Notification, Never> {
@@ -57,7 +51,7 @@ struct HistoryView: View {
             .receive(on: RunLoop.main)
     }
 
-    private var historyContent: some View {
+    private func historyContent(_ scroll: ScrollViewProxy) -> some View {
         VStack(spacing: 12) {
             header
             ranges
@@ -83,10 +77,16 @@ struct HistoryView: View {
                 }
                 PlanHistoryCard(day: selected, calendar: calendar).id(selected)
             case .week:
-                HistoryWeekCard(days: days, calendar: calendar, end: end, today: today,
+                HistoryWeekCard(days: days, calendar: calendar, end: end, today: today, now: now,
                                 navigate: moveWeek, pick: { openPicker(week: true) }, select: select)
             case .month:
-                HistoryMonthCard(days: days, period: period, date: displayed, navigate: moveMonth, select: select)
+                HistoryMonthCard(days: days, period: period, date: selected, now: now, metric: $mapMetric,
+                                 navigate: moveMonth, focus: { day in
+                    selected = day
+                    stripEnd = nil
+                    // Move only as far as needed to expose the preview on a compact screen.
+                    scroll.scrollTo("history.month.preview")
+                }, select: select)
             }
             if range != .day {
                 if let comparison {
@@ -101,20 +101,22 @@ struct HistoryView: View {
                     .accessibilityIdentifier(range == .week ? "history.week.coach" : "history.month.coach")
                 }
                 HistoryReviewList(items: days.reversed().filter {
-                    range == .week ? $0.sample == nil : $0.status.review
+                    range == .week ? $0.sample == nil : $0.needsHistoryReview
                 }, week: range == .week, select: select)
             }
         }
-        .padding(.horizontal, 13).padding(.vertical, 16)
+        .padding(.horizontal, 13).padding(.top, 8).padding(.bottom, 20)
     }
 
     var body: some View {
-        ScrollView {
-            // Keep selection in HistoryView, but expose no controls from an inactive tab.
-            if visible { historyContent }
+        ScrollViewReader { scroll in
+            ScrollView {
+                // Keep selection in HistoryView, but expose no controls from an inactive tab.
+                if visible { historyContent(scroll) }
+            }
+            .id(range)
+            .accessibilityIdentifier("history.root")
         }
-        .id(range)
-        .accessibilityIdentifier("history.root")
         .homePlanUpdate(editor == nil ? wakeUpdate : nil, onDismiss: { wakeUpdate = nil }, onRetry: {})
         .accessibilityHidden(!visible)
         .background(HomeColor.stage.ignoresSafeArea())
@@ -187,7 +189,7 @@ struct HistoryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button { openPicker(week: false) } label: {
                 HStack(spacing: 6) {
-                    HistoryArt("HomeSleepOverview", 30)
+                    HistoryCalendarIcon(size: 18)
                     Text(displayed, format: .dateTime.month(.wide).year()).homeFont(14, weight: .semibold)
                     Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(HomeColor.accent)
                 }.frame(minHeight: 44)
@@ -198,10 +200,7 @@ struct HistoryView: View {
     private var ranges: some View {
         HStack(spacing: 0) {
             ForEach(Range.allCases, id: \.self) { item in
-                Button {
-                    range = item
-                    rebuild()
-                } label: {
+                Button { changeRange(to: item) } label: {
                     Text(LocalizedStringKey(item.rawValue))
                         .homeFont(14, weight: range == item ? .semibold : .medium)
                         .foregroundStyle(range == item ? HomeColor.accent : HomeColor.muted)
@@ -215,7 +214,27 @@ struct HistoryView: View {
                 }.accessibilityIdentifier("history.range." + item.rawValue.lowercased())
                     .accessibilityAddTraits(range == item ? .isSelected : [])
             }
-        }.padding(.horizontal, 4).background(HomeColor.track.opacity(0.7), in: RoundedRectangle(cornerRadius: 16))
+        }.padding(.horizontal, 4).background(HistoryPalette.control, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func changeRange(to destination: Range) {
+        guard range != destination else { return }
+        switch (range, destination) {
+        case (.week, .month), (.week, .day):
+            // Browsing the default seven completed days should not silently move today to yesterday.
+            if let anchor = weekEnd, !period.seven(ending: anchor).contains(selected) {
+                selected = anchor
+                stripEnd = nil
+            }
+        case (.month, .week):
+            if !period.seven(ending: end).contains(selected) { weekEnd = selected }
+        case (.month, .day):
+            select(selected)
+            return
+        default: break
+        }
+        range = destination
+        rebuild()
     }
 
     private func openPicker(week: Bool) {
@@ -254,7 +273,8 @@ struct HistoryView: View {
     private func moveMonth(_ step: Int) {
         guard let first = calendar.dateInterval(of: .month, for: displayed)?.start,
               let date = calendar.date(byAdding: .month, value: step, to: first), date <= today else { return }
-        month = date
+        selected = calendar.isDate(date, equalTo: today, toGranularity: .month) ? today : date
+        stripEnd = nil
         rebuild()
     }
 
@@ -263,7 +283,6 @@ struct HistoryView: View {
         guard normalized <= today else { return }
         if range == .week && period.seven(ending: end).contains(normalized) { weekEnd = end }
         else if !period.seven(ending: end).contains(normalized) { weekEnd = nil }
-        if !calendar.isDate(month ?? selected, equalTo: normalized, toGranularity: .month) { month = nil }
         if range != .day || !days.contains(where: { $0.id == normalized }) {
             stripEnd = nil
         } else {
@@ -284,7 +303,6 @@ struct HistoryView: View {
         }
         selected = selected == today ? newToday : remap(selected)
         stripEnd = stripEnd.map(remap)
-        month = month.map(remap)
         weekEnd = weekEnd.map(remap)
         calendar = current
         snapshot = TrustedObservationAdapter(defaults: SecureDataStore.shared).snapshot(calendar: current)

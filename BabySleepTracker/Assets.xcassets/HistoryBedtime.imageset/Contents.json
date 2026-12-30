@@ -1,0 +1,25 @@
+{
+  "images": [
+    {
+      "filename": "HistoryBedtime.png",
+      "idiom": "universal"
+    },
+    {
+      "filename": "HistoryBedtime-Dark.png",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "properties": {
+    "template-rendering-intent": "original"
+  }
+}

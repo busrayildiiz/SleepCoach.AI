@@ -1,86 +1,215 @@
 import SwiftUI
 
-struct HistoryOrbit: View {
-    let day: HistoryDay
-    let accounting: SleepAccounting
-    let action: (HistoryAction) -> Void
-    @Environment(\.locale) private var locale
+/// The Day strip uses the actual elapsed time between the wake and the last
+/// sleep end. A missing boundary must never turn into an estimated bedtime.
+struct HistoryDayTimeline {
+    let start: Date
+    let end: Date
 
-    var body: some View {
-        let items = day.napSegments(accounting: accounting)
-        let ranges = items.map(\.range)
-        SleepOrbit(segments: ranges, dashed: day.wake == nil || day.bedtime == nil) { geometry in
-            if items.count == day.naps.count && geometry.canPlaceLabels(ranges) {
-                ForEach(items) { item in
-                    Button { action(.edit(item.record)) } label: {
-                        SleepOrbitLabel(text: TimeFormat.minutes(item.minutes), width: geometry.labelWidth(for: item.range))
-                    }
-                    .position(geometry.labelPosition(for: item.range))
-                    .accessibilityLabel("Edit nap, \(TimeFormat.minutes(item.minutes))")
-                    .accessibilityIdentifier("history.arc." + item.id.uuidString)
-                }
-            } else if !day.naps.isEmpty, let minutes = day.daytime {
-                Button { action(day.naps.count == 1 ? .edit(day.naps[0]) : .details) } label: {
-                    Text("\(day.naps.count) \(day.naps.count == 1 ? "nap" : "naps") · \(TimeFormat.minutes(minutes))")
-                        .homeFont(12.5, weight: .semibold).foregroundStyle(HomeColor.accent)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }.offset(y: -20).accessibilityHint("Individual times are in Sleep Records")
-            }
-        } summary: {
-            summary
-        } endpoint: { sun in
-            endpoint(sun)
-        }
-        if !items.isEmpty && (day.wake == nil || day.bedtime == nil) {
-            Text("Events in order · not to scale")
-                .homeFont(11, relativeTo: .caption).foregroundStyle(HomeColor.muted)
-                .frame(maxWidth: .infinity)
-        }
+    init?(day: HistoryDay, now: Date) {
+        guard let wake = day.wake, let last = day.sleeps.last, let first = day.sleeps.first,
+              day.status != .conflict, day.status != .awake, day.status != .night, day.total != nil,
+              wake <= first.date, day.bedtime == nil || day.bedtime?.id == last.id,
+              day.sleeps.allSatisfy({ $0.id == day.active?.id || $0.completedEnd(at: now) != nil }),
+              let stop = last.id == day.active?.id ? now : last.completedEnd(at: now),
+              stop > wake else { return nil }
+        start = wake
+        end = stop
     }
 
-    private var summary: some View {
-        Button { action(.details) } label: {
-            SleepOrbitSummary(caption: caption) {
-                if day.sleeps.isEmpty, let night = day.overnight {
-                    if let minutes = night.minutes { HistoryAmount(minutes: minutes) }
-                    else { Text("Review night sleep") }
-                } else if let minutes = day.total {
-                    HistoryAmount(minutes: minutes)
-                } else {
-                    Text(day.sleeps.isEmpty ? "No sleep logged" : "Unavailable").homeFont(18, weight: .semibold)
-                }
-            }
-        }.accessibilityIdentifier("history.overview.total")
-            .accessibilityHint("Open day details. Recorded sleep includes nights starting this day. The arc shows naps only.")
-    }
-
-    private var caption: String {
-        if day.sleeps.isEmpty && day.overnight != nil { return "Since midnight" }
-        if day.total == nil { return day.id.formatted(.dateTime.month().day()) }
-        if day.activeNapMinutes != nil { return "Live · Sleep so far" }
-        if day.active != nil || accounting.calendar.isDate(day.id, inSameDayAs: accounting.now) { return "Sleep so far" }
-        if day.night == nil && day.daytime != nil { return "Daytime sleep only" }
-        if day.status == .napEnd { return "Partial record" }
-        return "Recorded sleep"
-    }
-
-    private func endpoint(_ sun: Bool) -> some View {
-        let time = sun ? day.wake : day.bedtime?.date
-        let verified = sun ? day.verifiedWake : day.verifiedBedtime
-        return Button {
-            if sun { action(.wake) }
-            else if let bed = day.bedtime { action(.edit(bed)) }
-            else { action(.night) }
-        } label: {
-            SleepOrbitEndpoint(sun: sun, time: time.map {
-                HomeDateFormat(calendar: accounting.calendar, locale: locale).time($0)
-            }, verified: verified)
-        }.accessibilityValue(verified ? "Verified" : (time == nil ? "Missing" : "Unverified"))
-            .accessibilityIdentifier(sun ? "history.overview.wake" : "history.overview.bedtime")
+    func fraction(_ date: Date) -> Double {
+        min(1, max(0, date.timeIntervalSince(start) / end.timeIntervalSince(start)))
     }
 }
 
-/// Both screens supply their own observations and actions to the same drawing.
+struct HistoryDayBand: View {
+    let day: HistoryDay
+    let accounting: SleepAccounting
+    let action: (HistoryAction) -> Void
+    let showBreak: (UUID) -> Void
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.colorScheme) private var scheme
+
+    private var dates: HomeDateFormat { .init(calendar: accounting.calendar, locale: locale) }
+
+    var body: some View {
+        let span = HistoryDayTimeline(day: day, now: accounting.now)
+        HStack(spacing: 6) {
+            Button { action(.details) } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let total = day.total {
+                        HistoryAmount(minutes: total)
+                    } else {
+                        Text(day.sleeps.isEmpty ? "No sleep logged" : "Unavailable").homeFont(18, weight: .semibold)
+                    }
+                    HStack(spacing: 5) {
+                        if day.active != nil {
+                            Circle().fill(HomeColor.live).frame(width: 6, height: 6)
+                        }
+                        Text(caption).homeFont(13, weight: .medium).foregroundStyle(HomeColor.muted)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel((day.total.map(TimeFormat.minutes) ??
+                (day.sleeps.isEmpty ? "No sleep logged" : "Unavailable")) + ". " + caption)
+            .accessibilityIdentifier("history.overview.total")
+            .accessibilityHint("Open day details. Night sleep counts toward the day it starts.")
+            if !type.isAccessibilitySize {
+                let symbol = day.bedtime != nil ? "TodaySleepNightActive" : "TodaySleepNapActive"
+                if span == nil, day.sleeps.count == 1, let nap = day.naps.first {
+                    Button { action(.edit(nap)) } label: { artwork(symbol) }
+                        .accessibilityLabel((day.active?.id == nap.id ? "Finish nap, " : "Edit nap, ") + dates.historyTime(nap.date))
+                        .accessibilityIdentifier("history.arc." + nap.id.uuidString)
+                } else {
+                    artwork(symbol)
+                }
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 4)
+        if let span, let last = day.sleeps.last {
+            VStack(spacing: 0) {
+                stamps(span, last: last)
+                strip(span)
+            }
+        } else {
+            let layout = type >= .xxLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+            layout {
+                endpoint(wake: true)
+                endpoint(wake: false)
+            }
+        }
+    }
+
+    private func artwork(_ name: String) -> some View {
+        HistoryArt(name, 100).frame(width: 100, height: 80)
+            .shadow(color: HomeColor.ribbon.opacity(0.13), radius: 10, y: 5)
+    }
+
+    private var caption: String {
+        if day.active != nil { return "Live · Sleep so far" }
+        if day.total == nil { return dates.day(day.id) }
+        if day.status == .napEnd || day.status == .nightEnd { return "Partial record" }
+        if accounting.calendar.isDate(day.id, inSameDayAs: accounting.now) { return "Sleep so far" }
+        if day.night == nil && day.daytime != nil { return "Daytime sleep only" }
+        return "Recorded sleep"
+    }
+
+    private func changeBedtime() {
+        if let bed = day.bedtime { action(.edit(bed)) }
+        else { action(.night) }
+    }
+
+    private func endpoint(wake: Bool) -> some View {
+        let time = wake ? day.wake : day.bedtime?.date
+        let verified = wake ? day.verifiedWake : day.verifiedBedtime
+        let symbol = wake ? "HistoryWake" : "HistoryBedtime"
+        return Button {
+            if wake { action(.wake) } else { changeBedtime() }
+        } label: {
+            HStack(spacing: 6) {
+                HistoryArt(time == nil ? symbol + "Missing" : symbol, 40)
+                    .opacity(time == nil ? (scheme == .dark ? 0.60 : 0.70) : 1)
+                Text(time.map(dates.historyTime) ?? (wake ? "Add wake" : "Add bedtime"))
+                    .homeFont(14, weight: .semibold)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: wake || type >= .xxLarge ? .leading : .trailing)
+            .foregroundStyle(HomeColor.accent)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(wake ? "Morning wake" : "Bedtime")
+        .accessibilityValue(time.map { dates.historyTime($0) + (verified ? ", verified" : ", unverified") } ?? "Missing")
+        .accessibilityIdentifier(wake ? "history.overview.wake" : "history.overview.bedtime")
+    }
+
+    private func stamps(_ span: HistoryDayTimeline, last: SleepRecord) -> some View {
+        let layout = type >= .xxLarge ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+        let live = last.id == day.active?.id
+        let next = !accounting.calendar.isDate(span.start, inSameDayAs: span.end)
+        return layout {
+            stamp(dates.historyTime(span.start), "Wake", align: .leading) { action(.wake) }
+                .accessibilityValue(day.verifiedWake ? "Verified" : "Unverified")
+                .accessibilityIdentifier("history.overview.wake")
+            if let night = day.bedtime {
+                stamp(dates.historyTime(night.date), "Bedtime", align: .center, onTap: changeBedtime)
+                    .accessibilityValue(day.verifiedBedtime ? "Verified" : "Unverified")
+                    .accessibilityIdentifier("history.overview.bedtime")
+            } else {
+                Button("Add bedtime", action: changeBedtime)
+                    .homeFont(13, weight: .semibold).foregroundStyle(HomeColor.accent)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: type >= .xxLarge ? .leading : .center)
+                    .accessibilityIdentifier("history.overview.bedtime")
+            }
+            stamp(live ? "Now" : dates.historyTime(span.end),
+                  live ? "In progress" : next ? "Next day" : (last.kind == .nightSleep ? "Wake" : "Nap end"),
+                  align: .trailing) { action(.edit(last)) }
+                .accessibilityIdentifier("history.overview.end")
+        }
+    }
+
+    private func stamp(_ time: String, _ label: String, align: HorizontalAlignment,
+                       onTap: @escaping () -> Void) -> some View {
+        let edge: HorizontalAlignment = type >= .xxLarge ? .leading : align
+        return Button(action: onTap) {
+            VStack(alignment: edge, spacing: 1) {
+                Text(time).homeFont(13, weight: .semibold)
+                Text(label).homeFont(11.5, weight: .medium).foregroundStyle(HomeColor.muted)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: Alignment(horizontal: edge, vertical: .center))
+            .contentShape(Rectangle())
+        }
+    }
+
+    private func strip(_ span: HistoryDayTimeline) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 7).fill(HistoryPalette.control)
+                    .frame(height: 16)
+                ForEach(day.sleeps + day.breaks) { record in
+                    if let stop = record.completedEnd(at: accounting.now) ?? (record.id == day.active?.id ? accounting.now : nil) {
+                        segment(record, stop: stop, span: span, width: proxy.size.width)
+                    }
+                }
+            }
+            .frame(height: 44)
+        }
+        .frame(height: 44)
+    }
+
+    private func segment(_ record: SleepRecord, stop: Date, span: HistoryDayTimeline, width: CGFloat) -> some View {
+        let pause = record.kind == .break
+        let nap = record.kind == .dayNap
+        let startX = width * CGFloat(span.fraction(record.date))
+        let endX = width * CGFloat(span.fraction(stop))
+        let size = min(width, max(pause ? 5 : 7, endX - startX))
+        let center = max(size / 2, min(width - size / 2, (startX + endX) / 2))
+        let shape = RoundedRectangle(cornerRadius: pause ? 2 : 6)
+        let label = pause ? "Awake break" : nap ? "Nap" : "Night sleep"
+        let color = pause ? HistoryPalette.awake : nap ? HistoryPalette.nap : HistoryPalette.night
+        let fill = LinearGradient(colors: [color, record.kind == .nightSleep ? HomeColor.ribbon : color],
+                                  startPoint: .leading, endPoint: .trailing)
+        return Button {
+            if pause { showBreak(record.id) } else { action(.edit(record)) }
+        } label: {
+            shape.fill(fill)
+                .overlay {
+                    if pause { shape.stroke(HomeColor.card, lineWidth: 1.5) }
+                }
+                .frame(width: size, height: 16)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .position(x: center, y: 22)
+        .accessibilityLabel(label + ", " + dates.historyTime(record.date) + " – " +
+            (record.id == day.active?.id ? "Ongoing" : dates.historyEnd(stop, after: record.date)))
+        .accessibilityIdentifier("history.arc." + record.id.uuidString)
+    }
+}
+
+/// Home and the empty History day share the arc geometry.
 struct SleepOrbitGeometry {
     let width: CGFloat
     let labelWidth: CGFloat

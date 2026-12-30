@@ -130,6 +130,52 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(selected.isSelected)
     }
 
+    func testHistoryMonthPreviewOpensTheSelectedNightAndItsAwakeBreak() throws {
+        let app = launch(appearance: "dark", referenceCapture: true)
+        let calendar = Calendar.current
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: Date()))
+        let end = try XCTUnwrap(calendar.date(bySettingHour: 6, minute: 30, second: 0, of: yesterday))
+        let owner = calendar.startOfDay(for: end.addingTimeInterval(-8 * 3600))
+        // The fixture ends yesterday, so there is always a second selectable date in this month.
+        let step = calendar.component(.day, from: owner) == 1 ? 1 : -1
+        let other = try XCTUnwrap(calendar.date(byAdding: .day, value: step, to: owner))
+        let history = TestScrollViewport(app: app, scroll: app.scrollViews["history.root"])
+        app.buttons["History"].tap()
+        let selected = app.buttons["history.strip.\(Int(owner.timeIntervalSince1970))"]
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
+        selected.tap()
+        app.buttons["history.range.month"].tap()
+
+        let original = app.buttons["history.month.\(Int(owner.timeIntervalSince1970))"]
+        let adjacent = app.buttons["history.month.\(Int(other.timeIntervalSince1970))"]
+        let metric = app.buttons["history.month.metric.night"]
+        XCTAssertTrue(metric.existsOrWait(timeout: 5))
+        metric.tap()
+        XCTAssertTrue(metric.isSelected)
+        history.reveal(adjacent)
+        adjacent.tap()
+        XCTAssertTrue(adjacent.isSelected)
+        XCTAssertFalse(selected.exists)
+        history.reveal(original)
+        original.tap()
+        XCTAssertTrue(original.isSelected)
+        history.tap(app.buttons["history.month.preview"])
+        XCTAssertTrue(selected.existsOrWait(timeout: 5))
+        XCTAssertTrue(selected.isSelected)
+
+        let pause = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.break.'")).firstMatch
+        history.reveal(pause)
+        XCTAssertTrue(pause.label.contains("37"), pause.label)
+        pause.tap()
+        XCTAssertTrue(app.buttons["history.break.edit"].existsOrWait(timeout: 5))
+        let duration = app.descendants(matching: .any).matching(identifier: "history.break.duration").firstMatch
+        XCTAssertTrue(duration.existsOrWait(timeout: 5))
+        XCTAssertTrue(duration.label.contains("37m"), duration.label)
+        app.buttons["history.break.done"].tap()
+        XCTAssertTrue(app.buttons["history.break.done"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(selected.isSelected)
+    }
+
     func testHistoryEditNightShowsBothDatesAndSavedBreakAndCancelPreservesRecord() throws {
         let app = launch(appearance: "dark", referenceCapture: true)
         let calendar = Calendar.current

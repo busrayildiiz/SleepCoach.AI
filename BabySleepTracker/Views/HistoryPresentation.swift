@@ -36,6 +36,98 @@ struct HistorySample {
     let bedtime: Date
 }
 
+/// Descriptive colour bands on the monthly map, independent of age targets or coaching.
+enum HistoryMapMetric: String, CaseIterable {
+    case total = "Total", night = "Night", naps = "Naps"
+
+    enum Tone: Int, CaseIterable { case light, middle, deep }
+
+    var field: KeyPath<HistorySample, Int> {
+        switch self {
+        case .total: return \.total
+        case .night: return \.night
+        case .naps: return \.naps
+        }
+    }
+
+    private var cutoffs: (lower: Int, upper: Int) {
+        switch self {
+        case .total: return (780, 840)
+        case .night: return (690, 720)
+        case .naps: return (90, 110)
+        }
+    }
+
+    func tone(for sample: HistorySample) -> Tone {
+        let minutes = sample[keyPath: field]
+        if minutes < cutoffs.lower { return .light }
+        return minutes < cutoffs.upper ? .middle : .deep
+    }
+
+    func legend(_ tone: Tone) -> String {
+        let low = TimeFormat.minutes(cutoffs.lower)
+        let high = TimeFormat.minutes(cutoffs.upper)
+        switch tone {
+        case .light: return "< \(low)"
+        case .middle: return "\(low)–\(high)"
+        case .deep: return "\(high)+"
+        }
+    }
+}
+
+/// A visual projection of the selected sleep day. Clipping a bar never changes
+/// the recorded duration, day ownership or the sample used for an average.
+struct HistoryStripSegment: Identifiable {
+    let id: UUID
+    let kind: SleepKind
+    let owner: SleepKind
+    let start: Double
+    let end: Double
+
+    // Clock positions relative to 6 am. The last tick is 8 am the following day.
+    static let ticks = [0, 6, 12, 18, 26]
+
+    static func segments(day: HistoryDay, calendar: Calendar, now: Date) -> [Self] {
+        guard day.status != .conflict, day.status != .awake, day.status != .unavailable,
+              let tomorrow = calendar.date(byAdding: .day, value: 1, to: day.id) else { return [] }
+        let anchors = ticks.compactMap { offset in
+            calendar.date(bySettingHour: (6 + offset) % 24, minute: 0, second: 0,
+                          of: offset < 18 ? day.id : tomorrow)
+        }
+        guard anchors.count == ticks.count, let first = anchors.first, let last = anchors.last else { return [] }
+
+        // Interpolate between local clock ticks so a short or long night at a
+        // daylight-saving transition stays continuous and ends at the right tick.
+        func position(_ date: Date) -> Double {
+            if date <= first { return 0 }
+            if date >= last { return 1 }
+            for index in 1..<anchors.count where date <= anchors[index] {
+                let lower = anchors[index - 1]
+                let fraction = date.timeIntervalSince(lower) / anchors[index].timeIntervalSince(lower)
+                let hours = Double(ticks[index - 1]) + fraction * Double(ticks[index] - ticks[index - 1])
+                return hours / 26
+            }
+            return 1
+        }
+
+        return (day.sleeps + day.breaks).compactMap { record in
+            let stop = record.completedEnd(at: now) ?? (day.active?.id == record.id ? now : nil)
+            guard let stop, stop > record.date, record.date < last, stop > first else { return nil }
+            let owner: SleepKind
+            if record.kind == .break {
+                guard let parent = day.sleeps.first(where: { $0.id == record.parentNapID }),
+                      let parentEnd = parent.completedEnd(at: now) ?? (day.active?.id == parent.id ? now : nil),
+                      record.date >= parent.date, stop <= parentEnd else { return nil }
+                owner = parent.kind
+            } else {
+                owner = record.kind
+            }
+            return Self(id: record.id, kind: record.kind, owner: owner,
+                        start: position(record.date), end: position(stop))
+        }
+    }
+}
+
 struct HistoryWeek {
     let samples: [HistorySample]
     let calendar: Calendar
