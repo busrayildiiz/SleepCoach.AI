@@ -46,7 +46,9 @@ struct AddBreakView: View {
             }
         }
         .tint(HomeColor.accent)
-        .onDisappear { if !showsParent { _ = draft.abandon() } }
+        .presentationDetents(type >= .xxLarge || verticalSizeClass == .compact ? [.large] : [.height(604), .large])
+        .presentationDragIndicator(.visible)
+        .onDisappear { if !showsParent && endpoint == nil { _ = draft.abandon() } }
         .interactiveDismissDisabled(draft.requiresExplicitCancellation)
     }
 
@@ -56,29 +58,69 @@ struct AddBreakView: View {
 
     private func form(now: Date) -> some View {
         let result = AwakeBreakPreview(draft: draft, existing: existingBreaks, records: records, now: now, calendar: calendar)
-        let sessionEnd = draft.parent.completedEnd(at: now) ?? now
-        let showDates = !calendar.isDate(draft.parent.date, inSameDayAs: sessionEnd) ||
-            !calendar.isDate(draft.start, inSameDayAs: draft.parent.date) || !calendar.isDate(draft.start, inSameDayAs: draft.end)
         return RecordingScreen(
             title: draft.editing == nil ? "Add Awake Break" : "Edit Awake Break",
             saveTitle: draft.editing == nil ? "Save Awake Break" : "Save Changes",
             saveEnabled: !submission.isSubmitted && draft.validationMessage(existing: existingBreaks, now: now) == nil,
-            onCancel: cancel, onSave: save, spacing: 16, usesEntryCard: true
+            onCancel: cancel, onSave: save, spacing: 12
         ) {
-            RecordingEntryCard(kind: .break, start: draft.start, end: draft.end, now: now,
-                               ongoingBinding: nil, showsDates: showDates,
-                               editStart: { endpoint = .start }, editEnd: { endpoint = .end }) {
-                parentButton(now: now)
+            parentButton(now: now)
+            VStack(spacing: 0) {
+                timeButton(.start)
+                Divider()
+                BreakDurationControls(draft: $draft, existing: existingBreaks, now: now)
+                Divider()
+                timeButton(.end)
             }
-            AwakeBreakSummary(preview: result, start: draft.parent.date, format: format)
+            .padding(.horizontal, 16)
+            .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 23))
+            .overlay { RoundedRectangle(cornerRadius: 23).strokeBorder(HomeColor.line).allowsHitTesting(false) }
+            .shadow(color: HomeColor.shadow.opacity(0.4), radius: 9, y: 4)
+            AwakeBreakSummary(preview: result)
         }
+    }
+
+    private func clock(_ date: Date) -> String {
+        RecordingFormat.clock(date, calendar: calendar, locale: locale)
+    }
+
+    private func timeButton(_ field: RecordingEndpoint) -> some View {
+        let title = field == .start ? "Woke up" : "Fell back asleep"
+        let date = field == .start ? draft.start : draft.end
+        let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) :
+            AnyLayout(HStackLayout(spacing: 8))
+        return Button { endpoint = field } label: {
+            layout {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).homeFont(15, weight: .semibold).foregroundStyle(HomeColor.heading)
+                    Text(format.day(date)).homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    Text(clock(date)).homeFont(21, weight: .semibold, relativeTo: .title3)
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    Image(systemName: "pencil").homeFont(14, weight: .medium)
+                }
+                .foregroundStyle(HomeColor.accent).layoutPriority(1)
+            }
+            .padding(.vertical, 12)
+            .frame(minHeight: 82)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(RecordingFormat.timestamp(date, calendar: calendar))
+        .accessibilityHint(field == .start ? "Moves both times and keeps the duration." : "Changes the end of this break.")
+        .accessibilityIdentifier("recording.\(field.rawValue).edit")
     }
 
     private func parentButton(now: Date) -> some View {
         let dates = interval(draft.parent, now: now)
         return Button { showsParent = true } label: {
             HStack(spacing: 10) {
-                HistoryArt(draft.parent.kind == .nightSleep ? "TodaySleepNightActive" : "TodaySleepNapActive", 44)
+                if !type.isAccessibilitySize {
+                    (draft.parent.kind == .nightSleep ? RecordingArt.night : RecordingArt.nap).image(size: 46)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(parentTitle).homeFont(16, weight: .semibold).foregroundStyle(HomeColor.heading)
                     Text(dates).homeFont(13, relativeTo: .footnote).foregroundStyle(HomeColor.muted)
@@ -87,8 +129,13 @@ struct AddBreakView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right").homeFont(12, weight: .semibold).foregroundStyle(HomeColor.muted)
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(minHeight: 84)
+            .background { RecordingHorizon(height: 90) }
+            .background(HomeColor.card)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(HomeColor.line).allowsHitTesting(false) }
+            .contentShape(RoundedRectangle(cornerRadius: 20))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(parentTitle), \(dates)")
@@ -97,24 +144,32 @@ struct AddBreakView: View {
     }
 
     private func interval(_ record: SleepRecord, now: Date) -> String {
-        let start = format.day(record.date) + ", " + format.time(record.date)
+        let start = format.day(record.date) + ", " + clock(record.date)
         guard let end = record.completedEnd(at: now) else { return start + " · end unconfirmed" }
         let day = calendar.isDate(record.date, inSameDayAs: end) ? "" : format.day(end) + ", "
-        return start + " – " + day + format.time(end)
+        return start + " – " + day + clock(end)
     }
 
     private func timeEditor(_ endpoint: RecordingEndpoint) -> some View {
         func candidate(_ value: Date) -> AwakeBreakDraft {
+            if endpoint == .start { return draft.movingStart(to: value) }
             var copy = draft
-            if endpoint == .start { copy.start = value } else { copy.end = value }
+            copy.end = value
             return copy
         }
         return RecordingTimeEditor(
             title: endpoint == .start ? "Woke up" : "Fell back asleep",
             identifier: "recording.\(endpoint.rawValue)",
             initialValue: endpoint == .start ? draft.start : draft.end,
+            fixedCalendar: calendar,
             newEntry: endpoint, onStillSleeping: nil, isBreak: true,
-            feedback: { value in feedback(candidate(value), now: Date()) },
+            feedback: { value in
+                let proposed = candidate(value)
+                if endpoint == .start, proposed.validationMessage(existing: existingBreaks, now: Date()) == nil {
+                    return "Fell back asleep · " + format.day(proposed.end) + ", " + clock(proposed.end)
+                }
+                return feedback(proposed, now: Date())
+            },
             validation: { value in
                 let now = Date()
                 if endpoint == .start {
@@ -123,7 +178,7 @@ struct AddBreakView: View {
                 return candidate(value).validationMessage(existing: existingBreaks, now: now)
             },
             onDone: { selection in
-                if endpoint == .start { draft.start = selection.value } else { draft.end = selection.value }
+                draft = candidate(selection.value)
             }
         )
         .presentationDetents(type.isAccessibilitySize || verticalSizeClass == .compact ? [.large] : [.height(450), .large])
@@ -143,11 +198,124 @@ struct AddBreakView: View {
 
     private func save() {
         cancellationFailed = false
-        submission.submit(draft: draft, existing: existingBreaks, now: Date(), save: { record in
+        submission.submit(draft: draft, existing: existingBreaks, now: Date(),
+                          save: { record in
             let saved = onSave(record)
             saveFailed = !saved
             return saved
         }, dismiss: { dismiss() })
+    }
+}
+
+private struct BreakDurationControls: View {
+    @Binding var draft: AwakeBreakDraft
+    let existing: [SleepRecord]
+    let now: Date
+    @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .title2) private var numberSize: CGFloat = 24
+    @ScaledMetric(relativeTo: .footnote) private var unitSize: CGFloat = 15
+
+    private var duration: TimeInterval { draft.end.timeIntervalSince(draft.start) }
+
+    private func apply(_ change: AwakeBreakDraft.DurationChange) {
+        guard let next = draft.changingDuration(change, existing: existing, now: Date()) else { return }
+        draft = next
+    }
+
+    var body: some View {
+        let stacked = type >= .xxLarge
+        let row = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) :
+            AnyLayout(HStackLayout(spacing: 4))
+        return VStack(spacing: 3) {
+            row {
+                HStack(spacing: 7) {
+                    Circle().fill(CoachColor.sun).frame(width: 6, height: 6).accessibilityHidden(true)
+                    Text("Time awake")
+                        .homeFont(13, weight: .medium, relativeTo: .footnote)
+                        .foregroundStyle(HomeColor.muted)
+                        .accessibilityIdentifier("recording.duration.caption")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    stepButton(-1)
+                    amount.frame(minWidth: 52, maxWidth: stacked ? .infinity : nil)
+                    stepButton(1)
+                }
+                .layoutPriority(1)
+            }
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 7),
+                                count: type.isAccessibilitySize ? 2 : (stacked ? 3 : 5))
+            LazyVGrid(columns: columns, spacing: 2) {
+                ForEach([5, 10, 15, 20, 30], id: \.self) { presetButton($0) }
+            }
+        }
+        .padding(.vertical, 10)
+        .buttonStyle(.plain)
+    }
+
+    private var amount: some View {
+        let minutes = max(0, Int(duration / 60))
+        let label = minutes > 0 ? RecordingFormat.duration(minutes) : "–"
+        let digits = Font.system(size: numberSize, weight: .semibold, design: .rounded)
+        let unit = Font.system(size: unitSize, weight: .medium, design: .rounded)
+        var value = Text(minutes > 0 ? "" : "–")
+        if minutes >= 60 {
+            value = Text("\(minutes / 60)").font(digits) + Text("h").font(unit)
+        }
+        if minutes % 60 != 0 {
+            let space = minutes >= 60 ? " " : ""
+            value = value + Text("\(space)\(minutes % 60)").font(digits) + Text("m").font(unit)
+        }
+        return value.monospacedDigit().foregroundStyle(HomeColor.warm)
+            .lineLimit(1).minimumScaleFactor(0.65)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("recording.awakeDuration")
+    }
+
+    private func stepButton(_ delta: Int) -> some View {
+        let increase = delta > 0
+        let enabled = draft.changingDuration(.step(delta), existing: existing, now: now) != nil
+        return Button {
+            apply(.step(delta))
+        } label: {
+            Image(systemName: increase ? "plus" : "minus")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(HomeColor.warm)
+                .frame(width: 32, height: 32)
+                .background(HomeColor.coach, in: Circle())
+                .overlay { Circle().strokeBorder(HomeColor.coachLine) }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityLabel(increase ? "Add one minute" : "Subtract one minute")
+        .accessibilityIdentifier(increase ? "recording.break.increase" : "recording.break.decrease")
+    }
+
+    private func presetButton(_ minutes: Int) -> some View {
+        let selected = duration == TimeInterval(minutes * 60)
+        let enabled = draft.changingDuration(.preset(minutes), existing: existing, now: now) != nil
+        let shape = RoundedRectangle(cornerRadius: 13)
+        return Button {
+            apply(.preset(minutes))
+        } label: {
+            Text("\(minutes)m")
+                .homeFont(13, weight: .semibold, relativeTo: .footnote)
+                .foregroundStyle(selected ? HomeColor.warm : HomeColor.value)
+                .lineLimit(1).minimumScaleFactor(0.72)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(selected ? HomeColor.coach : HomeColor.inset.opacity(0.65), in: shape)
+                .overlay { shape.strokeBorder(selected ? HomeColor.warm : HomeColor.line) }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityLabel("\(minutes) minutes awake")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("recording.break.preset.\(minutes)")
     }
 }
 
@@ -267,7 +435,7 @@ private struct SleepSessionContent: View {
                              : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             HStack(spacing: 10) {
-                HistoryArt(night ? "TodaySleepNightActive" : "TodaySleepNapActive", 54)
+                (night ? RecordingArt.night : RecordingArt.nap).image(size: 54)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(night ? "Night Sleep" : "Nap").homeFont(18, weight: .semibold)
                         .foregroundStyle(HomeColor.heading)
@@ -354,7 +522,7 @@ private struct SleepSessionContent: View {
     private var savedBreaks: some View {
         VStack(spacing: 10) {
             HStack(spacing: 9) {
-                HomeArt.morningWake.image(size: 34)
+                RecordingArt.wake.image(size: 34)
                 Text(session.breaks.isEmpty ? "No awake breaks saved yet" : "Saved awake breaks")
                     .homeFont(14, weight: .semibold, relativeTo: .subheadline)
                     .foregroundStyle(HomeColor.heading)

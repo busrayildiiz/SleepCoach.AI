@@ -97,8 +97,6 @@ enum AwakeBreakPreview {
 
 struct AwakeBreakSummary: View {
     let preview: AwakeBreakPreview
-    let start: Date
-    let format: HomeDateFormat
     @Environment(\.dynamicTypeSize) private var type
 
     @ViewBuilder var body: some View {
@@ -110,85 +108,24 @@ struct AwakeBreakSummary: View {
                 .accessibilityIdentifier("recording.break.pending")
         case .unavailable:
             notice("Net sleep unavailable", "Check the recorded times for this sleep session.")
-        case .completed(let result, let end):
-            VStack(spacing: 3) {
-                let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                                              : AnyLayout(HStackLayout(spacing: 8))
-                layout {
-                    Text("Net sleep after saving").homeFont(15, weight: .semibold)
-                        .foregroundStyle(HomeColor.heading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    HomeDuration(RecordingFormat.duration(result.netMinutes), number: 23, unit: 16)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("recording.resultingNetSleep")
+        case .completed(let result, _):
+            let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                          : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                Label {
+                    Text("Net sleep").homeFont(14, weight: .medium).foregroundStyle(HomeColor.muted)
+                } icon: {
+                    Image(systemName: "moon.stars").foregroundStyle(HomeColor.accent)
                 }
-                if !type.isAccessibilitySize {
-                    VStack(spacing: 8) {
-                        timeline(result)
-                        HStack {
-                            Text(format.time(start))
-                            Spacer(minLength: 4)
-                            if result.segments.contains(where: { $0.kind == .awake }) {
-                                HStack(spacing: 5) {
-                                    Circle().fill(CoachColor.sun).frame(width: 8, height: 8)
-                                    Text("This break")
-                                }
-                                Spacer(minLength: 4)
-                                HStack(spacing: 5) {
-                                    Circle().fill(previousBreakColor).frame(width: 7, height: 7)
-                                    Text("Other breaks")
-                                }
-                                Spacer(minLength: 4)
-                            }
-                            Text(format.time(end))
-                        }
-                        .monospacedDigit().homeFont(12, weight: .medium, relativeTo: .caption)
-                        .foregroundStyle(HomeColor.muted)
-                    }
-                    .accessibilityHidden(true)
-                }
+                .accessibilityLabel("Net sleep after saving")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HomeDuration(RecordingFormat.duration(result.netMinutes), number: 19, unit: 13)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("recording.resultingNetSleep")
             }
-            .padding(16)
-            .modifier(HomeCardSurface(overview: true))
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
         }
-    }
-
-    private var previousBreakColor: Color { HomeColor.warm.opacity(0.70) }
-
-    private func timeline(_ result: RecordingIntervalPresentation) -> some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let center = proxy.size.height - 6
-            ZStack {
-                Capsule().fill(HomeColor.ribbon.opacity(0.14)).frame(height: 12).position(x: width / 2, y: center)
-                Capsule().fill(LinearGradient(colors: [HomeColor.ribbon, HomeColor.accent.opacity(0.85), HomeColor.ribbon],
-                                              startPoint: .leading, endPoint: .trailing))
-                    .frame(height: 6).position(x: width / 2, y: center)
-                ForEach(result.segments) { part in
-                    if part.kind != .sleep {
-                        let x = width * CGFloat((part.startFraction + part.endFraction) / 2)
-                        // The center remains exact. Widen subpixel breaks just enough to be seen.
-                        let length = width * CGFloat(part.endFraction - part.startFraction)
-                        Capsule()
-                            .fill(part.kind == .awake ? previousBreakColor : CoachColor.sun)
-                            .frame(width: max(6, length), height: part.kind == .awake ? 6 : 8)
-                            .background(Capsule().fill(HomeColor.card).padding(-1.5))
-                            .position(x: x, y: center)
-                            .zIndex(part.kind == .proposedAwake ? 1 : 0)
-                    }
-                }
-                // Draw the wake illustration once, above all segments, even for a very short break.
-                if let selected = result.segments.first(where: { $0.kind == .proposedAwake }) {
-                    let x = width * CGFloat((selected.startFraction + selected.endFraction) / 2)
-                    HomeArt.morningWake.image(size: 34)
-                        .shadow(color: CoachColor.sun.opacity(0.24), radius: 5, y: 2)
-                        .position(x: x, y: center - 19)
-                }
-            }
-            .frame(width: width, height: proxy.size.height)
-        }
-        .frame(height: 43)
-        .allowsHitTesting(false)
     }
 
     private func notice(_ title: String, _ detail: String) -> some View {

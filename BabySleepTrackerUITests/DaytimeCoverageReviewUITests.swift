@@ -217,6 +217,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         reveal(zero, in: app, screen: .review)
         captureReview("zero-nap-answer")
         app.buttons["daytimeReview.later"].tap()
+        waitForDetail(after: app.navigationBars["Daytime review"], app: app)
 
         openReviewLink(app, historical: false)
         expectStatus("Awaiting review", app: app)
@@ -279,7 +280,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         confirmTimes.tap()
         XCTAssertTrue(saveNap.isEnabled)
         saveNap.tap()
-        XCTAssertTrue(app.navigationBars["Daytime review"].existsOrWait(timeout: 5))
+        waitForReview(after: app.navigationBars["Add Nap"], app: app)
         expectStatus("Needs review again", app: app)
         captureReview("invalidated")
         XCTAssertEqual(app.staticTexts["daytimeReview.day"].label, day)
@@ -323,8 +324,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertTrue(time.existsOrWait(timeout: 5))
         time.pickerWheels.element(boundBy: 1).adjust(toPickerWheelValue: "50")
         app.buttons["recording.time.done"].tap()
+        XCTAssertTrue(time.waitForNonExistence(timeout: 5))
         let saveNap = app.buttons["recording.save"]
-        XCTAssertTrue(saveNap.existsOrWait(timeout: 5))
+        XCTAssertTrue(saveNap.hittableOrWait())
         XCTAssertTrue(saveNap.isEnabled)
         saveNap.tap()
         waitForReview(after: editor, app: app)
@@ -359,27 +361,30 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         edit.tap()
         let editor = app.navigationBars["Historical Morning Wake"]
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
-        let picker = app.descendants(matching: .any).matching(identifier: "history.wake.dateTime").firstMatch
+        let form = TestScrollViewport.recording(app, title: "Historical Morning Wake", prefix: "history.wake")
+        let picker = app.datePickers["history.wake.dateTime"]
+        let editTime = app.buttons["history.wake.dateTime.edit"]
+        XCTAssertFalse(picker.exists)
+        form.tap(editTime)
         XCTAssertTrue(picker.existsOrWait(timeout: 5))
-        let minute = app.pickerWheels.element(boundBy: 1)
-        let opensCompactPicker = !minute.exists
-        if opensCompactPicker {
-            let timeButton = picker.buttons.firstMatch
-            (timeButton.exists ? timeButton : picker).tap()
-        }
+        form.reveal(picker)
+        let minute = picker.pickerWheels.element(boundBy: 1)
         XCTAssertTrue(minute.existsOrWait(timeout: 5), app.debugDescription)
         minute.adjust(toPickerWheelValue: "15")
-        if opensCompactPicker && minute.exists {
-            editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
+        form.tap(editTime)
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: picker)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed)
 
         let saveWake = app.buttons["history.wake.save"]
         reveal(saveWake, in: app, requireHittable: false)
         XCTAssertFalse(saveWake.isEnabled)
         let confirmation = app.switches["history.wake.confirmation"]
-        let control = confirmation.switches.firstMatch
-        reveal(control, in: app, towardTop: true)
-        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let inner = confirmation.switches.firstMatch
+        let control = inner.exists ? inner : confirmation
+        form.reveal(control)
+        control.tap()
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: saveWake)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
         reveal(saveWake, in: app)
         XCTAssertTrue(saveWake.isEnabled)
         saveWake.tap()
@@ -443,12 +448,24 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["daytimeReview.select"].existsOrWait(timeout: 5))
     }
 
-    func testHistoricalEntryShowsChronologicalNapsAndReachableActionsAtAccessibilitySize() {
-        let app = launch(scenario: "withNaps", largeType: true)
-        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
-        selectHomeSleepDay(yesterday, in: app)
+    private func openYesterdayWithNaps(in app: XCUIApplication) {
+        let calendar = Calendar.current
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: Date())!
+        selectHomeSleepDay(yesterday, in: app, calendar: calendar)
+        // Back to today alone would also pass if the picker opened the wrong past day.
+        let format = Date.FormatStyle(date: .omitted, time: .omitted, locale: Locale(identifier: "en_US"),
+                                      calendar: calendar, timeZone: calendar.timeZone).day().month(.wide).year()
+        let selected = app.scrollViews["home.scroll"].buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label ENDSWITH %@", "home.plan.date", yesterday.formatted(format)
+        )).firstMatch
+        XCTAssertTrue(selected.existsOrWait(timeout: 5), "Home did not select yesterday's nap records.")
         TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
         XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
+    }
+
+    func testHistoricalEntryShowsChronologicalNapsAndReachableActionsAtAccessibilitySize() {
+        let app = launch(scenario: "withNaps", largeType: true)
+        openYesterdayWithNaps(in: app)
         let selectedDay = app.staticTexts["history.day.date"].label
         captureReview("day-detail-historical-accessibility-overview")
         let firstRecord = app.descendants(matching: .any)
@@ -498,10 +515,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
     func testDayDetailEditAndReviewKeepVerificationPerRecord() {
         let app = launch(scenario: "withNaps")
-        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
-        selectHomeSleepDay(yesterday, in: app)
-        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
-        XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
+        openYesterdayWithNaps(in: app)
 
         let day = app.staticTexts["history.day.date"].label
         let detailRecords = app.descendants(matching: .any)
@@ -535,6 +549,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             XCTAssertTrue(time.existsOrWait(timeout: 5))
             time.pickerWheels.element(boundBy: 1).adjust(toPickerWheelValue: minute)
             app.buttons["recording.time.done"].tap()
+            XCTAssertTrue(time.waitForNonExistence(timeout: 5))
         }
         let saveNap = app.buttons["recording.save"]
         reveal(saveNap, in: app)
@@ -569,7 +584,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         captureReview("confirmed-mixed-verification")
 
         app.buttons["daytimeReview.later"].tap()
-        XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
+        waitForDetail(after: app.navigationBars["Daytime review"], app: app)
         reveal(second, in: app, screen: .dayDetail)
         let unchangedID = second.identifier
         second.press(forDuration: 0.6)

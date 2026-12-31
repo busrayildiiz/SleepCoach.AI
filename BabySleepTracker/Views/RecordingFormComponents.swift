@@ -48,6 +48,10 @@ extension View {
 }
 
 enum RecordingFormat {
+    static func clock(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+        date.formatted(HomeDateFormat(calendar: calendar, locale: locale).base.hour().minute(.twoDigits))
+    }
+
     static func duration(_ minutes: Int) -> String {
         let value = max(0, minutes)
         let hours = value / 60
@@ -79,7 +83,16 @@ private struct RecordingCompactHeightKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct RecordingBackgroundTapKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
 extension EnvironmentValues {
+    fileprivate var recordingBackgroundTap: Int {
+        get { self[RecordingBackgroundTapKey.self] }
+        set { self[RecordingBackgroundTapKey.self] = newValue }
+    }
+
     var recordingCompactHeight: Bool {
         get { self[RecordingCompactHeightKey.self] }
         set { self[RecordingCompactHeightKey.self] = newValue }
@@ -92,15 +105,13 @@ struct RecordingScreen<Content: View>: View {
     let saveEnabled: Bool
     let onCancel: () -> Void
     let onSave: () -> Void
-    var spacing: CGFloat = 34
-    var usesEntryCard = false
+    var spacing: CGFloat = 16
     var cancelTitle = "Cancel"
     var identifierPrefix = "recording"
-    var backgroundColor = RecordingColor.background
-    var saveCornerRadius: CGFloat? = nil
-    var saveHorizontalPadding: CGFloat = 20
-    var cancelColor = RecordingColor.accent
-    private var background: Color { usesEntryCard ? HomeColor.stage : backgroundColor }
+    var saveIdentifier: String? = nil
+    var usesHorizon = false
+    @State private var backgroundTap = 0
+    private var background: Color { usesHorizon ? HomeColor.card : HomeColor.stage }
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -109,27 +120,34 @@ struct RecordingScreen<Content: View>: View {
                 VStack(alignment: .leading, spacing: spacing, content: content)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
-                    .padding(.top, usesEntryCard ? 14 : 28)
+                    .padding(.top, 14)
                     .padding(.bottom, 20)
+                    .frame(minHeight: geometry.size.height, alignment: .top)
+                    .background {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { backgroundTap += 1 }
+                            .accessibilityHidden(true)
+                    }
+                    .environment(\.recordingBackgroundTap, backgroundTap)
             }
+            .accessibilityIdentifier("\(identifierPrefix).scroll")
             .scrollDismissesKeyboard(.interactively)
             .environment(\.recordingCompactHeight, geometry.size.height < 520)
         }
-        .background(background.ignoresSafeArea())
+        .background {
+            ZStack(alignment: .top) {
+                background
+                if usesHorizon { RecordingHorizon(height: 260) }
+            }.ignoresSafeArea()
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let saveTitle {
-                Group {
-                    if usesEntryCard {
-                        SleepEntrySave(title: saveTitle, enabled: saveEnabled, action: onSave)
-                    } else {
-                        RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave,
-                                            identifier: "\(identifierPrefix).save", cornerRadius: saveCornerRadius)
-                    }
-                }
-                .padding(.horizontal, usesEntryCard ? 16 : saveHorizontalPadding)
-                .padding(.top, 12)
-                .padding(.bottom, 16)
-                .background(background)
+                RecordingSaveButton(title: saveTitle, enabled: saveEnabled, action: onSave,
+                                    identifier: saveIdentifier ?? "\(identifierPrefix).save")
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
+                    .background(background)
             }
         }
         .navigationTitle(title)
@@ -138,48 +156,11 @@ struct RecordingScreen<Content: View>: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button(cancelTitle, action: onCancel)
-                    .tint(usesEntryCard ? HomeColor.accent : cancelColor)
+                    .tint(HomeColor.accent)
                     .accessibilityIdentifier("\(identifierPrefix).cancel")
             }
         }
-        .tint(usesEntryCard ? HomeColor.accent : RecordingColor.accent)
-    }
-}
-
-struct RecordingSurface: View {
-    var cornerRadius: CGFloat = 18
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(RecordingColor.surface)
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(RecordingColor.border, lineWidth: 1)
-            }
-            .shadow(color: RecordingColor.accent.opacity(0.065), radius: 5, x: 0, y: 2)
-    }
-}
-
-struct RecordingCard<Content: View>: View {
-    var padding: CGFloat = 16
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12, content: content)
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RecordingSurface())
-    }
-}
-
-struct RecordingSectionLabel: View {
-    let title: String
-    var body: some View {
-        Text(title.uppercased())
-            .recordingFont(11, weight: .bold)
-            .tracking(0.5)
-            .foregroundStyle(RecordingColor.secondary)
-            .padding(.horizontal, 7)
-            .accessibilityAddTraits(.isHeader)
+        .tint(HomeColor.accent)
     }
 }
 
@@ -188,11 +169,157 @@ enum RecordingEndpoint: String, Identifiable {
     var id: String { rawValue }
 }
 
+enum RecordingArt: String {
+    case wake = "HomeWake"
+    case plan = "HomePlan"
+    case nap = "TodaySleepNapActive"
+    case night = "TodaySleepNightActive"
+    case sleeping = "TodaySleepZzzCloud"
+
+    func image(size: CGFloat) -> some View {
+        Image(rawValue).renderingMode(.original).resizable().scaledToFit()
+            .frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
+/// Decorative sky shared by single-time and interval entries.
+struct RecordingHorizon: View {
+    var height: CGFloat = 150
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        let amber = Color(hex: dark ? 0xE6A756 : 0xFFDF9C, opacity: dark ? 0.21 : 0.61)
+        let lilac = Color(hex: dark ? 0x975EE9 : 0xE2C0FC, opacity: dark ? 0.27 : 0.48)
+        ZStack {
+            EllipticalGradient(colors: [lilac, lilac.opacity(0)], center: .init(x: 0.99, y: 0.08),
+                               startRadiusFraction: 0, endRadiusFraction: 0.7)
+            EllipticalGradient(colors: [amber, amber.opacity(0)], center: .init(x: 0.3, y: 0.24),
+                               startRadiusFraction: 0, endRadiusFraction: 0.68)
+            Image("RecordingClouds").resizable()
+                .frame(height: min(156, height))
+        }
+        .frame(height: height)
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0.65), .init(color: .clear, location: 1)],
+                             startPoint: .top, endPoint: .bottom))
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Fine adjustments stay within the selected local day. The exact picker owns date changes.
+struct RecordingTimeRuler: View {
+    @Binding var selection: Date
+    let calendar: Calendar
+    let identifier: String
+    var ticksOnly = false
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var type
+    @GestureState private var preview: Date?
+    private static let pitch: CGFloat = 5
+
+    static func minuteOffset(for translation: CGSize) -> Int {
+        guard abs(translation.width) >= 6,
+              abs(translation.width) > 1.5 * abs(translation.height) else { return 0 }
+        return Int((-translation.width / pitch).rounded())
+    }
+
+    private func proposedTime(for translation: CGSize) -> Date? {
+        let offset = Self.minuteOffset(for: translation)
+        return offset == 0 ? nil : shifted(selection, by: offset)
+    }
+
+    private func shifted(_ date: Date, by minutes: Int) -> Date? {
+        RecordingEndpointSelection.adjustedMinute(date, by: minutes, calendar: calendar)
+    }
+
+    private func adjust(_ amount: Int) {
+        if let next = shifted(selection, by: amount) { selection = next }
+    }
+
+    func step(_ amount: Int) -> some View {
+        Button { adjust(amount) } label: {
+            Text(amount < 0 ? "−5m" : "+5m")
+                .homeFont(15, weight: .semibold).foregroundStyle(HomeColor.accent)
+                .frame(minWidth: 50, minHeight: 44)
+                .background(HomeColor.inset, in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .disabled(shifted(selection, by: amount) == nil)
+        .accessibilityLabel(amount < 0 ? "Five minutes earlier" : "Five minutes later")
+        .accessibilityIdentifier(identifier + (amount < 0 ? ".earlier" : ".later"))
+    }
+
+    private var ticks: some View {
+        let style = HomeDateFormat(calendar: calendar, locale: locale).base
+            .hour(.defaultDigits(amPM: .omitted)).minute(.twoDigits)
+        let pitch = Self.pitch
+        let displayed = preview ?? selection
+        return Canvas { context, size in
+            let center = size.width / 2
+            let count = Int(center / pitch)
+            for offset in -count...count {
+                guard let date = shifted(displayed, by: offset) else { continue }
+                let x = center + CGFloat(offset) * pitch
+                let minute = calendar.component(.minute, from: date)
+                let major = minute.isMultiple(of: 15)
+                let height: CGFloat = offset == 0 ? 27 : (major ? 21 : (minute.isMultiple(of: 5) ? 16 : 9))
+                let width: CGFloat = offset == 0 ? 3 : 1.5
+                let rect = CGRect(x: x - width / 2, y: 28 - height, width: width, height: height)
+                let ink = offset == 0 ? HomeColor.accent : (major ? HomeColor.ribbon : HomeColor.track)
+                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(ink))
+                if preview == nil && major && x > 20 && x < size.width - 20 && !type.isAccessibilitySize {
+                    let text = Text(date.formatted(style)).font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundColor(HomeColor.muted)
+                    context.draw(text, at: CGPoint(x: x, y: 42))
+                }
+            }
+            if let preview {
+                let text = Text(RecordingFormat.clock(preview, calendar: calendar, locale: locale))
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundColor(HomeColor.accent)
+                context.draw(text, at: CGPoint(x: center, y: 42))
+            }
+        }
+        .frame(height: 54)
+        .contentShape(Rectangle())
+        // A scroll may start with horizontal drift. Preview locally so canceled
+        // or vertical drags never invalidate a confirmation on the actual draft.
+        .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .updating($preview) { value, preview, _ in
+                preview = proposedTime(for: value.translation)
+            }
+            .onEnded { value in
+                if let next = proposedTime(for: value.translation) { selection = next }
+            })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Adjust time")
+        .accessibilityValue(RecordingFormat.clock(selection, calendar: calendar, locale: locale))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: adjust(1)
+            case .decrement: adjust(-1)
+            @unknown default: break
+            }
+        }
+        .accessibilityIdentifier(identifier + ".ruler")
+    }
+
+    var body: some View {
+        if ticksOnly {
+            ticks
+        } else {
+            HStack(spacing: 6) { step(-5); ticks; step(5) }
+                .buttonStyle(.plain)
+        }
+    }
+}
+
 struct RecordingIntervalCard: View {
     @Binding var start: Date
     @Binding var end: Date
     var ongoing: Binding<Bool>? = nil
-    var entryKind: SleepKind? = nil
+    let entryKind: SleepKind
     var editingSleep = false
     var endUnconfirmed = false
     var lockedStartCalendar: Calendar? = nil
@@ -202,10 +329,11 @@ struct RecordingIntervalCard: View {
     var onEndSelection: ((RecordingEndpointSelection) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.recordingCompactHeight) private var compactHeight
+    @Environment(\.calendar) private var localCalendar
     @State private var endpoint: RecordingEndpoint?
 
     private var isOngoing: Bool { ongoing?.wrappedValue ?? false }
-    private var calendar: Calendar { recordingCalendar ?? lockedStartCalendar ?? .current }
+    private var calendar: Calendar { lockedStartCalendar ?? recordingCalendar ?? localCalendar }
     private var crossesMidnight: Bool { !isOngoing && !calendar.isDate(start, inSameDayAs: end) }
 
     private var dateContext: String {
@@ -215,30 +343,24 @@ struct RecordingIntervalCard: View {
     }
 
     var body: some View {
-        Group {
-            if let entryKind {
-                TimelineView(.everyMinute) { _ in
-                    RecordingEntryCard(kind: entryKind, start: start, end: end,
-                                       now: Date(), ongoingBinding: ongoing, showsDates: crossesMidnight,
-                                       endUnconfirmed: endUnconfirmed, editingSleep: editingSleep,
-                                       startLocked: lockedStartCalendar != nil,
-                                       editStart: { endpoint = .start }, editEnd: { endpoint = .end }) {
-                        entryHeader
-                    }
-                    .environment(\.calendar, calendar)
-                    .environment(\.timeZone, calendar.timeZone)
-                }
-            } else {
-                standardInterval
+        TimelineView(.everyMinute) { _ in
+            RecordingEntryCard(kind: entryKind, start: $start, end: $end,
+                               now: Date(), ongoingBinding: ongoing, showsDates: crossesMidnight,
+                               endUnconfirmed: endUnconfirmed, editingSleep: editingSleep,
+                               startLocked: lockedStartCalendar != nil,
+                               editStart: { endpoint = .start }, editEnd: { endpoint = .end }) {
+                entryHeader
             }
+            .environment(\.calendar, calendar)
+            .environment(\.timeZone, calendar.timeZone)
         }
         .sheet(item: $endpoint) { endpoint in
             RecordingTimeEditor(
                 title: endpoint == .start ? "Start time" : "End time",
                 identifier: "recording.\(endpoint.rawValue)",
                 initialValue: endpoint == .start ? start : end,
-                fixedCalendar: lockedStartCalendar ?? recordingCalendar,
-                newEntry: entryKind == nil ? nil : endpoint,
+                fixedCalendar: editingSleep ? calendar : (lockedStartCalendar ?? recordingCalendar),
+                newEntry: endpoint,
                 onStillSleeping: ongoing.map { binding in { binding.wrappedValue = true } },
                 editingSleep: editingSleep,
                 feedback: { value in feedback(endpoint == .start ? value : start, endpoint == .end ? value : end) },
@@ -254,7 +376,7 @@ struct RecordingIntervalCard: View {
                 }
             )
             .presentationDetents(dynamicType.isAccessibilitySize || compactHeight ? [.large] :
-                (entryKind != nil && endpoint == .end ? [.height(490), .large] : [.medium, .large]))
+                (endpoint == .end ? [.height(490), .large] : [.medium, .large]))
             .presentationDragIndicator(.visible)
         }
     }
@@ -262,7 +384,7 @@ struct RecordingIntervalCard: View {
     @ViewBuilder private var entryHeader: some View {
         if let lockedStartCalendar {
             HStack(spacing: 10) {
-                HomeArt.plan.image(size: 36)
+                RecordingArt.plan.image(size: 36)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Recorded start").homeFont(13, weight: .medium).foregroundStyle(HomeColor.muted)
                     Text(RecordingFormat.timestamp(start, calendar: lockedStartCalendar))
@@ -280,7 +402,7 @@ struct RecordingIntervalCard: View {
     private var dateButton: some View {
         Button { endpoint = .start } label: {
             HStack(spacing: 8) {
-                HomeArt.plan.image(size: 36)
+                RecordingArt.plan.image(size: 36)
                 Text(dateContext).homeFont(15, weight: .semibold).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").homeFont(12, weight: .semibold).foregroundStyle(HomeColor.muted)
@@ -295,127 +417,6 @@ struct RecordingIntervalCard: View {
         .accessibilityHint("Opens the date and time editor")
         .accessibilityIdentifier("recording.date.edit")
     }
-
-    private var standardInterval: some View {
-        VStack(spacing: 0) {
-            if lockedStartCalendar == nil {
-                Button { endpoint = .start } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "calendar").recordingFont(20, weight: .medium)
-                            .foregroundStyle(RecordingColor.secondary)
-                        Text(dateContext).recordingFont(14, weight: .semibold)
-                            .foregroundStyle(RecordingColor.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").recordingFont(13, weight: .medium)
-                            .foregroundStyle(RecordingColor.secondary)
-                    }
-                    .frame(minHeight: 28)
-                    .padding(16)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Recording date")
-                .accessibilityValue(dateContext)
-                .accessibilityHint("Opens the date and time editor")
-                .accessibilityIdentifier("recording.date.edit")
-                Rectangle().fill(RecordingColor.border).frame(height: 1).accessibilityHidden(true)
-            }
-            if let ongoing {
-                Toggle("Still Sleeping", isOn: ongoing)
-                    .recordingFont(14, weight: .semibold)
-                    .foregroundStyle(RecordingColor.ink)
-                    .accessibilityIdentifier("recording.ongoing")
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-            }
-            Group {
-                if dynamicType.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 14) { endpoints }
-                } else {
-                    HStack(spacing: 12) {
-                        startButton
-                        Rectangle().fill(RecordingColor.border).frame(width: 1, height: 44)
-                            .accessibilityHidden(true)
-                        endControl
-                    }
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 19)
-        }
-        .background(RecordingSurface())
-    }
-
-    @ViewBuilder private var endpoints: some View { startButton; endControl }
-
-    @ViewBuilder private var startButton: some View {
-        if let calendar = lockedStartCalendar {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Recorded start").recordingFont(12, weight: .medium)
-                Text(RecordingFormat.timestamp(start, calendar: calendar))
-                    .recordingFont(15, weight: .semibold).fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .accessibilityIdentifier("recording.start.fixed")
-        } else {
-            RecordingTimeButton(title: recordingCalendar == nil ? "Start" : "Start date and time",
-                                date: start, identifier: "recording.start.edit", calendar: recordingCalendar) { endpoint = .start }
-        }
-    }
-
-    @ViewBuilder private var endControl: some View {
-        if isOngoing {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("End").recordingFont(12, weight: .medium).foregroundStyle(RecordingColor.secondary)
-                Text("Not recorded").recordingFont(14, weight: .semibold)
-                    .foregroundStyle(RecordingColor.secondary)
-                    .accessibilityIdentifier("recording.ongoingNotice")
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        } else {
-            RecordingTimeButton(title: lockedStartCalendar == nil && recordingCalendar == nil ? "End" : "End date and time", date: end,
-                                identifier: "recording.end.edit", calendar: lockedStartCalendar ?? recordingCalendar) { endpoint = .end }
-        }
-    }
-}
-
-private struct RecordingTimeButton: View {
-    let title: String
-    let date: Date
-    let identifier: String
-    var calendar: Calendar? = nil
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                label
-                HStack(spacing: 4) {
-                    Text(calendar.map { RecordingFormat.timestamp(date, calendar: $0) } ?? date.formatted(date: .omitted, time: .shortened))
-                        .recordingFont(22, weight: .semibold, rounded: true)
-                        .monospacedDigit().lineLimit(calendar == nil ? 1 : nil).minimumScaleFactor(0.8)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").recordingFont(12, weight: .medium)
-                        .foregroundStyle(RecordingColor.secondary)
-                }
-                .foregroundStyle(RecordingColor.ink)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16).fill(RecordingColor.inset))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(title) time")
-        .accessibilityValue(calendar.map { RecordingFormat.timestamp(date, calendar: $0) } ?? date.formatted(date: .complete, time: .shortened))
-        .accessibilityHint("Opens the time and date editor")
-        .accessibilityIdentifier(identifier)
-    }
-
-    private var label: some View {
-        Text(title).recordingFont(12, weight: .medium).foregroundStyle(RecordingColor.secondary)
-    }
 }
 
 struct RecordingTimeEditor: View {
@@ -425,7 +426,7 @@ struct RecordingTimeEditor: View {
     let validation: (Date) -> String?
     let onDone: (RecordingEndpointSelection) -> Void
     let fixedCalendar: Calendar?
-    let newEntry: RecordingEndpoint?
+    let newEntry: RecordingEndpoint
     let onStillSleeping: (() -> Void)?
     let isBreak: Bool
     let editingSleep: Bool
@@ -434,7 +435,7 @@ struct RecordingTimeEditor: View {
     @State private var selection: RecordingEndpointSelection
 
     init(title: String, identifier: String, initialValue: Date, fixedCalendar: Calendar? = nil,
-         newEntry: RecordingEndpoint?, onStillSleeping: (() -> Void)?, isBreak: Bool = false, editingSleep: Bool = false,
+         newEntry: RecordingEndpoint, onStillSleeping: (() -> Void)?, isBreak: Bool = false, editingSleep: Bool = false,
          feedback: @escaping (Date) -> String, validation: @escaping (Date) -> String?,
          onDone: @escaping (RecordingEndpointSelection) -> Void) {
         self.title = title
@@ -452,7 +453,7 @@ struct RecordingTimeEditor: View {
 
     private func pickerBinding(changesDay: Bool) -> Binding<Date> {
         Binding(get: { selection.value }, set: { selected in
-            if newEntry != nil && fixedCalendar == nil && !isBreak && !editingSleep {
+            if fixedCalendar == nil && !isBreak && !editingSleep {
                 selection.select(RecordingEndpointSelection.minute(selected, calendar: .current))
                 return
             }
@@ -469,7 +470,7 @@ struct RecordingTimeEditor: View {
         })
     }
 
-    private var accent: Color { newEntry == nil ? RecordingColor.accent : HomeColor.accent }
+    private var accent: Color { HomeColor.accent }
 
     // A valid start can be applied first when moving the whole interval forward.
     private func canApply(at now: Date) -> Bool {
@@ -478,17 +479,12 @@ struct RecordingTimeEditor: View {
         switch newEntry {
         case .start: return selection.value <= now
         case .end: return selection.value <= now && validation(selection.value) == nil
-        case nil: return true
         }
     }
 
     var body: some View {
         NavigationStack {
-            if newEntry != nil {
-                TimelineView(.everyMinute) { _ in editor(now: Date()) }
-            } else {
-                editor(now: Date())
-            }
+            TimelineView(.everyMinute) { _ in editor(now: Date()) }
         }
         .environment(\.calendar, fixedCalendar ?? .current)
         .environment(\.timeZone, (fixedCalendar ?? .current).timeZone)
@@ -508,7 +504,7 @@ struct RecordingTimeEditor: View {
                     .accessibilityLabel(title)
                     .accessibilityIdentifier("\(identifier).time")
                     .frame(maxWidth: .infinity)
-                if newEntry == nil || message == nil {
+                if message == nil {
                     Text(feedback(selection.value)).font(.subheadline.weight(.semibold))
                         .foregroundStyle(accent)
                         .accessibilityIdentifier("recording.editor.feedback")
@@ -536,7 +532,7 @@ struct RecordingTimeEditor: View {
             }
             .padding(16)
         }
-        .background(newEntry == nil ? RecordingColor.background : HomeColor.stage)
+        .background(HomeColor.stage)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -571,38 +567,6 @@ struct RecordingValidation: View {
     }
 }
 
-struct RecordingSaveButton: View {
-    let title: String
-    let enabled: Bool
-    let action: () -> Void
-    var identifier = "recording.save"
-    var cornerRadius: CGFloat? = nil
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .recordingFont(16, weight: .semibold)
-                .multilineTextAlignment(.center)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .foregroundStyle(enabled ? Color.white : RecordingColor.secondary)
-                .background {
-                    let fill = enabled ? RecordingColor.actionFill : RecordingColor.inset
-                    if let cornerRadius {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill)
-                    } else {
-                        Capsule().fill(fill)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityIdentifier(identifier)
-    }
-}
-
-// MARK: - New sleep entry
-
 struct SleepTypeSelector: View {
     @Binding var selection: SleepKind
     @Environment(\.dynamicTypeSize) private var type
@@ -610,8 +574,8 @@ struct SleepTypeSelector: View {
     var body: some View {
         let layout = type >= .xxLarge ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
         layout {
-            choice(.dayNap, "Nap", "bed.double.fill", "recording.kind.nap")
-            choice(.nightSleep, "Night Sleep", "moon.stars.fill", "recording.kind.night")
+            choice(.dayNap, "Nap", "bed.double", "recording.kind.nap")
+            choice(.nightSleep, "Night Sleep", "moon.stars", "recording.kind.night")
         }
         .padding(5)
         .background(HomeColor.card, in: RoundedRectangle(cornerRadius: 26))
@@ -638,8 +602,8 @@ struct SleepTypeSelector: View {
 
 struct RecordingEntryCard<Header: View>: View {
     let kind: SleepKind
-    let start: Date
-    let end: Date
+    @Binding var start: Date
+    @Binding var end: Date
     let now: Date
     let ongoingBinding: Binding<Bool>?
     private var ongoing: Bool { ongoingBinding?.wrappedValue ?? false }
@@ -647,6 +611,7 @@ struct RecordingEntryCard<Header: View>: View {
     var endUnconfirmed = false
     var editingSleep = false
     var startLocked = false
+    var settlingAttempt = false
     let editStart: () -> Void
     let editEnd: () -> Void
     @ViewBuilder let header: () -> Header
@@ -654,7 +619,10 @@ struct RecordingEntryCard<Header: View>: View {
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
 
-    private var awake: Bool { kind == .break }
+    @State private var focusedTime: RecordingEndpoint?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.recordingBackgroundTap) private var backgroundTap
+    private var timePrefix: String { settlingAttempt ? "settling" : "recording" }
     private var nap: Bool { kind == .dayNap }
     private var stacked: Bool { type >= .xxLarge }
     private var minutes: Int? {
@@ -665,10 +633,12 @@ struct RecordingEntryCard<Header: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: 16) {
-            VStack(spacing: 12) {
+        VStack(spacing: focusedTime == nil ? 16 : 10) {
+            VStack(spacing: 5) {
                 header()
                 summary
+                    .contentShape(Rectangle())
+                    .onTapGesture { focusedTime = nil }
                 let layout = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
                 layout {
                     if startLocked {
@@ -695,26 +665,46 @@ struct RecordingEntryCard<Header: View>: View {
                         timeButton(end, isStart: false)
                     }
                 }
+                if let focusedTime, !(ongoing && focusedTime == .end) {
+                    RecordingTimeRuler(selection: focusedTime == .start ? $start : $end,
+                                       calendar: calendar, identifier: "\(timePrefix).\(focusedTime.rawValue)")
+                        .padding(.top, 5)
+                        .id(focusedTime)
+                        .transition(.opacity)
+                }
             }
-            .padding(16)
+            .padding(.horizontal, 15)
+            .padding(.top, 10)
+            .padding(.bottom, focusedTime == nil ? 16 : 10)
+            .background(alignment: .top) { RecordingHorizon(height: 188) }
+            .clipShape(RoundedRectangle(cornerRadius: 24))
             .modifier(HomeCardSurface())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: focusedTime)
+            .onChange(of: ongoing) { _ in focusedTime = nil }
+            .onChange(of: backgroundTap) { _ in focusedTime = nil }
             if let ongoingBinding {
-                RecordingSwitchRow(title: "Still Sleeping", art: .coach, isOn: ongoingBinding,
-                                   identifier: "recording.ongoing", hint: sleepingHint)
+                RecordingSwitchRow(title: "Still sleeping", art: .sleeping, isOn: ongoingBinding,
+                                   identifier: "recording.ongoing", hint: sleepingHint, compact: focusedTime != nil)
             }
         }
     }
 
+    private var durationCaption: LocalizedStringKey {
+        if settlingAttempt { return "Ended without sleep" }
+        if endUnconfirmed { return "End unconfirmed" }
+        if ongoing { return "Elapsed so far" }
+        return nap ? "Nap duration" : "Sleep duration"
+    }
+
     private var summary: some View {
-        VStack(spacing: 4) {
-            if awake {
-                HomeArt.morningWake.image(size: 84)
-            } else {
-                HistoryArt(nap ? "TodaySleepNapActive" : "TodaySleepNightActive", 84)
-            }
-            HomeDuration(minutes.map(RecordingFormat.duration) ?? "–", number: 40, unit: 23)
-                .accessibilityIdentifier(awake ? "recording.awakeDuration" : "recording.duration")
-            Text(endUnconfirmed ? "End unconfirmed" : (awake ? "Time awake" : (ongoing ? "Elapsed so far" : (nap ? "Nap duration" : "Sleep duration"))))
+        let art: RecordingArt = settlingAttempt ? .sleeping : (nap ? .nap : .night)
+        return VStack(spacing: 2) {
+            art.image(size: 88)
+                .shadow(color: HomeColor.accent.opacity(0.12), radius: 10, y: 6)
+            HomeDuration(minutes.map(RecordingFormat.duration) ?? "–", number: 39, unit: 22)
+                .lineLimit(stacked ? 2 : 1).minimumScaleFactor(0.68)
+                .accessibilityIdentifier("recording.duration")
+            Text(durationCaption)
                 .homeFont(14, weight: .medium, relativeTo: .subheadline)
                 .foregroundStyle(HomeColor.muted)
                 .accessibilityIdentifier("recording.duration.caption")
@@ -722,43 +712,69 @@ struct RecordingEntryCard<Header: View>: View {
         .multilineTextAlignment(.center)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
-        .background { if !stacked { SleepEntryArc(ongoing: ongoing || endUnconfirmed, awake: awake) } }
+        .background { if !stacked { SleepEntryArc(ongoing: ongoing || endUnconfirmed) } }
     }
 
     private func timeButton(_ date: Date, isStart: Bool) -> some View {
-        let label: LocalizedStringKey = awake ? (isStart ? "Woke up" : "Fell back asleep") : (isStart ? "Start" : "End")
-        return Button(action: isStart ? editStart : editEnd) {
-            tile(label, date: date, live: false)
+        let label: LocalizedStringKey = settlingAttempt ? (isStart ? "Started" : "Stopped") : (isStart ? "Start" : "End")
+        let endpoint: RecordingEndpoint = isStart ? .start : .end
+        let selected = focusedTime == endpoint
+        let formatted = startLocked ? RecordingFormat.timestamp(date, calendar: calendar) :
+            date.formatted(Date.FormatStyle(date: .complete, time: .shortened, locale: locale,
+                                            calendar: calendar, timeZone: calendar.timeZone))
+        return ZStack(alignment: .topTrailing) {
+            Button {
+                focusedTime = selected ? nil : endpoint
+            } label: {
+                tile(label, date: date, live: false, selected: selected)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 17)
+                            .strokeBorder(HomeColor.accent, lineWidth: selected ? 1.5 : 0)
+                    }
+            }
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(formatted)
+            .accessibilityHint(selected ? "Hide quick adjustments" : "Show quick adjustments")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("\(timePrefix).\(endpoint.rawValue).quick")
+            Button(action: isStart ? editStart : editEnd) {
+                Image(systemName: selected ? "pencil" : "chevron.down")
+                    .homeFont(13, weight: .semibold).foregroundStyle(HomeColor.accent)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(settlingAttempt ? Text(label) : Text(isStart ? "Start time" : "End time"))
+            .accessibilityValue(formatted)
+            .accessibilityHint("Opens the time and date editor")
+            .accessibilityIdentifier("\(timePrefix).\(endpoint.rawValue).edit")
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(awake ? Text(label) : Text(isStart ? "Start time" : "End time"))
-        .accessibilityValue(startLocked ? RecordingFormat.timestamp(date, calendar: calendar) :
-            date.formatted(Date.FormatStyle(date: .complete, time: .shortened, locale: locale,
-                                            calendar: calendar, timeZone: calendar.timeZone)))
-        .accessibilityHint("Opens the time and date editor")
-        .accessibilityIdentifier(isStart ? "recording.start.edit" : "recording.end.edit")
     }
 
-    private func tile(_ title: LocalizedStringKey, date: Date, live: Bool, locked: Bool = false) -> some View {
+    private func tile(_ title: LocalizedStringKey, date: Date, live: Bool, locked: Bool = false, selected: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(title).homeFont(13, weight: .medium, relativeTo: .footnote)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Image(systemName: locked ? "lock.fill" : (live ? "circle.fill" : "chevron.right"))
-                    .homeFont(live ? 8 : 11, weight: .semibold).accessibilityHidden(true)
+                if locked || live {
+                    Image(systemName: locked ? "lock.fill" : "circle.fill")
+                        .homeFont(live ? 8 : 11, weight: .semibold).accessibilityHidden(true)
+                } else {
+                    Color.clear.frame(width: 24, height: 14)
+                }
             }
             .foregroundStyle(live ? HomeColor.live : HomeColor.accent)
-            Text(HomeDateFormat(calendar: calendar, locale: locale).time(date))
+            Text(RecordingFormat.clock(date, calendar: calendar, locale: locale))
                 .homeFont(25, weight: .semibold, relativeTo: .title2)
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-                .foregroundStyle(live ? HomeColor.live : HomeColor.heading)
+                .foregroundStyle(live ? HomeColor.live : (selected ? HomeColor.accent : HomeColor.heading))
             if showsDates || (ongoing && !calendar.isDate(start, inSameDayAs: now)) {
                 Text(HomeDateFormat(calendar: calendar, locale: locale).day(date))
                     .homeFont(12, relativeTo: .caption).foregroundStyle(HomeColor.muted)
             }
         }
-        .padding(14)
+        .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(live ? HomeColor.liveBackground : HomeColor.inset, in: RoundedRectangle(cornerRadius: 17))
         .contentShape(Rectangle())
@@ -768,8 +784,7 @@ struct RecordingEntryCard<Header: View>: View {
         if editingSleep && !nap {
             return ongoing ? "Turn off to enter the time your baby woke up." : "Turn on to leave the end time open."
         }
-        return ongoing ? (nap ? "Finish this nap from Home when your baby wakes." : "End this sleep from Home when your baby wakes.") :
-            "Save just the start time and add the end later."
+        return ongoing ? "Finish from Home when your baby wakes." : "Add the end time later."
     }
 
     private var sleepingHint: some View {
@@ -781,10 +796,11 @@ struct RecordingEntryCard<Header: View>: View {
 
 struct RecordingSwitchRow<Hint: View>: View {
     let title: LocalizedStringKey
-    let art: HomeArt
+    let art: RecordingArt
     @Binding var isOn: Bool
     let identifier: String
     let hint: Hint
+    var compact = false
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -804,7 +820,7 @@ struct RecordingSwitchRow<Hint: View>: View {
             .accessibilityIdentifier(identifier)
             if type.isAccessibilitySize { hint }
         }
-        .padding(16)
+        .padding(.horizontal, 14).padding(.vertical, compact ? 9 : 15)
         .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 21))
         .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
     }
@@ -813,7 +829,6 @@ struct RecordingSwitchRow<Hint: View>: View {
 // Connects the two displayed times. No predicted end or progress target.
 private struct SleepEntryArc: View {
     let ongoing: Bool
-    let awake: Bool
 
     var body: some View {
         Canvas { context, size in
@@ -828,7 +843,7 @@ private struct SleepEntryArc: View {
                                control2: CGPoint(x: center + side * center * 0.87, y: y - 40))
                 context.stroke(curve, with: .color(HomeColor.ribbon.opacity(0.8)),
                                style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: live ? [4, 6] : []))
-                let color = awake ? CoachColor.sun : (live ? HomeColor.live : HomeColor.accent)
+                let color = live ? HomeColor.live : HomeColor.accent
                 for radius: CGFloat in [9, 4.5] {
                     let bounds = CGRect(x: dot.x - radius, y: dot.y - radius, width: 2 * radius, height: 2 * radius)
                     context.fill(Path(ellipseIn: bounds), with: .color(color.opacity(radius == 9 ? 0.14 : 1)))
@@ -840,17 +855,27 @@ private struct SleepEntryArc: View {
     }
 }
 
-private struct SleepEntrySave: View {
+private struct RecordingSaveButton: View {
     let title: String
     let enabled: Bool
     let action: () -> Void
+    let identifier: String
 
     var body: some View {
-        Button(action: action) { Label(title, systemImage: "checkmark") }
-            .buttonStyle(HomeActionStyle(primary: true, minHeight: 54))
-            .opacity(enabled ? 1 : 0.5)
-            .disabled(!enabled)
-            .accessibilityIdentifier("recording.save")
+        Button(action: action) {
+            Label(title, systemImage: "checkmark").homeFont(16, weight: .bold)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(HomeColor.primaryInk)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(LinearGradient(colors: [HomeColor.primary, HomeColor.accent],
+                                           startPoint: .leading, endPoint: .trailing), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.5)
+        .disabled(!enabled)
+        .accessibilityIdentifier(identifier)
     }
 }
 

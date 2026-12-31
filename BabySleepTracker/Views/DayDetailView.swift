@@ -51,6 +51,17 @@ struct DayDetailView: View {
         self.onHistoricalWakeSaved = onHistoricalWakeSaved
     }
 
+    private func recordingDestination(forBreak: Bool) -> Binding<RecordingSheet?> {
+        func matches(_ sheet: RecordingSheet?) -> Bool {
+            guard let sheet else { return false }
+            if case .awakeBreak = sheet { return forBreak }
+            return !forBreak
+        }
+        return Binding(get: { matches(recordingSheet) ? recordingSheet : nil }, set: { next in
+            if matches(next) || matches(recordingSheet) { recordingSheet = next }
+        })
+    }
+
     private struct WakeCorrectionDestination: Identifiable {
         let id = UUID()
         let draft: MorningWakeCorrectionDraft
@@ -170,17 +181,21 @@ struct DayDetailView: View {
             } message: {
                 Text("This wake's current records or sleep relationship could not be verified. Reopen Day detail and try again after any pending sleep entry finishes.")
             }
-            .fullScreenCover(item: $recordingSheet, onDismiss: refreshPresentation) { destination in
-                switch destination {
-                case .sleep(let editing, let date):
+            .fullScreenCover(item: recordingDestination(forBreak: false), onDismiss: refreshPresentation) { destination in
+                if case .sleep(let editing, let date) = destination {
                     AddRecordView(defaultDate: date, editingRecord: editing,
                                   vm: AddRecordViewModel(), recordingCalendar: editing == nil && !isToday ? cal : nil,
                                   onSave: onRecordUpsert)
-                case .awakeBreak(let parent):
-                    AddBreakView(parent: parent,
-                                 existingBreaks: breaks.filter { $0.parentNapID == parent.id },
-                                 records: accounting.records,
-                                 onSave: onBreakSaved)
+                        .environment(\.calendar, cal)
+                        .environment(\.timeZone, cal.timeZone)
+                }
+            }
+            .sheet(item: recordingDestination(forBreak: true), onDismiss: refreshPresentation) { destination in
+                if case .awakeBreak(let parent) = destination {
+                    AddBreakView(parent: parent, existingBreaks: breaks.filter { $0.parentNapID == parent.id },
+                                 records: accounting.records, onSave: onBreakSaved)
+                        .environment(\.calendar, cal)
+                        .environment(\.timeZone, cal.timeZone)
                 }
             }
             .onAppear(perform: refreshPresentation)
@@ -524,10 +539,10 @@ struct DayDetailView: View {
 }
 
 struct HistoricalWakeEditor: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.dismiss) private var dismiss
     @State private var draft: HistoricalWakeDraft
+    @State private var showsTimeWheel = false
     @State private var selected: Date
     @State private var confirmedSelection: Date?
     @State private var outcome: HistoricalWakeOutcome?
@@ -565,23 +580,11 @@ struct HistoricalWakeEditor: View {
             (outcome?.blocksEditing != true || outcome?.canRetry == true)
     }
 
-    private var sheetBackground: Color {
-        colorScheme == .dark ? Color(white: 0.05) : Color(red: 0.975, green: 0.95, blue: 0.995)
-    }
-
-    private var cardSurface: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return shape.fill(colorScheme == .dark ? Color(uiColor: .systemGray6) : .white)
-            .overlay(shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.12), lineWidth: 1))
-    }
-
     var body: some View {
         NavigationStack {
             RecordingScreen(title: "Historical Morning Wake", saveTitle: saveTitle,
                             saveEnabled: canSave, onCancel: cancel, onSave: save,
-                            spacing: 18, identifierPrefix: "history.wake",
-                            backgroundColor: sheetBackground, saveCornerRadius: 14, saveHorizontalPadding: 16,
-                            cancelColor: colorScheme == .dark ? .white : RecordingColor.accent) {
+                            spacing: 16, identifierPrefix: "history.wake", usesHorizon: true) {
                 wakePicker
                     .disabled(editingBlocked)
                     .onChange(of: selected, perform: selectionChanged)
@@ -594,12 +597,12 @@ struct HistoricalWakeEditor: View {
                         get: { confirmedSelection == selected },
                         set: { confirmedSelection = $0 ? selected : nil }
                     ))
-                    .recordingFont(16, weight: .semibold)
-                    .foregroundStyle(.primary)
-                    .tint(RecordingColor.actionFill)
+                    .homeFont(16, weight: .semibold)
+                    .foregroundStyle(HomeColor.ink)
+                    .tint(HomeColor.accent)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 13)
-                    .background(cardSurface)
+                    .modifier(HomeCardSurface())
                     .accessibilityIdentifier("history.wake.confirmation")
                     .disabled(editingBlocked)
                 }
@@ -611,80 +614,44 @@ struct HistoricalWakeEditor: View {
             .environment(\.calendar, draft.calendar)
             .environment(\.timeZone, draft.calendar.timeZone)
         }
-        .tint(RecordingColor.accent)
-        .presentationDetents(dynamicType.isAccessibilitySize || message != nil || draft.candidates.count > 1
-                             ? [.large] : [.height(draft.candidates.isEmpty && fixedDay ? 570 : 610), .large])
+        .tint(HomeColor.accent)
+        .presentationDetents(dynamicType.isAccessibilitySize || showsTimeWheel || message != nil || draft.candidates.count > 1
+                             ? [.large] : [.height(draft.candidates.isEmpty && fixedDay ? 630 : 690), .large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(editingBlocked)
     }
 
     private var wakePicker: some View {
-        let stacked = dynamicType.isAccessibilitySize
-        let dateLayout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                                 : AnyLayout(HStackLayout(spacing: 12))
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Observed wake time")
-                .textCase(.uppercase)
-                .recordingFont(13, weight: .semibold)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 6)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 0) {
-                dateLayout {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sunrise.fill")
-                            .foregroundStyle(CoachColor.sun)
-                            .accessibilityHidden(true)
-                        if stacked && !fixedDay {
-                            Text("Date").accessibilityHidden(true)
-                        }
-                    }
-                    if fixedDay {
-                        let style = Date.FormatStyle(date: .long, time: .omitted, calendar: draft.calendar,
-                                                    timeZone: draft.calendar.timeZone)
-                        Text(draft.day, format: style)
-                            .accessibilityAddTraits(.isHeader)
-                    } else {
-                        let picker = DatePicker("Date", selection: $selected,
-                                                in: ...draft.calendar.startOfDay(for: Date()).addingTimeInterval(-1),
-                                                displayedComponents: .date)
-                            .datePickerStyle(.compact)
-                            .accessibilityIdentifier("history.wake.date")
-                        if stacked {
-                            picker.labelsHidden().accessibilityLabel("Date")
-                        } else {
-                            picker
-                        }
-                    }
-                }
-                .recordingFont(18, weight: .semibold)
-                .foregroundStyle(.primary)
-                .padding(.horizontal, stacked ? 0 : 6)
-                .padding(.vertical, 14)
-                Divider()
-                if let interval = draft.calendar.dateInterval(of: .day, for: fixedDay ? draft.day : selected) {
-                    let lastInstant = Date(timeIntervalSinceReferenceDate: interval.end.timeIntervalSinceReferenceDate.nextDown)
-                    DatePicker("Observed wake time", selection: $selected, in: interval.start...lastInstant,
-                               displayedComponents: .hourAndMinute)
-                        .datePickerStyle(.wheel)
-                        .environment(\.locale, Locale(identifier: "en_GB"))
-                        .labelsHidden()
-                        .frame(minWidth: 0, maxWidth: .infinity)
-                        .accessibilityIdentifier("history.wake.dateTime")
-                }
-                if draft.candidates.count == 1, let wake = draft.candidates.first {
-                    LabeledContent("Recorded wake") {
-                        Text(wake.wakeTime, style: .time).monospacedDigit()
-                    }
-                    .recordingFont(14, weight: .medium)
-                    .foregroundStyle(RecordingColor.secondary)
-                    .padding(.bottom, 12)
+        RecordingMomentCard(prompt: .wake, timeLabel: "Observed wake time",
+                            selection: $selected, expanded: $showsTimeWheel, calendar: draft.calendar,
+                            identifier: "history.wake.dateTime",
+                            fixedDay: fixedDay ? draft.day : selected, wheelIdentifier: "history.wake.dateTime",
+                            wheelLocale: Locale(identifier: "en_GB")) {
+            if fixedDay {
+                let style = Date.FormatStyle(date: .long, time: .omitted, calendar: draft.calendar,
+                                            timeZone: draft.calendar.timeZone)
+                Text(draft.day, format: style)
+                    .accessibilityAddTraits(.isHeader)
+            } else {
+                let picker = DatePicker("Date", selection: $selected,
+                                        in: ...draft.calendar.startOfDay(for: Date()).addingTimeInterval(-1),
+                                        displayedComponents: .date)
+                    .datePickerStyle(.compact)
+                    .accessibilityIdentifier("history.wake.date")
+                if dynamicType.isAccessibilitySize {
+                    picker.labelsHidden().accessibilityLabel("Date")
+                } else {
+                    picker
                 }
             }
-            // Give the native date control the full card width at accessibility sizes.
-            .frame(minWidth: 0, maxWidth: .infinity)
-            .padding(.horizontal, stacked ? 0 : 12)
-            .background(cardSurface)
+        } details: {
+            if draft.candidates.count == 1, let wake = draft.candidates.first {
+                LabeledContent("Recorded wake") {
+                    Text(wake.wakeTime, style: .time).monospacedDigit()
+                }
+                .homeFont(14, weight: .medium)
+                .foregroundStyle(HomeColor.muted)
+            }
         }
     }
 
