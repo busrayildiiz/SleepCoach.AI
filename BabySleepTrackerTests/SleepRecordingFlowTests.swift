@@ -135,6 +135,32 @@ final class SleepRecordingFlowTests: XCTestCase {
         XCTAssertNil(draft.record(kind: .dayNap, now: now))
     }
 
+    func testStillSleepingOnCompletedNightHidesThenRestoresTheObservedEnd() throws {
+        let end = start.addingTimeInterval(8 * 3600)
+        let reference = end.addingTimeInterval(60)
+        let night = SleepRecord(date: start, duration: 480, kind: .nightSleep, createdAt: start, endDate: end)
+        var draft = SleepRecordingDraft(defaultDate: start, editing: night, now: reference)
+        XCTAssertFalse(draft.isOngoing)
+        XCTAssertEqual(draft.end, end)
+
+        draft.isOngoing = true
+        let active = try XCTUnwrap(draft.record(kind: .nightSleep, editing: night, now: reference))
+        XCTAssertTrue(active.isOngoing)
+        XCTAssertEqual(active.id, night.id)
+        XCTAssertNil(active.endDate)
+        XCTAssertNil(active.observedEnd)
+        XCTAssertEqual(active.duration, 0)
+        XCTAssertEqual(draft.end, end)
+        XCTAssertEqual(night.observedEnd, end)
+
+        draft.isOngoing = false
+        let restored = try XCTUnwrap(draft.record(kind: .nightSleep, editing: night, now: reference))
+        XCTAssertFalse(restored.isOngoing)
+        XCTAssertEqual(restored.id, night.id)
+        XCTAssertEqual(restored.observedEnd, end)
+        XCTAssertEqual(restored.duration, night.duration)
+    }
+
     func testOngoingNightDoesNotRequireEndAndPreservesIdentityOnEdit() throws {
         let night = SleepRecord(date: start, duration: 0, kind: .nightSleep, isOngoing: true, createdAt: start)
         var draft = SleepRecordingDraft(defaultDate: start, editing: night, now: now)

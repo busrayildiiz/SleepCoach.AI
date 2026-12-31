@@ -248,29 +248,6 @@ struct TestScrollViewport {
     }
 }
 
-@MainActor
-func enableOngoingNight(in app: XCUIApplication, title: String,
-                        file: StaticString = #filePath, line: UInt = #line) {
-    let row = app.switches["recording.ongoing"]
-    let save = app.buttons["recording.save"]
-    let form = TestScrollViewport.recording(app, title: title)
-    guard save.existsOrWait(timeout: 5), !save.frame.isEmpty,
-          let viewport = form.reveal(row, file: file, line: line) else {
-        XCTFail("Cannot locate Still Sleeping above Save.", file: file, line: line)
-        return
-    }
-    let control = row.switches.firstMatch
-    guard control.waitForStableHitTarget(in: row, clippedTo: viewport), viewport.contains(control.frame),
-          row.isHittable, row.isEnabled, control.isEnabled, row.value as? String == "0" else {
-        XCTFail("Expected a reachable, off Still Sleeping switch.\n\(app.debugDescription)", file: file, line: line)
-        return
-    }
-    control.tap()
-    let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: row)
-    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed,
-                   "Still Sleeping did not turn on.", file: file, line: line)
-}
-
 /// SwiftUI exposes both a labelled row and a smaller native switch.
 /// A scroll can consume the first tap. Never tap again after a state change.
 @MainActor

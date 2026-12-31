@@ -323,27 +323,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         capture("bedtime-routine-large-type", app: app)
         tapHomeButton("home.plan.event.bedtime", app: app)
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].existsOrWait(timeout: 5), app.debugDescription)
-        let ongoing = app.switches["recording.ongoing"]
-        // The switch is the final control above the fixed Save footer.
-        // A partially covered SwiftUI row can still report itself as hittable.
-        let form = app.scrollViews.containing(.switch, identifier: "recording.ongoing").firstMatch
-        XCTAssertTrue(form.existsOrWait(timeout: 5))
-        for _ in 0..<4 {
-            if ongoing.isHittable && ongoing.frame.maxY <= app.buttons["recording.save"].frame.minY - 12 { break }
-            form.swipeUp()
-        }
-        XCTAssertTrue(ongoing.isHittable)
-        XCTAssertLessThanOrEqual(ongoing.frame.maxY, app.buttons["recording.save"].frame.minY - 12)
-        XCTAssertEqual(ongoing.value as? String, "0")
-        let bounds = form.frame.intersection(app.windows.firstMatch.frame)
-        let bottom = min(bounds.maxY, app.buttons["recording.save"].frame.minY - 12)
-        let viewport = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width,
-                              height: max(0, bottom - bounds.minY))
-        XCTAssertTrue(setVisibleSwitch(ongoing, to: true, in: viewport),
-                      "Still Sleeping must turn on using the visible native switch above Save.")
-        XCTAssertEqual(ongoing.value as? String, "1")
-        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["recording.end.edit"])
-        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
+        setOngoing(true, in: app, title: "Add Night Sleep")
         let save = app.buttons["recording.save"]
         reveal(save, app: app)
         XCTAssertTrue(save.isEnabled)
@@ -403,7 +383,7 @@ extension TodaySleepHeroUITests {
         reveal(end, app: app); end.tap()
         let editor = app.navigationBars["Edit Night Sleep"]
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
-        enableOngoingNight(in: app, title: "Edit Night Sleep")
+        setOngoing(true, in: app, title: "Edit Night Sleep")
         let save = app.buttons["recording.save"]
         reveal(save, app: app); XCTAssertTrue(save.isEnabled); save.tap()
 
@@ -766,7 +746,7 @@ extension TodaySleepHeroUITests {
         reveal(review, app: app)
         review.tap()
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
-        enableOngoingNight(in: app, title: "Edit Night Sleep")
+        setOngoing(true, in: app, title: "Edit Night Sleep")
         let save = app.buttons["recording.save"]
         reveal(save, app: app)
         XCTAssertTrue(save.isEnabled)
