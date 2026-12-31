@@ -95,7 +95,7 @@ struct LandingView: View {
     }
 
     private func brand(_ motion: WelcomeMotion, scale: CGFloat) -> some View {
-        let rise = motion.rise
+        let rise = CGFloat(motion.rise)
         let name = motion.progress(from: 0.16, to: 0.80)
         let sun = motion.progress(from: 0.046, to: 0.62)
 
@@ -113,7 +113,7 @@ struct LandingView: View {
                         .blur(radius: 6 * scale)
                 }
                 .scaleEffect((136 + 20 * rise) / 156)
-                .offset(y: (122 * (1 - rise) + 12 * (1 - sun)) * scale)
+                .offset(y: (122 * (1 - rise) + 12 * (1 - CGFloat(sun))) * scale)
                 .opacity(0.8 + 0.2 * sun)
 
             Image("SleepCoachWordmark")
@@ -121,7 +121,7 @@ struct LandingView: View {
                 .scaledToFit()
                 .frame(width: 229 * scale)
                 .scaleEffect((213 + 16 * rise) / 229)
-                .offset(y: (108 * (1 - rise) + 11 * (1 - name)) * scale)
+                .offset(y: (108 * (1 - rise) + 11 * (1 - CGFloat(name))) * scale)
                 .opacity(name)
         }
         .accessibilityElement(children: .ignore)
@@ -193,7 +193,7 @@ private struct WelcomeMotion {
 private extension View {
     func welcomeReveal(_ motion: WelcomeMotion, start: TimeInterval, distance: CGFloat) -> some View {
         let fade = motion.progress(from: start, to: start + 0.49)
-        let lift = motion.progress(from: start, to: start + 0.725)
+        let lift = CGFloat(motion.progress(from: start, to: start + 0.725))
         return self
             .offset(y: distance * (1 - lift) * (1 - lift))
             .opacity(fade)
@@ -210,6 +210,7 @@ private struct SwaddleBackdrop: View {
     var body: some View {
         GeometryReader { proxy in
             let height = proxy.size.height
+            let scale: CGFloat = height / 844
             let rise = motion.rise
             let back = motion.progress(from: 0.015, to: 0.87)
             let front = motion.progress(from: 0.09, to: 0.97)
@@ -217,19 +218,19 @@ private struct SwaddleBackdrop: View {
                 Image("SleepCoachSwaddleSky").resizable()
                 Image("SleepCoachSwaddleAmber")
                     .resizable()
-                    .offset(y: -height * 122 / 844 * rise)
+                    .offset(y: -122 * scale * CGFloat(rise))
                     .opacity(0.52 * back + 0.48 * front)
 
                 if showFolds {
                     ZStack {
                         Image("SleepCoachSwaddleBack").resizable()
-                            .offset(y: height * 79 / 844 * (1 - back))
+                            .offset(y: 79 * scale * (1 - CGFloat(back)))
                         Image("SleepCoachSwaddleMiddle").resizable()
-                            .offset(y: height * 92 / 844 * (1 - front))
+                            .offset(y: 92 * scale * (1 - CGFloat(front)))
                         Image("SleepCoachSwaddleFront").resizable()
-                            .offset(y: height * 68 / 844 * (1 - front))
+                            .offset(y: 68 * scale * (1 - CGFloat(front)))
                     }
-                    .frame(height: height * 394 / 844)
+                    .frame(height: 394 * scale)
                     .opacity(1 - rise)
                     Image("SleepCoachSwaddleWelcome")
                         .resizable()
