@@ -507,7 +507,7 @@ final class RecordingNavigationTests: XCTestCase {
             fail("The test must exercise a real Still Sleeping transition.")
             return
         }
-        control.tap()
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let changed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", enabled ? "1" : "0"), object: toggle
         )
