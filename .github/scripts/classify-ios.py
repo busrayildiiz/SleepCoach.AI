@@ -7,7 +7,7 @@ import json
 import subprocess
 import sys
 
-ALL = ['HomeDashboardCardUITests', 'TodaySleepHeroUITests',
+ALL = ['HomeDashboardCardUITests', 'HomeTourUITests', 'TodaySleepHeroUITests',
        'RecordingNavigationTests', 'TodayPlanUITests', 'PrivacyUITests', 'DaytimeCoverageReviewUITests']
 HOME_HERO = {'HomeDashboardCardUITests', 'TodaySleepHeroUITests'}
 PLAN = {'TodayPlanUITests'}

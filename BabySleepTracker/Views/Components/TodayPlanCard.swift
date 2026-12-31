@@ -14,29 +14,57 @@ struct TodayPlanCard: View {
     let onDate: () -> Void
     let onToday: () -> Void
     let onCoach: () -> Void
+    let night: HomeNightSession?
+    let onNight: (HomeNightAction) -> Void
+    let onUndoFinish: (() -> Void)?
+    let savedNap: String?
 
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @Environment(\.homeTourCoachAwake) private var tourAwake
+    @State private var coachAwake = false
+    @State private var showCoachHint = false
+    @State private var showAwake = false
     @AccessibilityFocusState private var coachFocused: Bool
     var restoreCoachFocus = 0
 
     private var copy: HomePlanCopy { .init(plan: plan, format: .init(calendar: plan.calendar, locale: locale)) }
+    private var prediction: HomePlanPresentation.Event? { plan.prediction(for: selection) }
+    private var horizon: HomeHorizonArt? {
+        guard plan.readable, !plan.isHistorical, !plan.isEmptyDay else { return nil }
+        return HomeHorizonArt(night: night != nil || plan.assessment.active?.record.kind == .nightSleep,
+                              prediction: plan.assessment.active == nil,
+                              twilight: plan.isBedtimeWindow(selection) || plan.needsNightRecord)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            planContent
+            if let night {
+                HomeNightView(night: night, format: copy.format, onAction: onNight)
+                coachButton.padding(.top, 12)
+            } else {
+                planContent
+            }
+            if plan.readable, let explanation, explanation.day == plan.day, !plan.isHistorical, !plan.isEmptyDay {
+                PlanExplanationDisclosure(plan: explanation).padding(.top, 6)
+            }
         }
         .padding(.horizontal, compact ? 12 : 16)
         .padding(.vertical, compact ? 14 : 16)
-        .modifier(HomeCardSurface())
+        .modifier(HomeCardSurface(horizon: horizon))
+        .onChange(of: plan.day) { _ in showAwake = false; showCoachHint = false }
+        .onChange(of: selection) { _ in showAwake = false }
+        .onChange(of: plan.isEmptyToday) { _ in showCoachHint = false }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.todayPlan")
     }
 
     @ViewBuilder private var planContent: some View {
         if plan.readable && (plan.isEmptyDay || !plan.isEmpty || plan.nextNap != nil || plan.bedtime.estimate != nil) {
-            HomePlanArc(plan: plan, selection: selection, copy: copy, onSelect: onSelect, onAction: onAction)
+            HomePlanArc(plan: plan, selection: selection, copy: copy, onSelect: onSelect, onAction: onAction,
+                        showAwake: $showAwake)
                 .padding(.top, 11)
                 // Compact Home has 20 pt of total inset per side, History has 29 pt.
                 .padding(.horizontal, compact ? 9 : 0)
@@ -70,12 +98,9 @@ struct TodayPlanCard: View {
             }
             #endif
         }
-        if plan.readable, let explanation, explanation.day == plan.day, !plan.isHistorical {
-            PlanExplanationDisclosure(plan: explanation).padding(.top, 10)
-        }
         actions.padding(.top, 8)
         if plan.isEmptyToday {
-            Text("Confirm morning wake above to place the day.")
+            Text("Add wake time first to plan today’s naps.")
                 .homeFont(12, relativeTo: .footnote)
                 .foregroundStyle(HomeColor.muted)
                 .padding(.top, 8)
@@ -83,29 +108,60 @@ struct TodayPlanCard: View {
         if plan.isEmptyHistoricalDay {
             historicalEmptyNotice
         } else if plan.isEmptyDay && plan.coachEvent(for: selection) == nil {
-            Label("Record a sleep to see coach guidance", systemImage: "info.circle")
-                .homeFont(12, relativeTo: .footnote)
-                .foregroundStyle(HomeColor.warm)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("home.plan.emptyCoachNote")
-                .padding(.top, 13)
+            coachButton.homeTourTarget(.coach).padding(.top, 12)
         } else if !selection.isAwakeWindow {
-            HomeCoachInvitation(
-                title: copy.coachTitle(selection),
-                subtitle: copy.coachSubtitle(selection),
-                enabled: plan.coachEvent(for: selection) != nil,
-                action: onCoach
-            )
-            .accessibilityIdentifier("home.plan.coach")
-            .accessibilityFocused($coachFocused)
-            .onChange(of: restoreCoachFocus) { _ in coachFocused = true }
-            .padding(.top, 13)
+            coachButton.padding(.top, 12)
         }
+    }
+
+    private var coachButton: some View {
+        let empty = plan.isEmptyToday
+        let enabled = plan.coachEvent(for: selection) != nil
+        let detail = prediction.flatMap(plan.countdown(for:))
+        let title = empty ? "Record a sleep to see coach guidance" : copy.coachTitle(selection)
+        let open = tourAwake || coachAwake
+        return Button {
+            withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.3)) {
+                coachAwake = true
+                if empty { showCoachHint.toggle() }
+            }
+            if !empty && enabled { onCoach() }
+        } label: {
+            HStack(spacing: 9) {
+                ZStack {
+                    Image("HomeCoachClosed").resizable().scaledToFit().opacity(open ? 0 : 1)
+                    Image("HomeCoachOpen").resizable().scaledToFit().opacity(open ? 1 : 0)
+                }.frame(width: 32, height: 32).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(detail ?? title).homeFont(12.5, weight: .semibold, relativeTo: .subheadline)
+                    if empty && showCoachHint {
+                        Text("After you save a nap or night sleep, tap here to see how it affects the plan.")
+                            .homeFont(12, relativeTo: .footnote)
+                    } else if detail != nil {
+                        Text("See coach guidance").homeFont(12, relativeTo: .footnote)
+                    } else if !enabled && !empty {
+                        Text(copy.coachSubtitle(selection)).homeFont(12, relativeTo: .footnote)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                if enabled || empty {
+                    Image(systemName: empty ? (showCoachHint ? "chevron.up" : "chevron.down") : "chevron.right")
+                        .font(.caption.bold())
+                }
+            }
+            .foregroundStyle(HomeColor.warm).multilineTextAlignment(.leading)
+            .padding(.horizontal, 11).padding(.vertical, empty ? 6 : 9)
+            .frame(minHeight: 44)
+            .background(HomeColor.coach, in: RoundedRectangle(cornerRadius: 15))
+            .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(HomeColor.coachLine).allowsHitTesting(false) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!enabled && !empty)
+        .accessibilityLabel([detail, title].compactMap { $0 }.joined(separator: ". "))
+        .accessibilityValue(empty ? (showCoachHint ? "After you save a nap or night sleep, tap here to see how it affects the plan." : "Collapsed") : copy.coachSubtitle(selection))
+        .accessibilityIdentifier(empty ? "home.plan.emptyCoachNote" : "home.plan.coach")
+        .accessibilityFocused($coachFocused)
+        .onChange(of: restoreCoachFocus) { _ in coachFocused = true }
     }
 
     private var historicalEmptyNotice: some View {
@@ -146,19 +202,70 @@ struct TodayPlanCard: View {
                     dateButton
                 }
             }
-            Text(copy.heading)
-                .homeFont(19, weight: .semibold, relativeTo: .title3)
-                .foregroundStyle(HomeColor.heading)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("home.plan.status")
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { caption.fixedSize(); statusBadge }
-                VStack(alignment: .leading, spacing: 4) { caption; statusBadge }
+            if night == nil {
+                let layout = dynamicType >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
+                    AnyLayout(HStackLayout(spacing: 5))
+                layout {
+                    status
+                    if dynamicType < .xxLarge { Spacer(minLength: 1) }
+                    if let undo = onUndoFinish {
+                        Button(action: undo) {
+                            Label("Undo finish", systemImage: "arrow.uturn.backward")
+                                .homeFont(12, weight: .semibold, relativeTo: .caption)
+                                .padding(.vertical, 7).padding(.horizontal, 11)
+                                .background(HomeColor.card.opacity(0.84), in: Capsule())
+                                .overlay(Capsule().strokeBorder(HomeColor.line))
+                                .foregroundStyle(HomeColor.accent)
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("home.plan.undoFinish")
+                    } else {
+                        statusBadge
+                    }
+                }
+                if let active = plan.assessment.active, active.record.kind == .dayNap, !plan.isHistorical {
+                    Button { onAction(.editNap(active.record.id)) } label: {
+                        HStack(spacing: 5) {
+                            caption
+                            Image(systemName: "pencil").font(.caption).foregroundStyle(HomeColor.accent)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityHint("Edit nap start")
+                        .accessibilityIdentifier("home.plan.editStart")
+                } else { caption }
             }
             if plan.isHistorical {
                 backToToday.padding(.top, plan.isEmptyHistoricalDay ? 8 : 0)
             }
         }
+    }
+
+    private var statusTitle: String {
+        if let savedNap { return savedNap }
+        if plan.usualBedtime != nil && plan.assessment.awakeConfirmedAt == nil { return "Has your baby fallen asleep?" }
+        guard prediction != nil, let anchor = plan.assessment.anchor else { return copy.heading }
+        let elapsed = Int(plan.now.timeIntervalSince(anchor.date) / 60)
+        return elapsed >= 30 ? "Awake for " + TimeFormat.minutes(elapsed) : "Awake now"
+    }
+
+    @ViewBuilder private var status: some View {
+        let title = Text(statusTitle)
+            .homeFont(18, weight: .bold, relativeTo: .title3)
+            .foregroundStyle(HomeColor.heading)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("home.plan.status")
+        if prediction != nil {
+            HStack(spacing: 5) {
+                title.accessibilityAction(named: showAwake ? "Show estimate" : "Show awake duration") { toggleFocus() }
+                Image(systemName: "arrow.left.arrow.right").font(.caption).foregroundStyle(HomeColor.accent)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { toggleFocus() }
+        } else { title }
+    }
+
+    private func toggleFocus() {
+        guard prediction != nil else { return }
+        withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.2)) { showAwake.toggle() }
     }
 
     private var backToToday: some View {
@@ -206,14 +313,14 @@ struct TodayPlanCard: View {
     }
 
     private var titleLabel: some View {
-        HomeSectionLabel(title: plan.isHistorical ? "DAY RECORDS" : "TODAY’S PLAN", art: .plan)
+        HomeSectionLabel(title: night != nil ? "TONIGHT" : (plan.isHistorical ? "DAY RECORDS" : "TODAY’S PLAN"), art: .plan)
     }
 
     private var dateButton: some View {
         Button(action: onDate) {
             HStack(spacing: 6) {
                 Image(systemName: "calendar").foregroundStyle(HomeColor.accent)
-                Text(copy.format.day(plan.day)).foregroundStyle(HomeColor.ink)
+                Text(night != nil ? copy.format.night(plan.day) : copy.format.day(plan.day)).foregroundStyle(HomeColor.ink)
                 Image(systemName: "chevron.down")
                     .homeFont(9, weight: .bold, relativeTo: .caption)
                     .foregroundStyle(HomeColor.accent)
@@ -245,10 +352,6 @@ struct TodayPlanCard: View {
                 .padding(.vertical, 3)
                 .padding(.horizontal, 8)
                 .background(HomeColor.breakTile, in: Capsule())
-        } else if plan.isEmptyToday {
-            Text("Needs morning wake")
-                .homeFont(11, relativeTo: .caption)
-                .foregroundStyle(HomeColor.muted)
         } else if !plan.isHistorical && plan.assessment.active != nil {
             Label("Live", systemImage: "circle.fill")
                 .homeFont(11, relativeTo: .caption)
@@ -260,7 +363,7 @@ struct TodayPlanCard: View {
     }
 
     private var actions: some View {
-        let actions = plan.actions(for: selection)
+        let actions = plan.dashboardActions(for: selection)
         return Group {
             if actions == [.addNap, .recordNight] {
                 HomeSleepActionsLayout(forceStack: dynamicType.isAccessibilitySize) {
@@ -276,20 +379,33 @@ struct TodayPlanCard: View {
 
     private func actionButtons(_ actions: [HomePlanPresentation.Action], pairedSleepActions: Bool = false) -> some View {
         ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-            Button { onAction(action) } label: {
-                Label(actionTitle(action), systemImage: action.symbol)
-                    .fixedSize(horizontal: false, vertical: true)
+            let emphasizeNight = plan.isBedtimeWindow(selection) || plan.isMissingNightContext(selection)
+            let button = Button { onAction(action) } label: {
+                if pairedSleepActions {
+                    HStack(spacing: 5) {
+                        Image(systemName: action.symbol).accessibilityHidden(true)
+                        Text(actionTitle(action)).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .homeFont(13, weight: .semibold, relativeTo: .footnote)
+                } else {
+                    Label(actionTitle(action), systemImage: plan.isEmptyToday && action == .addNap ? "moon.stars" : action.symbol)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .buttonStyle(HomeActionStyle(primary: index == 0, minHeight: 46,
-                                         borderColor: pairedSleepActions ? HomeColor.accent : HomeColor.line,
-                                         fillsHeight: pairedSleepActions))
+            .buttonStyle(HomeActionStyle(primary: emphasizeNight ? action == .recordNight : index == 0,
+                                         minHeight: 46, fillsHeight: pairedSleepActions))
             .accessibilityIdentifier(action.identifier)
+            if plan.isEmptyToday && action == .addNap {
+                button.homeTourTarget(.nap)
+            } else if plan.isEmptyToday && (action == .recordWake || action == .confirmWake) {
+                button.homeTourTarget(.wake)
+            } else { button }
         }
     }
 
     private func actionTitle(_ action: HomePlanPresentation.Action) -> LocalizedStringKey {
         if plan.isEmptyHistoricalDay && action == .recordWake { return "Record wake time" }
-        if plan.isEmptyToday && action == .recordWake { return "Confirm wake time" }
+        if plan.isEmptyToday && (action == .recordWake || action == .confirmWake) { return "Add wake time" }
         return action.title
     }
 }
@@ -387,7 +503,7 @@ struct HomePlanCopy {
 
     var heading: String {
         guard plan.readable else { return String(localized: "Sleep records unavailable") }
-        if plan.isEmptyToday { return String(localized: "Wake time to confirm") }
+        if plan.isEmptyToday { return String(localized: "Start with morning wake") }
         guard plan.isHistorical else { return currentStatus }
         if plan.isEmptyHistoricalDay { return String(localized: "No sleep records for this day") }
         if plan.isEmpty { return String(localized: "No sleep records yet") }
@@ -414,7 +530,7 @@ struct HomePlanCopy {
 
     var caption: String {
         if plan.isHistorical { return String(localized: "\(format.fullDay(plan.day)) · Sleep day") }
-        if plan.isEmptyToday { return String(localized: "Today’s starting point is still open") }
+        if plan.isEmptyToday { return String(localized: "When did your baby wake up today?") }
         if plan.needsNightRecord {
             if let time = plan.assessment.awakeConfirmedAt {
                 return String(localized: "Awake confirmed at \(format.time(time))")
@@ -425,14 +541,14 @@ struct HomePlanCopy {
             if let confirmed = active.confirmation, active.elapsed == nil {
                 return String(localized: "Confirmed at \(format.time(confirmed)) · Elapsed time unavailable")
             }
-            let start = format.time(active.record.date)
+            let start = format.dashboardTime(active.record.date)
             if !plan.calendar.isDate(active.record.date, inSameDayAs: plan.now) {
                 return String(localized: "Since \(start) · \(format.day(active.record.date))")
             }
             return String(localized: "Since \(start)")
         }
         if let anchor = plan.assessment.anchor {
-            return String(localized: "Awake since \(format.time(anchor.date))")
+            return String(localized: "Since \(format.dashboardTime(anchor.date))")
         }
         if plan.hasWakeConflict { return String(localized: "Multiple morning wake records need review.") }
         if plan.assessment.dayBoundary == .morningWake,
@@ -564,11 +680,8 @@ struct HomePlanCopy {
                     String(localized: "Started at \(startTime(event))"))
         case .missing where event.kind == .wake:
             if plan.isEmptyToday {
-                let routine = plan.evaluation.routine?.wake(on: plan.day, calendar: plan.calendar).map {
-                    String(localized: "Usual wake \(format.time($0)) · Routine")
-                }
-                return (title(event), .status(String(localized: "Time to confirm")),
-                        routine ?? String(localized: "Choose the time you observed."))
+                return (title(event), .status(String(localized: "Not recorded")),
+                        String(localized: "Choose the time you observed."))
             }
             let detail = plan.assessment.dayBoundary == .morningWake
                 ? String(localized: "Confirm the time you observed.") : String(localized: "Record the actual wake when observed.")

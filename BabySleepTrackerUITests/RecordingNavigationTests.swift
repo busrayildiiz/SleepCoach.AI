@@ -576,8 +576,12 @@ final class RecordingNavigationTests: XCTestCase {
         // The default nap ends seconds after the minute-aligned start of the
         // new night. Use the completed historical fixture for a clean live interval.
         let app = launch(accessibilitySize: true, referenceCapture: true)
-        app.buttons["recording.addSleep"].tap()
-        app.buttons["recording.kind.night"].tap()
+        let add = app.buttons["recording.addSleep"]
+        XCTAssertTrue(add.hittableOrWait(timeout: 10))
+        add.tap()
+        let nightKind = app.buttons["recording.kind.night"]
+        XCTAssertTrue(nightKind.hittableOrWait())
+        nightKind.tap()
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].existsOrWait(timeout: 5))
         setOngoing(true, in: app)
         XCTAssertFalse(app.buttons["recording.end.edit"].exists)
@@ -591,12 +595,20 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(save.isEnabled)
         save.tap()
         waitForDismissal(of: app.navigationBars["Add Night Sleep"])
+        XCTAssertTrue(app.buttons["home.plan.endSleep"].existsOrWait(timeout: 10))
         let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
         XCTAssertTrue(summary.existsOrWait(timeout: 5))
         XCTAssertTrue(summary.label.contains("Sleeping now · Night sleep"), summary.label)
-        XCTAssertTrue(app.buttons["home.plan.endSleep"].exists)
-        // Night actions open Day Detail, where the parent record owns Add Awake Break.
+        // The overnight summary links to the owning sleep day and its break editor.
         TestScrollViewport.home(app).tap(app.buttons["home.plan.details"])
+        let night = app.scrollViews["home.plan.night.scroll"]
+        let closeNight = app.buttons["home.plan.night.done"]
+        XCTAssertTrue(night.existsOrWait(timeout: 5))
+        XCTAssertTrue(closeNight.hittableOrWait())
+        let dayDetails = night.buttons["home.plan.night.dayDetails"]
+        XCTAssertTrue(dayDetails.existsOrWait(timeout: 5))
+        TestScrollViewport(app: app, scroll: night, footer: closeNight).tap(dayDetails)
+        waitForDismissal(of: night)
         let detail = app.navigationBars["Day detail"]
         XCTAssertTrue(detail.existsOrWait(timeout: 5))
         let addBreak = app.buttons.matching(NSPredicate(

@@ -105,11 +105,14 @@ final class TodaySleepHeroUITests: XCTestCase {
                       file: file, line: line)
     }
 
-    private func assertUpdateFeedback(_ app: XCUIApplication, screenshot: String) {
-        dismissSavedPlanUpdate(in: app) {
-            assertCenteredPlanUpdate(in: app, blocking: app.buttons["recording.addSleep"])
-            capture(screenshot, app: app)
-        }
+    private func assertFinishFeedback(_ app: XCUIApplication, screenshot: String) {
+        let undo = app.buttons["home.plan.undoFinish"]
+        XCTAssertTrue(undo.existsOrWait(timeout: 5))
+        XCTAssertEqual(undo.label, "Undo finish")
+        XCTAssertFalse(app.staticTexts["home.update.status"].exists)
+        let add = app.buttons["recording.addSleep"]
+        XCTAssertTrue(add.hittableOrWait() && add.isEnabled)
+        capture(screenshot, app: app)
     }
 
     func testCoachReasoningKeepsCurrentSleepSeparateFromAnObservedEnd() {
@@ -152,7 +155,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertTrue(editor.existsOrWait(timeout: 5))
         app.buttons["recording.save"].tap()
         dismissed(editor)
-        assertUpdateFeedback(app, screenshot: "history-finish-nap-update")
+        assertFinishFeedback(app, screenshot: "history-finish-nap-update")
         app.buttons["History"].tap()
         XCTAssertTrue(segment.existsOrWait(timeout: 5))
         XCTAssertFalse(total.label.contains("Live"), total.label)
@@ -194,7 +197,7 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertTrue(save.isEnabled)
         save.tap()
         dismissed(app.navigationBars["Finish Nap"])
-        assertUpdateFeedback(app, screenshot: "finish-nap-update-light")
+        assertFinishFeedback(app, screenshot: "finish-nap-update-light")
         let completed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Awake now"),
             object: app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch)
         XCTAssertEqual(XCTWaiter.wait(for: [completed], timeout: 5), .completed)
@@ -232,11 +235,14 @@ final class TodaySleepHeroUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(save.frame.height, 44)
         save.tap()
         dismissed(app.navigationBars["Finish Nap"])
-        assertUpdateFeedback(app, screenshot: "finish-nap-update-dark-accessibility")
+        assertFinishFeedback(app, screenshot: "finish-nap-update-dark-accessibility")
         let completed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Awake now"),
             object: app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch)
         XCTAssertEqual(XCTWaiter.wait(for: [completed], timeout: 5), .completed)
         XCTAssertFalse(finish.exists)
+        tapHomeButton("home.plan.undoFinish", app: app)
+        XCTAssertTrue(finish.existsOrWait(timeout: 5))
+        XCTAssertFalse(app.buttons["home.plan.undoFinish"].exists)
     }
     func testMorningPromptAndAccessibleAddNapNavigation() {
         let app = launch("morningUnconfirmed", large: true)

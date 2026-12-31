@@ -155,9 +155,11 @@ struct SettingsView: View {
         .onDisappear { avatarImportTask?.cancel() }
         .confirmationDialog("Appearance", isPresented: $showAppearanceSheet, titleVisibility: .visible) {
             Button("System") { appAppearance = "system" }
-            Button("Light")  { appAppearance = "light" }
             Button("Dark")   { appAppearance = "dark" }
+            Button("Light")  { appAppearance = "light" }
             Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("The app stays dark during night sleep. Your usual appearance returns when you confirm the morning wake.")
         }
         .sheet(isPresented: $showProfileEdit) {
             ProfileEditSheet()

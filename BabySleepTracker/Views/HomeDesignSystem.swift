@@ -40,13 +40,13 @@ enum HomeColor {
 }
 
 enum HomeArt: String {
-    case plan = "TodayPlanHeader"
+    case plan = "HomePlan"
     case morningWake = "TodayPlanWakeTime"
     case nap = "TodaySleepZzzCloud"
     case bedtime = "TodayPlanBedtime"
     case bedtimePlanned = "TodayPlanBedtimePlanned"
     case coach = "HomeAICoach"
-    case overview = "HomeSleepOverviewSummary"
+    case overview = "HomeSummary"
 
     func image(size: CGFloat) -> some View {
         Image(rawValue)
@@ -76,6 +76,7 @@ struct HomeSectionLabel: View {
 
 struct HomeCardSurface: ViewModifier {
     var overview = false
+    var horizon: HomeHorizonArt? = nil
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 24)
@@ -83,7 +84,9 @@ struct HomeCardSurface: ViewModifier {
             .background {
                 shape.fill(HomeColor.card)
                     .overlay {
-                        if overview {
+                        if let horizon {
+                            horizon.clipShape(shape).allowsHitTesting(false)
+                        } else if overview {
                             shape.fill(LinearGradient(colors: [HomeColor.overviewStart, HomeColor.overviewEnd],
                                                       startPoint: .topLeading, endPoint: .bottomTrailing))
                         } else {

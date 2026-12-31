@@ -6,18 +6,19 @@ struct HomePlanArc: View {
     let copy: HomePlanCopy
     let onSelect: (HomePlanPresentation.Selection?) -> Void
     let onAction: (HomePlanPresentation.Action) -> Void
+    @Binding var showAwake: Bool
 
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let layout = HomePlanArcLayout(plan: plan)
         let useEventList = dynamicType.isAccessibilitySize && !plan.isEmptyDay
         let ranges = layout.markers.compactMap(\.segment)
-        let prediction = plan.nextNap?.start.flatMap { layout.fraction(at: $0) }
-            .flatMap { (0.16...0.84).contains($0) ? $0 : nil }
+        let prediction = layout.predictionPosition
 
         VStack(spacing: 0) {
-            SleepOrbit(segments: ranges, dashed: plan.wake.start == nil || plan.bedtime.start == nil) { geometry in
+            SleepOrbit(segments: ranges, dashed: plan.wake.recordID == nil || plan.bedtime.recordID == nil) { geometry in
                 ForEach(plan.awakeWindows, id: \.afterID) { window in
                     if let range = layout.awakeRange(window) {
                         awakeButton(window, range: range, layout: layout, geometry: geometry)
@@ -57,7 +58,7 @@ struct HomePlanArc: View {
             }
             if layout.usesEventOrder {
                 orderCaption
-            } else if layout.domain == nil && !plan.isEmptyDay {
+            } else if layout.domain == nil && !plan.isEmptyDay && plan.assessment.anchor == nil && plan.assessment.active == nil {
                 Text(plan.wake.start == nil ? "A recorded morning wake is needed for the time scale."
                      : "The time scale is pending a valid bedtime.")
                     .homeFont(11, relativeTo: .caption)
@@ -126,7 +127,7 @@ struct HomePlanArc: View {
             return abs(geometry.labelPosition(for: range).x - nextX) > geometry.labelWidth(for: range) / 2 + 24
         }
         if !plan.isHistorical, plan.assessment.active == nil, plan.assessment.anchor != nil,
-           let now = layout.fraction(at: plan.now), (0.12...0.88).contains(now),
+           let now = layout.fraction(at: plan.now) ?? ranges.last.map({ $0.upperBound + 0.045 }), (0.12...0.88).contains(now),
            prediction.map({ abs($0 - now) > 0.08 }) ?? true {
             Circle()
                 .fill(HomeColor.accent)
@@ -179,7 +180,29 @@ struct HomePlanArc: View {
         .modifier(eventAccessibility(event, interval: true))
     }
 
-    private var focus: some View {
+    @ViewBuilder private var focus: some View {
+        if let item = plan.prediction(for: selection), let estimate = item.estimate {
+            HomeForecastFocus(copy: copy, event: item, estimate: estimate, showAwake: showAwake,
+                              restoreEstimate: { showAwake = false })
+        } else if plan.isMissingNightContext(selection), let routine = plan.usualBedtime {
+            VStack(spacing: 4) {
+                Text("USUAL BEDTIME").homeFont(11, weight: .bold).foregroundStyle(HomeColor.accent)
+                Text(copy.format.dashboardTime(routine)).homeFont(31, weight: .bold)
+                    .lineLimit(1).minimumScaleFactor(0.65).accessibilityIdentifier("home.plan.focus.value")
+                Text("From your routine").homeFont(12).foregroundStyle(HomeColor.muted)
+            }.frame(maxWidth: .infinity)
+        } else if let event = plan.event(for: selection), event.state == .active, let elapsed = event.elapsed {
+            SleepOrbitSummary(caption: "Elapsed") {
+                HomeDuration(TimeFormat.minutes(elapsed), number: 36, unit: 20)
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                    .accessibilityIdentifier("home.plan.focus.value")
+            }
+        } else {
+            observationFocus
+        }
+    }
+
+    private var observationFocus: some View {
         let content = copy.focus(selection)
         let isSummary = selection == .summary && !plan.isEmptyDay && plan.overview.recordedMinutes != nil
         let daytimeOnly = plan.overview.nightMinutes == nil && plan.overview.napCount > 0
@@ -220,14 +243,29 @@ struct HomePlanArc: View {
     private func endpoint(_ event: HomePlanPresentation.Event) -> some View {
         let sun = event.kind == .wake
         let canAdd = plan.recordingAction(forEndpoint: event) != nil
-        let verified = event.verified && (sun || plan.otherNights.isEmpty)
+        let placeholder = sun ? (canAdd ? "Add wake" : "Wake") : (canAdd ? "Add bedtime" : "Bedtime")
+        let time = event.recordID == nil ? nil : event.start.map(copy.format.dashboardTime)
         return Button { openEndpoint(event) } label: {
-            SleepOrbitEndpoint(sun: sun, time: event.start == nil ? nil : copy.startTime(event),
-                               verified: verified, estimated: event.state == .expected,
-                               missingTitle: canAdd ? nil : (sun ? "Wake" : "Bedtime"))
-                .contentShape(Rectangle())
+            VStack(spacing: 0) {
+                endpointIcon(event, size: 50)
+                Text(time ?? placeholder)
+                    .homeFont(12.5, weight: .semibold, relativeTo: .footnote)
+                    .foregroundStyle(HomeColor.accent)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: dynamicType >= .xxLarge ? .infinity : 81)
+            .contentShape(Rectangle())
         }
         .modifier(eventAccessibility(event, interval: !sun))
+    }
+
+    private func endpointIcon(_ event: HomePlanPresentation.Event, size: CGFloat) -> some View {
+        let name = event.kind == .wake ? "HomeWake" : "HomeBedtime"
+        let missing = event.recordID == nil
+        return Image(missing ? name + "Missing" : name).resizable().scaledToFit()
+            .frame(width: size, height: size)
+            .opacity(missing ? (scheme == .dark ? 0.60 : 0.70) : 1)
+            .accessibilityHidden(true)
     }
 
     private func openEndpoint(_ event: HomePlanPresentation.Event) {
@@ -236,8 +274,11 @@ struct HomePlanArc: View {
     }
 
     private func forecastMarker(_ event: HomePlanPresentation.Event) -> some View {
-        Button { onSelect(.event(event.id)) } label: {
-            forecastSymbol(selected: selection == .event(event.id))
+        Button {
+            showAwake = false
+            onSelect(plan.prediction(for: plan.defaultSelection)?.id == event.id ? nil : .event(event.id))
+        } label: {
+            forecastSymbol(selected: isSelected(event))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -246,7 +287,7 @@ struct HomePlanArc: View {
     }
 
     private func forecastSymbol(selected: Bool) -> some View {
-        Image(systemName: "moon")
+        Image(systemName: "moon.stars")
             .homeFont(13, weight: .semibold, relativeTo: .caption)
             .foregroundStyle(HomeColor.accent)
             .frame(width: 27, height: 27)
@@ -255,14 +296,21 @@ struct HomePlanArc: View {
             .opacity(selected ? 1 : 0.75)
     }
 
+    private func isSelected(_ event: HomePlanPresentation.Event) -> Bool {
+        if event.state == .expected {
+            return !showAwake && plan.prediction(for: selection)?.id == event.id
+        }
+        return selection == .event(event.id)
+    }
+
     private func flowEvent(_ event: HomePlanPresentation.Event) -> some View {
-        let selected = selection == .event(event.id)
+        let selected = isSelected(event)
         let time = copy.interval(event)
         let status = copy.state(event)
         return Button { openEndpoint(event) } label: {
             HStack(spacing: 9) {
                 switch event.kind {
-                case .wake, .night: HistoryArt(event.kind == .wake ? "TodayPlanWakeTime" : "TodayPlanBedtime", 44)
+                case .wake, .night: endpointIcon(event, size: 44)
                 case .nap:
                     if event.state == .expected { forecastSymbol(selected: selected).frame(width: 44) }
                     else {
@@ -296,15 +344,18 @@ struct HomePlanArc: View {
         let priority = plan.events.firstIndex { $0.id == event.id }.map { Double(plan.events.count - $0) } ?? 0
         let time = interval ? copy.interval(event) : copy.startTime(event)
         let status = copy.state(event)
-        let label = time == status ? String(localized: "\(copy.title(event)), \(time)")
+        var label = time == status ? String(localized: "\(copy.title(event)), \(time)")
             : String(localized: "\(copy.title(event)), \(time), \(status)")
+        if event.kind == .night && event.state == .expected {
+            label = "Add bedtime, not recorded. " + label
+        }
         let hint: LocalizedStringKey?
         switch plan.recordingAction(forEndpoint: event) {
         case .recordWake, .confirmWake: hint = "Opens the morning wake editor"
         case .recordNight: hint = "Opens the night sleep editor"
         default: hint = nil
         }
-        return HomeEventAccessibility(label: label, selected: selection == .event(event.id), priority: priority,
+        return HomeEventAccessibility(label: label, selected: isSelected(event), priority: priority,
                                       identifier: "home.plan.event.\(event.id)", hint: hint)
     }
 }

@@ -1,0 +1,25 @@
+{
+  "images": [
+    {
+      "filename": "SleepCoachSwaddleWelcome.png",
+      "idiom": "universal"
+    },
+    {
+      "filename": "SleepCoachSwaddleWelcome-Dark.png",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "properties": {
+    "template-rendering-intent": "original"
+  }
+}
