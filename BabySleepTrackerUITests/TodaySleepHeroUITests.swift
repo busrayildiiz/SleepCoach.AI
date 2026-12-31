@@ -438,12 +438,11 @@ extension TodaySleepHeroUITests {
         XCTAssertTrue(scroll.existsOrWait(timeout: 5))
         let window = app.windows.firstMatch
         let nav = app.navigationBars["Day detail"]
+        let done = nav.buttons["Done"]
         for _ in 0..<8 {
-            let foreground = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "exists == true AND hittable == true"), object: nav.buttons["Done"])
-            guard XCTWaiter.wait(for: [foreground], timeout: 3) == .completed else {
-                capture("day-detail-scroll-presented-unexpected-screen", app: app)
-                XCTFail("Scrolling left Day detail: \(app.debugDescription)")
+            guard done.hittableOrWait(timeout: 5) else {
+                capture("day-detail-done-unavailable", app: app)
+                XCTFail("Could not confirm that Done was hittable in Day detail.\n\(app.debugDescription)")
                 return
             }
             let bounds = window.frame

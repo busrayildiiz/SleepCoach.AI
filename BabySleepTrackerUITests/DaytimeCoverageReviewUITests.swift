@@ -140,8 +140,9 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
         }
     }
 
-    private func openFromToday(_ app: XCUIApplication) {
-        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
+    private func openFromToday(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        guard TestScrollViewport.home(app).tapToOpen("home.overview.details", expecting: "Day detail",
+                                                     file: file, line: line) else { return }
         openReviewLink(app, historical: false)
     }
 
@@ -411,8 +412,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
 
     func testMissingFollowingWakeBlocksBothAnswers() {
         let app = launch(scenario: "missingFollowing")
-        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
-        XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
+        guard TestScrollViewport.home(app).tapToOpen("home.overview.details", expecting: "Day detail") else { return }
         let subtotal = app.descendants(matching: .any).matching(identifier: "history.day.summary").firstMatch
         XCTAssertTrue(subtotal.existsOrWait(timeout: 5))
         XCTAssertTrue(subtotal.label.contains("Unknown"), subtotal.label)
@@ -459,8 +459,7 @@ final class DaytimeCoverageReviewUITests: XCTestCase {
             format: "identifier == %@ AND label ENDSWITH %@", "home.plan.date", yesterday.formatted(format)
         )).firstMatch
         XCTAssertTrue(selected.existsOrWait(timeout: 5), "Home did not select yesterday's nap records.")
-        TestScrollViewport.home(app).tap(app.buttons["home.overview.details"])
-        XCTAssertTrue(app.navigationBars["Day detail"].existsOrWait(timeout: 5))
+        guard TestScrollViewport.home(app).tapToOpen("home.overview.details", expecting: "Day detail") else { return }
     }
 
     func testHistoricalEntryShowsChronologicalNapsAndReachableActionsAtAccessibilitySize() {

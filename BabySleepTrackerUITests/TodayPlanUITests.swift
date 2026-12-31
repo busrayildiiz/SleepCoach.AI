@@ -96,9 +96,8 @@ final class TodayPlanUITests: XCTestCase {
         app.buttons["home.wake.cancel"].tap()
         waitForDismissal(wakeEditor)
 
-        home.tap(event("bedtime", app: app))
+        guard home.tapToOpen("home.plan.event.bedtime", expecting: "Add Night Sleep") else { return }
         let nightEditor = app.navigationBars["Add Night Sleep"]
-        XCTAssertTrue(nightEditor.existsOrWait(timeout: 5))
         XCTAssertTrue(app.buttons["recording.start.edit"].exists)
         app.buttons["recording.cancel"].tap()
         waitForDismissal(nightEditor)
@@ -198,9 +197,8 @@ final class TodayPlanUITests: XCTestCase {
             waitForDismissal(wakeEditor)
 
             if !dark {
-                home.tap(event("bedtime", app: app))
+                guard home.tapToOpen("home.plan.event.bedtime", expecting: "Record Night Sleep") else { return }
                 let historicalNight = app.navigationBars["Record Night Sleep"]
-                XCTAssertTrue(historicalNight.existsOrWait(timeout: 5))
                 let recordingDate = app.buttons["recording.date.edit"].value as? String
                 XCTAssertTrue(recordingDate?.contains(recordingDateFormat.string(from: expectedDay)) == true)
                 XCTAssertFalse(app.buttons["recording.save"].isEnabled)

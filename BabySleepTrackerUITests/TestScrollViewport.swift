@@ -246,6 +246,42 @@ struct TestScrollViewport {
         button.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: visible.midX - frame.minX, dy: visible.midY - frame.minY)).tap()
     }
+
+    /// After a sheet closes or a scroll settles, wait in place once the whole button is visible.
+    func tapToOpen(_ identifier: String, expecting title: String,
+                   file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let buttons = scroll.buttons.matching(identifier: identifier)
+        let button = buttons.firstMatch
+        func fail(_ reason: String) -> Bool {
+            XCTContext.runActivity(named: "Opening \(title) from \(identifier)") { activity in
+                activity.add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
+            }
+            XCTFail("\(reason) App: \(app.state), matches: \(buttons.count).\n\(app.debugDescription)",
+                    file: file, line: line)
+            return false
+        }
+
+        guard app.wait(for: .runningForeground, timeout: 5),
+              button.existsOrWait(timeout: 5), buttons.count == 1 else {
+            return fail("Expected one \(identifier) button in the foreground scroll view.")
+        }
+        let window = app.windows.firstMatch
+        let screen = window.frame
+        guard let (_, frame) = visibleTarget(button, minimumTapSize: nil, waitForStableHit: true,
+                                             file: file, line: line),
+              frame.width + Self.coordinateTolerance >= 44,
+              frame.height + Self.coordinateTolerance >= 44 else {
+            return fail("Could not confirm a stable, hittable 44-point target for \(identifier).")
+        }
+        // Anchor the gesture to the window so XCTest doesn't re-query the button during synthesis.
+        window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - screen.minX, dy: frame.midY - screen.minY))
+            .press(forDuration: 0.2)
+        guard app.navigationBars[title].existsOrWait(timeout: 10) else {
+            return fail("\(title) did not appear after one press on \(identifier) at \(frame).")
+        }
+        return true
+    }
 }
 
 /// SwiftUI exposes both a labelled row and a smaller native switch.
