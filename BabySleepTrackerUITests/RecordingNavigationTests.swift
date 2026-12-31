@@ -544,11 +544,22 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertEqual(end.value as? String, previousEnd)
     }
 
+    private func openAddNap(in app: XCUIApplication) {
+        let window = app.windows.firstMatch
+        let add = app.buttons["recording.addSleep"]
+        guard window.existsOrWait(timeout: 10), add.existsOrWait(timeout: 10),
+              add.waitForStableHitTarget(in: window, clippedTo: window.frame), add.isEnabled else {
+            XCTFail("Add Sleep did not become reachable.\n\(app.debugDescription)")
+            return
+        }
+        add.tap()
+        XCTAssertTrue(app.navigationBars["Add Nap"].existsOrWait(timeout: 15))
+        XCTAssertTrue(app.buttons["recording.start.edit"].existsOrWait(timeout: 5))
+    }
+
     func testAddNapStillSleepingSavesAnActiveNapAndOffersFinish() throws {
         let app = launch()
-        app.buttons["recording.addSleep"].tap()
-        let editor = app.navigationBars["Add Nap"]
-        XCTAssertTrue(editor.existsOrWait(timeout: 5))
+        openAddNap(in: app)
         let start = app.buttons["recording.start.edit"]
         let original = try XCTUnwrap(start.value as? String)
         let caption = app.staticTexts["recording.duration.caption"]
@@ -564,9 +575,9 @@ final class RecordingNavigationTests: XCTestCase {
         let save = app.buttons["recording.save"]
         XCTAssertTrue(save.isEnabled)
         save.tap()
-        waitForDismissal(of: editor)
         let finish = app.buttons["home.plan.finishNap"]
-        XCTAssertTrue(finish.existsOrWait(timeout: 5))
+        XCTAssertTrue(finish.existsOrWait(timeout: 15))
+        waitForDismissal(of: app.navigationBars["Add Nap"])
         TestScrollViewport.home(app).tap(finish)
         XCTAssertTrue(app.navigationBars["Finish Nap"].existsOrWait(timeout: 5))
         XCTAssertTrue(app.staticTexts["home.nap.start"].exists)
@@ -576,9 +587,7 @@ final class RecordingNavigationTests: XCTestCase {
         // The default nap ends seconds after the minute-aligned start of the
         // new night. Use the completed historical fixture for a clean live interval.
         let app = launch(accessibilitySize: true, referenceCapture: true)
-        let add = app.buttons["recording.addSleep"]
-        XCTAssertTrue(add.hittableOrWait(timeout: 10))
-        add.tap()
+        openAddNap(in: app)
         let nightKind = app.buttons["recording.kind.night"]
         XCTAssertTrue(nightKind.hittableOrWait())
         nightKind.tap()
@@ -594,8 +603,9 @@ final class RecordingNavigationTests: XCTestCase {
         reveal(save, in: app)
         XCTAssertTrue(save.isEnabled)
         save.tap()
+        // Wait for Home to reflect the save before checking the outgoing sheet.
+        XCTAssertTrue(app.buttons["home.plan.endSleep"].existsOrWait(timeout: 15))
         waitForDismissal(of: app.navigationBars["Add Night Sleep"])
-        XCTAssertTrue(app.buttons["home.plan.endSleep"].existsOrWait(timeout: 10))
         let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
         XCTAssertTrue(summary.existsOrWait(timeout: 5))
         XCTAssertTrue(summary.label.contains("Sleeping now · Night sleep"), summary.label)
@@ -603,11 +613,28 @@ final class RecordingNavigationTests: XCTestCase {
         TestScrollViewport.home(app).tap(app.buttons["home.plan.details"])
         let night = app.scrollViews["home.plan.night.scroll"]
         let closeNight = app.buttons["home.plan.night.done"]
+        let window = app.windows.firstMatch
         XCTAssertTrue(night.existsOrWait(timeout: 5))
-        XCTAssertTrue(closeNight.hittableOrWait())
+        XCTAssertTrue(closeNight.waitForStableHitTarget(in: window, clippedTo: window.frame))
         let dayDetails = night.buttons["home.plan.night.dayDetails"]
         XCTAssertTrue(dayDetails.existsOrWait(timeout: 5))
-        TestScrollViewport(app: app, scroll: night, footer: closeNight).tap(dayDetails)
+        // This is the last row. Swipe only inside the sheet when it is clipped.
+        // A slow press-drag across Add earlier wake can open the break editor.
+        let viewport = night.frame.intersection(window.frame)
+        for _ in 0..<3 {
+            guard night.exists, dayDetails.exists, dayDetails.frame.maxY > viewport.maxY else { break }
+            night.swipeUp(velocity: .fast)
+        }
+        XCTAssertTrue(dayDetails.waitForStableHitTarget(in: night, clippedTo: viewport))
+        let frame = dayDetails.frame
+        let visible = viewport.intersection(frame)
+        guard dayDetails.isEnabled, frame.maxY <= closeNight.frame.minY,
+              visible.height + TestScrollViewport.coordinateTolerance >= 44,
+              visible.width + TestScrollViewport.coordinateTolerance >= 44 else {
+            XCTFail("View day details did not become reachable.\n\(app.debugDescription)")
+            return
+        }
+        dayDetails.tap()
         waitForDismissal(of: night)
         let detail = app.navigationBars["Day detail"]
         XCTAssertTrue(detail.existsOrWait(timeout: 5))

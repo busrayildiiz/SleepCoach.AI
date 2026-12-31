@@ -363,7 +363,6 @@ struct CreateAccountView: View {
                 ?? "Your profile could not be saved. Please try again."
             return
         }
-        HomeTourLaunch.requestForNewProfile()
         UserDefaults.standard.set(napReminders, forKey: "napReminders")
         UserDefaults.standard.set(smartSuggestions, forKey: "smartSuggestions")
         UserDefaults.standard.set(napWindowTracking, forKey: "napWindowTracking")

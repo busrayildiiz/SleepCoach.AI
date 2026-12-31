@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 @MainActor
 final class HomeTourUITests: XCTestCase {
@@ -10,8 +11,15 @@ final class HomeTourUITests: XCTestCase {
         app.launchEnvironment["TODAY_PLAN_SCENARIO"] = scenario
         app.launchEnvironment["TODAY_PLAN_DARK"] = dark ? "1" : "0"
         app.launchEnvironment["HOME_TOUR_NEW_PROFILE"] = "1"
+        // Keep the introduction on its first stop until we can use the real handoff.
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.extraLarge.rawValue]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        let introduction = app.buttons["introduction.skip"]
+        XCTAssertTrue(introduction.hittableOrWait(timeout: 10), "Expected the day introduction before Home.")
+        XCTAssertFalse(app.buttons["recording.addSleep"].exists)
+        introduction.tap()
+        XCTAssertTrue(introduction.waitForNonExistence(timeout: 10))
         return app
     }
 
@@ -96,6 +104,7 @@ final class HomeTourUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         assertHomeRestored(app)
+        XCTAssertFalse(app.buttons["introduction.skip"].exists)
         XCTAssertTrue(app.buttons["home.wake.open"].existsOrWait(timeout: 5))
     }
 

@@ -13,6 +13,7 @@ extension EnvironmentValues {
 
 struct ContentView: View {
     @Binding var wakeTimer: HomeWakeTimer?
+    @Binding var homeTourStep: HomeTourStep?
 
     @State private var selectedTab: Tab = .home
     @State private var showAddSheet = false
@@ -42,7 +43,7 @@ struct ContentView: View {
             customTabBar
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        .modifier(HomeTourPresenter())
+        .modifier(HomeTourPresenter(step: $homeTourStep))
         .homePlanUpdate(selectedTab == .home && homePlanUpdate?.surface == .home ? homePlanUpdate : nil,
                         onDismiss: { homePlanUpdate = nil }, onRetry: { refreshRequest = UUID() })
         .onReceive(NotificationCenter.default.publisher(for: .sleepStillSleepingConfirmed)) { event in

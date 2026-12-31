@@ -29,7 +29,16 @@ struct RootView: View {
     // No draft or private record survives a store generation change.
     @State private var wakeTimer: HomeWakeTimer?
     @AppStorage("authComplete") private var authComplete: Bool = false
-    @State private var authState: AuthState = .landing
+    @State private var authState: AuthState = {
+        #if DEBUG && targetEnvironment(simulator)
+        if TodayPlanUITestFixture.enabled,
+           ProcessInfo.processInfo.environment["HOME_TOUR_NEW_PROFILE"] == "1" {
+            return .onboarding
+        }
+        #endif
+        return .landing
+    }()
+    @State private var homeTourStep: HomeTourStep?
     @State private var storageStatus = StorageStatus()
 
     /// Record maintenance and coaching writes publish during initial navigation
@@ -105,7 +114,12 @@ struct RootView: View {
         // Only a completed local write may start the introduction.
         if authState == .onboarding && (storageStatus.hasLocalProfile ||
             SecureDataStore.shared.bool(forKey: "profileSetupComplete_v1")) {
-            OneDayIntroduction { authState = .loggedIn }
+            OneDayIntroduction {
+                // Only leaving a new profile's introduction can start the tour.
+                // Home can appear more than once while the scene is attaching.
+                homeTourStep = HomeTourStep.isEmptyProfile ? .wake : nil
+                authState = .loggedIn
+            }
         } else {
             profileRoute
         }
@@ -114,7 +128,7 @@ struct RootView: View {
     @ViewBuilder
     private var profileRoute: some View {
         if storageStatus.hasLocalProfile {
-            ContentView(wakeTimer: $wakeTimer)
+            ContentView(wakeTimer: $wakeTimer, homeTourStep: $homeTourStep)
         } else {
             switch authState {
             case .landing:
@@ -154,6 +168,7 @@ struct RootView: View {
     private func refreshStorageStatus() {
         let current = StorageStatus()
         guard current != storageStatus else { return }
+        if !current.isAvailable || !current.hasLocalProfile { homeTourStep = nil }
         if current.isAvailable && !current.hasLocalProfile {
             nightSleepActive = false
             wakeTimer = nil

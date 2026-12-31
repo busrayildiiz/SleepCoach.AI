@@ -488,6 +488,8 @@ Regression coverage includes accounting across midnight, awake intervals, unreso
 
 Recording UI tests wait for controls to accept taps after tab changes and sheet dismissals. They also check that History stays in the weekly view when you return from Home. When reviewing yesterday’s naps, the tests wait for the Home date button to settle and verify the selected date before opening Day detail.
 
+The ongoing nap and night sleep tests wait for Home to show the saved session. At larger text sizes, the night test scrolls within Night details to reach the link to the sleep day.
+
 ### Preparing a pull request
 
 Before opening a PR, including a draft, compare each branch with its intended base and add the branch’s contribution to the relevant sections of this README. Preserve existing content and explain any changes to usage, setup, or limitations. For internal changes, describe their impact on development or testing. Recheck the additions if the branch or its base changes before merging.
@@ -499,6 +501,8 @@ The following diagram describes the [parallel validation workflow](https://githu
 **Drafts** run app-hosted XCTest on the standard simulator. An optional [UI checkpoint](.github/workflows/ios-ui-checkpoint.yml) can collect screenshots and results for a specific draft revision. Both provide early feedback. Only full validation can satisfy the merge checks.
 
 For a focused check of the four-step guide, enter `HomeTourUITests` in the UI checkpoint’s `ui_suite` field. Full validation includes this suite in `remaining` on both simulators.
+
+These tests leave the day introduction through Skip, follow the guide on an empty profile and check that it stays closed after relaunch. They also verify that a profile with recorded sleep goes straight from the introduction to Home.
 
 The new profile test in `PrivacyUITests` captures the usual times, day introduction and first Home tour step. It also checks that reopening the app restores the saved profile and skips both guides.
 

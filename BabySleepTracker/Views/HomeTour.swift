@@ -1,31 +1,13 @@
 import SwiftUI
 
-/// A successful local signup hands this request to the first Home presentation.
-/// Never infer "new profile" from an empty day, a relaunch or a restored backup.
-@MainActor
-enum HomeTourLaunch {
-    #if DEBUG && targetEnvironment(simulator)
-    private static var pending = TodayPlanUITestFixture.enabled &&
-        ProcessInfo.processInfo.environment["HOME_TOUR_NEW_PROFILE"] == "1"
-    #else
-    private static var pending = false
-    #endif
+enum HomeTourStep: Int, Hashable, CaseIterable {
+    case wake = 1, nap, coach, tab
 
-    static func requestForNewProfile() { pending = true }
-
-    static func takeRequest() -> Bool {
-        defer { pending = false }
-        return pending && isEmptyProfile
-    }
-
+    @MainActor
     static var isEmptyProfile: Bool {
         let evidence = TrustedObservationAdapter(defaults: SecureDataStore.shared).snapshot()
         return evidence.storageIsReadable && evidence.sleeps.isEmpty && evidence.wakes.isEmpty && evidence.daytime.isEmpty
     }
-}
-
-enum HomeTourStep: Int, Hashable, CaseIterable {
-    case wake = 1, nap, coach, tab
 
     var title: String {
         switch self {
@@ -83,7 +65,7 @@ extension View {
 /// Present above both the scrolling dashboard and fixed navigation bar. No tour
 /// tap goes through to a recording form, a coach request or the selected tab.
 struct HomeTourPresenter: ViewModifier {
-    @State private var step: HomeTourStep?
+    @Binding var step: HomeTourStep?
     @State private var explaining = false
     @State private var coachAwake = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -103,13 +85,10 @@ struct HomeTourPresenter: ViewModifier {
                     }
                 }
             }
-            .onAppear {
-                if HomeTourLaunch.takeRequest() { step = .wake }
-            }
             .onReceive(NotificationCenter.default.publisher(for: .secureDataStoreDidChange)
                 .receive(on: RunLoop.main)) { _ in
                 // A synced record arriving during the guide invalidates its empty-day controls.
-                if step != nil && !HomeTourLaunch.isEmptyProfile { step = nil }
+                if step != nil && !HomeTourStep.isEmptyProfile { step = nil }
             }
     }
 
