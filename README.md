@@ -91,10 +91,13 @@ The project prioritizes data integrity, predictable behavior, maintainability, a
 
 The intended personalization model requires **at least seven recent, sufficiently valid recording days** before the first personalized assessment. Those days need not be consecutive. Elapsed calendar time and the number of dates containing records are insufficient on their own.
 
+**Learning progress and first summary.** Open the amber progress row on Home or scroll to the sunrise in AI Coach. Select a day to check its wake times and daytime coverage. The summary needs seven complete days in the past 21, including three in the past seven and one in the past three.
+
 | Component | Current status |
 | --- | --- |
 | Trusted observation capture and correction | Implemented, including provenance, historical wake recovery, and parent-confirmed daytime coverage. |
 | Learning-eligibility evaluator | Implemented as a pure domain component. It evaluates evidence quality, day boundaries, integrity, and recency using a versioned policy. |
+| On-device sleep summary | **View free summary** opens a coach’s letter based on the latest seven qualifying days. Tap the first-nap observation or daily averages to inspect the dates and records. The letter updates as records change, independently of prediction and purchase eligibility. |
 | Verified eligibility in the live coaching flow | Pending integration. The evaluator does not itself activate predictions, change the UI, or grant subscription access. |
 | First personalized assessment | Intended to be available without purchasing Premium once sufficient valid data exists. The complete delivery lifecycle is pending. |
 | Premium coaching and detailed predictions | Purchase and entitlement integration remain planned work. |
@@ -131,6 +134,7 @@ The [eligibility model](BabySleepTracker/Models/LearningEligibility.swift) and [
 - **Ongoing sleep support** — Keep a nap or night active until its end is recorded. Follow the live nap from Home or History. An eligible morning wake can close the corresponding night.
 
 - **AI Coach** — Switch between **Coach** and **Reasoning** to inspect the recommendation, its source, recording coverage, and decision flow.
+  Coach shows the next action first. Tap the question beneath it to see which observation, routine or missing record shaped the advice. Reasoning opens one short answer at a time and keeps the schedule on Coach. The sun opens its eyes on the first interaction with the coach and stays awake for the session.
 
 - **History and day detail** — Review earlier dates, add or correct records, and compare weeks or months with sufficient observations. Home, History, Day Detail, and Daytime Review share a consistent summary of a saved wake.
 - **History timelines** — Tap a sleep or awake interval in Day to inspect it. Week aligns seven days from 6 a.m. to 8 a.m. the next day. Tap the average to see which days were excluded. The chart window does not shorten recorded durations.
@@ -601,6 +605,7 @@ The roadmap groups work by capability. The [personalization status](#personaliza
 ## Future Improvements
 
 - Connect the verified evidence provider to learning eligibility, then deliver the first personalized assessment.
+  The local summary already reads verified records. The remaining work includes preserving the original letter and tracking one-time access across devices.
 - Evaluate adaptive wake windows and longer-term changes against observed outcomes. Keep clinical decisions subject to expert review.
 - Complete production AI, account verification, family synchronization, and the Premium entitlement lifecycle.
 - Evaluate reminder timing, exportable pediatric sleep reports, and longer-term comparisons.

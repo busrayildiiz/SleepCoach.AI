@@ -22,8 +22,7 @@ struct TodayPlanCard: View {
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
-    @Environment(\.homeTourCoachAwake) private var tourAwake
-    @State private var coachAwake = false
+    @Environment(\.coachIsListening) private var coachIsListening
     @State private var showCoachHint = false
     @State private var showAwake = false
     @AccessibilityFocusState private var coachFocused: Bool
@@ -119,10 +118,10 @@ struct TodayPlanCard: View {
         let enabled = plan.coachEvent(for: selection) != nil
         let detail = prediction.flatMap(plan.countdown(for:))
         let title = empty ? "Record a sleep to see coach guidance" : copy.coachTitle(selection)
-        let open = tourAwake || coachAwake
+        let open = coachIsListening.wrappedValue
         return Button {
             withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.3)) {
-                coachAwake = true
+                coachIsListening.wrappedValue = true
                 if empty { showCoachHint.toggle() }
             }
             if !empty && enabled { onCoach() }

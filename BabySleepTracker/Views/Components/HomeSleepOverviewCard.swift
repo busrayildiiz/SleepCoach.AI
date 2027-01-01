@@ -22,6 +22,9 @@ struct HomeSleepOverviewCard: View {
     private var hasSleepRecords: Bool { metrics.napCount > 0 || metrics.hasNight }
 
     var body: some View {
+        if !plan.isHistorical {
+            LearningProgressEntry(compact: true)
+        }
         VStack(alignment: .leading, spacing: 0) {
             header
             VStack(alignment: .leading, spacing: 4) {

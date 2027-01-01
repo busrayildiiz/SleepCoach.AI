@@ -343,6 +343,48 @@ final class SleepCoachOrchestratorTests: XCTestCase {
         }
     }
 
+    func testCoachDecisionSeparatesActiveSleepAndObservedWakeWithoutRepeatingClockTimes() throws {
+        let wake = DailyWakeRecord(day: planningTime(0), wakeTime: planningTime(7))
+        let morning = try planningSnapshot(records: [], wakes: [wake], at: planningTime(8))
+        let first = CoachDecision(morning, rule: .nextNap)
+        XCTAssertEqual(first.focus, .firstNap)
+        XCTAssertEqual(first.start, wake.wakeTime)
+        XCTAssertEqual(first.target, morning.daytime.nextNapTime)
+        XCTAssertTrue(first.detail.contains("recorded morning wake"))
+
+        let sleep = SleepRecord(date: planningTime(10), duration: 0, isOngoing: true)
+        let active = CoachDecision(try planningSnapshot(records: [sleep], at: planningTime(11)), rule: .sleeping)
+        XCTAssertEqual(active.focus, .napInProgress)
+        XCTAssertNil(active.target)
+        XCTAssertNil(active.windowStart)
+        XCTAssertNil(active.windowEnd)
+        let night = SleepRecord(date: planningTime(19), duration: 0, kind: .nightSleep, isOngoing: true)
+        let liveNight = CoachDecision(try planningSnapshot(records: [night], at: planningTime(20)), rule: .sleeping)
+        XCTAssertEqual(liveNight.focus, .nightInProgress)
+        XCTAssertTrue(liveNight.action.contains("without ending the night"))
+        XCTAssertNil(liveNight.target)
+
+        for decision in [first, active, liveNight] {
+            XCTAssertFalse(decision.reasons.isEmpty)
+            XCTAssertFalse(decision.questions.isEmpty)
+            for item in decision.reasons + decision.questions {
+                XCTAssertFalse((item.title + item.text).contains(where: \.isNumber))
+            }
+        }
+    }
+
+    func testCoachReasonUsesActualBedtimeRuleAndDoesNotTreatMissingTotalsAsShortSleep() throws {
+        let nap = SleepRecord(date: planningTime(13), duration: 60)
+        let snapshot = try planningSnapshot(records: [nap], at: planningTime(14, 15))
+        XCTAssertEqual(snapshot.nextSleepKind, .bedtime)
+        let decision = CoachDecision(snapshot, rule: .lateEstimate)
+        XCTAssertEqual(decision.focus, .bedtime)
+        XCTAssertTrue(decision.detail.contains("nap cutoff"))
+        XCTAssertTrue(decision.detail.contains("incomplete"))
+        XCTAssertFalse(decision.detail.contains("bringing bedtime forward"))
+        XCTAssertEqual(decision.target, snapshot.night.recommendation.value)
+    }
+
     func testActiveNapTakesPrecedenceOverTheCountAndCutoff() throws {
         let naps = [SleepRecord(date: planningTime(9), duration: 60), SleepRecord(date: planningTime(13), duration: 60),
                     SleepRecord(date: planningTime(16), duration: 0, isOngoing: true)]
@@ -561,6 +603,9 @@ final class SleepCoachOrchestratorTests: XCTestCase {
         local.generate(now: now, requestCoaching: false)
         let routine = try XCTUnwrap(local.snapshot)
         XCTAssertNil(CoachDecision(missing).target)
+        XCTAssertEqual(CoachDecision(missing).focus, .missingWake)
+        XCTAssertEqual(CoachDecision(routine).focus, .routineWake)
+        XCTAssertTrue(CoachDecision(routine).detail.contains("saved wake time"))
         XCTAssertEqual(CoachDecision(routine).source, .routine)
         XCTAssertNil(CoachDecision(routine).start)
         XCTAssertNil(CoachDecision(routine).minutes)

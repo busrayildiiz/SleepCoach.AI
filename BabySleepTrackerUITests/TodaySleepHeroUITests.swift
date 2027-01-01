@@ -117,18 +117,45 @@ final class TodaySleepHeroUITests: XCTestCase {
 
     func testCoachReasoningKeepsCurrentSleepSeparateFromAnObservedEnd() {
         let app = launch("coachNapActive", live: true, dark: true)
-        app.buttons["AI Coach"].tap()
+        let viewport = TestScrollViewport(app: app, scroll: app.scrollViews["coach.scroll"])
+        func tapCoachControl(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            guard viewport.reveal(button, waitForStableHit: true, file: file, line: line) != nil else {
+                XCTFail("Coach control did not settle for a tap: \(button)", file: file, line: line)
+                return
+            }
+            button.tap()
+        }
+
+        let tab = app.buttons["AI Coach"]
+        XCTAssertTrue(tab.hittableOrWait())
+        tab.tap()
         XCTAssertTrue(app.staticTexts["coach.currentSleep"].existsOrWait(timeout: 5))
         XCTAssertEqual(app.staticTexts["coach.currentSleep"].label, "Sleeping now")
         XCTAssertFalse(app.staticTexts["coach.nextSleep"].exists)
         capture("coach-current-sleep", app: app)
-        app.buttons["Reasoning"].tap()
-        XCTAssertTrue(app.staticTexts["MEDICAL EVIDENCE"].existsOrWait(timeout: 5))
+        tapCoachControl(app.buttons["coach.why"])
+        XCTAssertTrue(app.staticTexts["coach.reasoning.title"].existsOrWait(timeout: 5))
+        XCTAssertEqual(app.staticTexts["coach.reasoning.title"].label, "Why wait?")
+        XCTAssertFalse(app.staticTexts["coach.currentSleep"].exists)
+        XCTAssertFalse(app.staticTexts["coach.elapsed"].exists)
+        XCTAssertFalse(app.staticTexts["coach.nextSleep"].exists)
         let context = app.staticTexts["coach.reasoning.context"]
-        reveal(context, app: app)
+        XCTAssertNotNil(viewport.reveal(context))
         XCTAssertTrue(context.label.contains("still sleeping"))
         XCTAssertFalse(app.staticTexts["coach.reasoning.details"].exists)
+        XCTAssertTrue(app.staticTexts["coach.answer.0"].exists)
         capture("coach-reasoning-active", app: app)
+        let second = app.buttons["coach.question.1"]
+        tapCoachControl(second)
+        XCTAssertTrue(app.staticTexts["coach.answer.1"].existsOrWait(timeout: 5))
+        dismissed(app.staticTexts["coach.answer.0"])
+        tapCoachControl(app.buttons["Coach"])
+        XCTAssertTrue(app.staticTexts["coach.currentSleep"].existsOrWait(timeout: 5))
+        dismissed(app.staticTexts["coach.answer.1"])
+        tapCoachControl(app.buttons["Reasoning"])
+        XCTAssertTrue(app.staticTexts["coach.answer.1"].existsOrWait(timeout: 5))
+        tapCoachControl(second)
+        dismissed(app.staticTexts["coach.answer.1"])
     }
 
     func testLiveNapAppearsInHistoryBeforeBedtimeAndStopsOnFinish() {
