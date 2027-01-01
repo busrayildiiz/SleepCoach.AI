@@ -3,6 +3,8 @@ import SwiftUI
 struct HomeSleepOverviewCard: View {
     let plan: HomePlanPresentation
     let compact: Bool
+    var pausedAt: Date? = nil
+    var pausedNightMinutes: Int? = nil
     let onDetails: () -> Void
 
     @Environment(\.locale) private var locale
@@ -10,6 +12,13 @@ struct HomeSleepOverviewCard: View {
 
     private var format: HomeDateFormat { .init(calendar: plan.calendar, locale: locale) }
     private var metrics: HomeSleepOverview { plan.overview }
+    private var displayedNight: Int? { pausedAt == nil ? metrics.nightMinutes : pausedNightMinutes }
+    private var displayedTotal: Int? {
+        guard pausedAt != nil else { return metrics.recordedMinutes }
+        guard let all = metrics.recordedMinutes, let night = metrics.nightMinutes,
+              let pausedNightMinutes, all >= night else { return nil }
+        return all - night + pausedNightMinutes
+    }
     private var hasSleepRecords: Bool { metrics.napCount > 0 || metrics.hasNight }
 
     var body: some View {
@@ -114,9 +123,9 @@ struct HomeSleepOverviewCard: View {
         tile("Night sleep", id: "night") {
             if !plan.readable {
                 metricNote(String(localized: "Unavailable"), color: HomeColor.empty)
-            } else if let minutes = metrics.nightMinutes {
+            } else if let minutes = displayedNight {
                 HomeDuration(TimeFormat.minutes(minutes), number: 19, unit: 12)
-                metricNote(metrics.ongoingNight ? String(localized: "In progress") : String(localized: "Recorded"))
+                metricNote(pausedAt != nil ? "Awake now" : metrics.ongoingNight ? String(localized: "In progress") : String(localized: "Recorded"))
             } else {
                 metricNote(metrics.hasNight ? String(localized: "Time unconfirmed") : String(localized: "Not recorded"),
                            color: HomeColor.empty)
@@ -163,6 +172,10 @@ struct HomeSleepOverviewCard: View {
     private var napNote: String {
         if metrics.ongoingNap { return String(localized: "1 in progress") }
         if metrics.napCount == 0 { return String(localized: "None recorded") }
+        if !plan.isHistorical, !plan.hasIncompleteNight, let total = metrics.recordedMinutes,
+           !metrics.hasNight || metrics.nightMinutes != nil, total >= (metrics.nightMinutes ?? 0) {
+            return TimeFormat.minutes(total - (metrics.nightMinutes ?? 0))
+        }
         return plan.hasIncompleteNight ? String(localized: "Recorded naps") : String(localized: "Recorded")
     }
 
@@ -173,7 +186,7 @@ struct HomeSleepOverviewCard: View {
     }
 
     @ViewBuilder private var totalValue: some View {
-        if plan.readable, let minutes = metrics.recordedMinutes {
+        if plan.readable, let minutes = displayedTotal {
             HomeDuration(total(minutes), number: 26, unit: 17)
         } else if plan.readable && hasSleepRecords {
             Text("—").homeFont(16).foregroundStyle(HomeColor.empty)
@@ -188,7 +201,8 @@ struct HomeSleepOverviewCard: View {
     private var totalLabel: String {
         if !plan.readable { return String(localized: "Sleep records unavailable") }
         if !hasSleepRecords { return String(localized: "A total will appear when a record is added.") }
-        if metrics.recordedMinutes == nil { return String(localized: "No confirmed sleep duration") }
+        if displayedTotal == nil { return String(localized: "No confirmed sleep duration") }
+        if pausedAt != nil { return "Sleep before this wake · Timer running" }
         if plan.hasIncompleteNight { return String(localized: "Recorded daytime sleep") }
         if !plan.isHistorical || metrics.includesElapsedSleep { return String(localized: "Recorded sleep so far") }
         return String(localized: "Recorded net sleep")
@@ -216,6 +230,9 @@ struct HomeSleepOverviewCard: View {
         case .conflict: return String(localized: "Some sleep records overlap and need review.")
         case .unresolvedBreak: return String(localized: "An unconfirmed awake break may affect these totals.")
         default: break
+        }
+        if pausedAt != nil {
+            return String(localized: "Sleep is counted up to the start of this waking.")
         }
         if metrics.includesElapsedSleep {
             return String(localized: "Ongoing sleep is counted up to now.")

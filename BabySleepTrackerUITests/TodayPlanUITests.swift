@@ -74,9 +74,9 @@ final class TodayPlanUITests: XCTestCase {
             XCTAssertTrue(app.buttons["home.plan.addSleep"].isEnabled)
         } else {
             XCTAssertTrue(note.exists && note.label.contains("Record a sleep to see coach guidance"))
-            XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Wake time to confirm")
-            XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "Time to confirm")
-            XCTAssertEqual(app.buttons["home.wake.open"].label, "Confirm wake time")
+            XCTAssertEqual(app.staticTexts["home.plan.status"].label, "Start with morning wake")
+            XCTAssertEqual(app.staticTexts["home.plan.focus.value"].label, "Not recorded")
+            XCTAssertEqual(app.buttons["home.wake.open"].label, "Add wake time")
             XCTAssertTrue(app.buttons["home.plan.addNap"].isEnabled)
             XCTAssertFalse(app.staticTexts["Ready to record"].exists)
         }
@@ -96,9 +96,8 @@ final class TodayPlanUITests: XCTestCase {
         app.buttons["home.wake.cancel"].tap()
         waitForDismissal(wakeEditor)
 
-        home.tap(event("bedtime", app: app))
+        guard home.tapToOpen("home.plan.event.bedtime", expecting: "Add Night Sleep") else { return }
         let nightEditor = app.navigationBars["Add Night Sleep"]
-        XCTAssertTrue(nightEditor.existsOrWait(timeout: 5))
         XCTAssertTrue(app.buttons["recording.start.edit"].exists)
         app.buttons["recording.cancel"].tap()
         waitForDismissal(nightEditor)
@@ -198,9 +197,8 @@ final class TodayPlanUITests: XCTestCase {
             waitForDismissal(wakeEditor)
 
             if !dark {
-                home.tap(event("bedtime", app: app))
+                guard home.tapToOpen("home.plan.event.bedtime", expecting: "Record Night Sleep") else { return }
                 let historicalNight = app.navigationBars["Record Night Sleep"]
-                XCTAssertTrue(historicalNight.existsOrWait(timeout: 5))
                 let recordingDate = app.buttons["recording.date.edit"].value as? String
                 XCTAssertTrue(recordingDate?.contains(recordingDateFormat.string(from: expectedDay)) == true)
                 XCTAssertFalse(app.buttons["recording.save"].isEnabled)
@@ -1325,11 +1323,28 @@ final class TodayPlanUITests: XCTestCase {
         for dark in [false, true] {
             let theme = dark ? "dark" : "light"
             let awake = launch("approved-awake", dark: dark)
-            XCTAssertEqual(awake.staticTexts["home.plan.status"].label, "Awake now")
+            // Home can render the current status before the forecast is ready.
             let planned = event("nextNap", app: awake)
+            XCTAssertTrue(planned.existsOrWait(timeout: 10))
+            let status = awake.staticTexts["home.plan.status"]
+            reveal(status, app: awake)
+            XCTAssertEqual(status.label, "Awake for 2h 28m")
+            status.tap()
+            let duration = awake.buttons["home.plan.showEstimate"]
+            XCTAssertTrue(duration.existsOrWait(timeout: 5))
             reveal(planned, app: awake)
             planned.tap()
-            XCTAssertTrue(awake.staticTexts["Next nap"].exists)
+            waitForDismissal(duration)
+            let estimate = awake.buttons["home.plan.estimate"]
+            XCTAssertTrue(estimate.existsOrWait(timeout: 5))
+            reveal(estimate, app: awake)
+            XCTAssertTrue(estimate.label.contains("Next nap"), estimate.label)
+            estimate.tap()
+            XCTAssertTrue(awake.staticTexts["Next nap estimate"].existsOrWait(timeout: 5))
+            let closeEstimate = awake.buttons["home.plan.estimate.done"]
+            XCTAssertTrue(closeEstimate.hittableOrWait())
+            closeEstimate.tap()
+            waitForDismissal(closeEstimate)
             XCTAssertTrue(awake.buttons["home.plan.addNap"].exists)
             XCTAssertFalse(awake.buttons["home.plan.finishNap"].exists)
             capture("awake-next-nap-\(theme)", app: awake)
@@ -1339,9 +1354,25 @@ final class TodayPlanUITests: XCTestCase {
             let end = night.buttons["home.plan.endSleep"]
             reveal(end, app: night)
             XCTAssertTrue(night.staticTexts["home.plan.status"].label.contains("Sleeping now · Night sleep"))
-            let nap = event("record:\(historicalNapID)", app: night)
-            XCTAssertTrue(nap.exists, "The overnight plan retains the nap from the night’s owning day.")
+            XCTAssertTrue(night.buttons["home.plan.wokeUp"].isEnabled)
             capture("active-night-\(theme)", app: night)
+            TestScrollViewport.home(night).tap(night.buttons["home.plan.details"])
+            let details = night.scrollViews["home.plan.night.scroll"]
+            XCTAssertTrue(details.existsOrWait(timeout: 5))
+            let nap = details.buttons["home.plan.event.record:\(historicalNapID)"]
+            XCTAssertTrue(nap.existsOrWait(timeout: 5), "The overnight plan retains the nap from the night’s owning day.")
+            let closeNight = night.buttons["home.plan.night.done"]
+            XCTAssertTrue(closeNight.hittableOrWait())
+            closeNight.tap()
+            waitForDismissal(details)
+            waitForDismissal(closeNight)
+            TestScrollViewport.home(night).tap(night.buttons["home.plan.wokeUp"])
+            let backAsleep = night.buttons["home.plan.backAsleep"]
+            XCTAssertTrue(backAsleep.existsOrWait(timeout: 5))
+            XCTAssertFalse(backAsleep.isEnabled, "The wake has not reached one minute.")
+            TestScrollViewport.home(night).tap(night.buttons["home.plan.undoWake"])
+            XCTAssertTrue(night.buttons["home.plan.endSleep"].existsOrWait(timeout: 5))
+            XCTAssertFalse(backAsleep.exists)
             try night.terminateAndWait()
         }
     }

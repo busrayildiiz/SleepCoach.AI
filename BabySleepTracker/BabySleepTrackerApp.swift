@@ -5,7 +5,6 @@ struct BabySleepTrackerApp: App {
     #if DEBUG
     @Environment(\.scenePhase) private var phase
     #endif
-    @AppStorage("appAppearance") private var appAppearance: String = "system"
 
     init() {
         #if DEBUG && targetEnvironment(simulator)
@@ -53,19 +52,30 @@ struct BabySleepTrackerApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .preferredColorScheme(colorScheme)
                 #if DEBUG
                 .onAppear { DevelopmentSyncModel.shared.setActive(phase == .active) }
                 .onChange(of: phase) { DevelopmentSyncModel.shared.setActive($0 == .active) }
                 #endif
         }
     }
+}
 
-    private var colorScheme: ColorScheme? {
-        switch appAppearance {
+// A missing assessment while protected data reopens is different from a finished night.
+struct NightSleepAppearanceKey: PreferenceKey {
+    static let defaultValue: Bool? = nil
+
+    static func reduce(value: inout Bool?, nextValue: () -> Bool?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+enum AppAppearance {
+    static func colorScheme(for preference: String, duringNightSleep: Bool) -> ColorScheme? {
+        if duringNightSleep { return .dark }
+        switch preference {
         case "light": return .light
         case "dark":  return .dark
-        default:      return nil // sistem ayarına uy
+        default:      return nil
         }
     }
 }

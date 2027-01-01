@@ -23,9 +23,22 @@ enum AuthState {
 @MainActor
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("appAppearance") private var appAppearance = "system"
+    @State private var nightSleepActive = false
+    // Keep the timer's timestamps and parent version across locked Home views.
+    // No draft or private record survives a store generation change.
+    @State private var wakeTimer: HomeWakeTimer?
     @AppStorage("authComplete") private var authComplete: Bool = false
-    @AppStorage("onboardingComplete") private var onboardingComplete: Bool = false
-    @State private var authState: AuthState = .landing
+    @State private var authState: AuthState = {
+        #if DEBUG && targetEnvironment(simulator)
+        if TodayPlanUITestFixture.enabled,
+           ProcessInfo.processInfo.environment["HOME_TOUR_NEW_PROFILE"] == "1" {
+            return .onboarding
+        }
+        #endif
+        return .landing
+    }()
+    @State private var homeTourStep: HomeTourStep?
     @State private var storageStatus = StorageStatus()
 
     /// Record maintenance and coaching writes publish during initial navigation
@@ -54,6 +67,14 @@ struct RootView: View {
                 protectedDataUnavailable
             }
         }
+        .onPreferenceChange(NightSleepAppearanceKey.self) { active in
+            guard let active, active != nightSleepActive else { return }
+            // The recording sheet reveals Home in its final colors as it slides down.
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { nightSleepActive = active }
+        }
+        .preferredColorScheme(AppAppearance.colorScheme(for: appAppearance, duringNightSleep: nightSleepActive))
         .privacySensitive()
         .background(AppPrivacyShield())
         .overlay {
@@ -90,8 +111,24 @@ struct RootView: View {
 
     @ViewBuilder
     private var routedContent: some View {
+        // Only a completed local write may start the introduction.
+        if authState == .onboarding && (storageStatus.hasLocalProfile ||
+            SecureDataStore.shared.bool(forKey: "profileSetupComplete_v1")) {
+            OneDayIntroduction {
+                // Only leaving a new profile's introduction can start the tour.
+                // Home can appear more than once while the scene is attaching.
+                homeTourStep = HomeTourStep.isEmptyProfile ? .wake : nil
+                authState = .loggedIn
+            }
+        } else {
+            profileRoute
+        }
+    }
+
+    @ViewBuilder
+    private var profileRoute: some View {
         if storageStatus.hasLocalProfile {
-            ContentView()
+            ContentView(wakeTimer: $wakeTimer, homeTourStep: $homeTourStep)
         } else {
             switch authState {
             case .landing:
@@ -100,17 +137,7 @@ struct RootView: View {
                 CreateAccountView(authState: $authState)
             case .loggingIn:
                 LogInView(authState: $authState)
-            case .onboarding:
-                WelcomeView {
-                    guard SecureDataStore.shared.bool(forKey: "profileSetupComplete_v1") else {
-                        authState = .creatingAccount
-                        return
-                    }
-                    onboardingComplete = true
-                    authComplete = true
-                    authState = .loggedIn
-                }
-            case .loggedIn:
+            case .onboarding, .loggedIn:
                 // Routing preferences are not proof that a local profile exists.
                 CreateAccountView(authState: $authState)
             }
@@ -141,6 +168,12 @@ struct RootView: View {
     private func refreshStorageStatus() {
         let current = StorageStatus()
         guard current != storageStatus else { return }
+        if !current.isAvailable || !current.hasLocalProfile { homeTourStep = nil }
+        if current.isAvailable && !current.hasLocalProfile {
+            nightSleepActive = false
+            wakeTimer = nil
+        }
+        if !current.isAvailable && wakeTimer?.awaitingRetry == true { wakeTimer = nil }
         storageStatus = current
     }
 
@@ -259,112 +292,6 @@ private struct AppPrivacyShield: UIViewRepresentable {
         }
 
         deinit { NotificationCenter.default.removeObserver(self) }
-    }
-}
-
-// MARK: - Welcome View (after signup)
-
-struct WelcomeView: View {
-    @SecureStorage("babyName") private var babyName: String = "Baby"
-    let onContinue: () -> Void
-
-    private var babyAge: String {
-        guard let birthDate = SecureDataStore.shared.object(forKey: "babyBirthDate") as? Date else {
-            return "—"
-        }
-        return BabyAgeFormatter.string(from: birthDate, to: Date())
-    }
-
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(hex: "EEF0FF"), Color(hex: "F8F0FF")],
-                startPoint: .top, endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            VStack(spacing: 32) {
-                Spacer()
-
-                // Illustration
-                Text("🌙").font(.system(size: 80))
-
-                VStack(spacing: 8) {
-                    Text("Welcome, \(babyName)! 💜")
-                        .font(.title.weight(.bold))
-                    Text("We're ready to help you understand\nyour baby's sleep better.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-
-                // Summary card
-                VStack(spacing: 0) {
-                    summaryRow(icon: "face.smiling", iconColor: Color(hex: "6B63D8"),
-                               title: "Age", value: babyAge)
-                    Divider().padding(.leading, 52)
-                    summaryRow(icon: "sparkles", iconColor: Color(hex: "6B63D8"),
-                               title: "Smart Features", value: "3 features enabled",
-                               valueColor: .green)
-                    Divider().padding(.leading, 52)
-                    summaryRow(icon: "star.fill", iconColor: Color(hex: "6B63D8"),
-                               title: "First Steps", value: "Track today's naps and sleep")
-                }
-                .background(
-                    RoundedRectangle(cornerRadius: 18)
-                        .fill(Color(.systemBackground))
-                )
-                .padding(.horizontal, 24)
-
-                Spacer()
-
-                Button(action: onContinue) {
-                    HStack(spacing: 8) {
-                        Text("Start Tracking Sleep")
-                            .font(.headline)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(Color(hex: "6B63D8"))
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 40)
-            }
-        }
-    }
-
-    private func summaryRow(icon: String, iconColor: Color,
-                            title: String, value: String,
-                            valueColor: Color = .secondary) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(iconColor.opacity(0.10))
-                    .frame(width: 36, height: 36)
-                Image(systemName: icon)
-                    .font(.system(size: 15))
-                    .foregroundStyle(iconColor)
-            }
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-            Spacer()
-            Text(value)
-                .font(.caption)
-                .foregroundStyle(valueColor)
-            Image(systemName: "chevron.right")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
     }
 }
 

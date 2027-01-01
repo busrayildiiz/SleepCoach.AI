@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import BabySleepTracker
 
@@ -342,7 +343,9 @@ final class HomePlanPresentationTests: XCTestCase {
         XCTAssertEqual(estimated.bedtime.estimate, estimate)
         XCTAssertNil(estimated.bedtime.recordID)
         XCTAssertEqual(estimated.actions(for: estimated.defaultSelection), [.addNap, .recordNight])
-        XCTAssertEqual(HomePlanArcLayout(plan: estimated).domain, wake.wakeTime...estimate.time)
+        XCTAssertNil(HomePlanArcLayout(plan: estimated).domain)
+        XCTAssertTrue(HomePlanArcLayout(plan: estimated).usesEventOrder)
+        XCTAssertEqual(estimated.recordingAction(forEndpoint: estimated.bedtime), .recordNight)
         _ = try assertNap(in: estimated)
 
         let readded = try submitNight(from: at(8, 19), through: at(8, 20))
@@ -577,7 +580,8 @@ final class HomePlanPresentationTests: XCTestCase {
                                                     forecast: .init(bedtime: currentEstimate))
         XCTAssertEqual(estimatedEvening.bedtime.state, .expected)
         XCTAssertEqual(estimatedEvening.bedtime.estimate, currentEstimate)
-        XCTAssertEqual(HomePlanArcLayout(plan: estimatedEvening).domain, observedWake.wakeTime...currentEstimate.time)
+        XCTAssertNil(HomePlanArcLayout(plan: estimatedEvening).domain)
+        XCTAssertTrue(HomePlanArcLayout(plan: estimatedEvening).usesEventOrder)
 
         let empty = HomePlanPresentation(evidence: .init(records: [], wakeRecords: []),
                                          evaluation: .init(now: at(9, 0, 18), calendar: calendar, routine: routine), selectedDay: nil)
@@ -769,5 +773,49 @@ extension HomePlanPresentationTests {
         XCTAssertNil(week.summary.badge)
         XCTAssertEqual(DefaultInsightAgent().scopedGuidance(for: week),
                        .guidance(interpretation: comparison.interpretation, nextStep: comparison.nextStep))
+    }
+}
+
+extension HomePlanPresentationTests {
+    func testNightAppearanceFollowsTheLiveNightAcrossDaysAndAwakeBreaks() {
+        let night = SleepRecord(date: at(9, 20), duration: 0, kind: .nightSleep, isOngoing: true)
+        let waking = SleepRecord(date: at(10, 2), duration: 12, kind: .break, parentNapID: night.id)
+        XCTAssertEqual(plan(at: night.date, records: [night], wakes: [wake(on: 9)]).usesNightAppearance, true)
+        XCTAssertEqual(plan(at: at(10, 3), records: [night, waking], wakes: [wake(on: 9)],
+                            day: at(8, 0)).usesNightAppearance, true)
+
+        let morning = SleepEvaluation(now: at(10, 7, 30), calendar: calendar,
+                                      routine: .init(wakeHour: 7, bedHour: 19))
+        func pending(_ records: [SleepRecord]) -> HomePlanPresentation {
+            HomePlanPresentation(evidence: .init(records: records, wakeRecords: []),
+                                 evaluation: morning, selectedDay: nil)
+        }
+        let awaitingWake = pending([night, waking])
+        XCTAssertEqual(awaitingWake.assessment.reminderNight?.id, night.id)
+        XCTAssertEqual(awaitingWake.usesNightAppearance, true)
+        XCTAssertEqual(pending([]).usesNightAppearance, false)
+        let ended = SleepRecord(id: night.id, date: night.date, duration: 0, kind: .nightSleep, endDate: at(10, 7))
+        XCTAssertEqual(plan(at: morning.now, records: [ended, waking], wakes: [wake(on: 10)],
+                            day: at(9, 0)).usesNightAppearance, false)
+    }
+
+    func testNapAndFutureBedtimeDoNotTriggerNightAppearance() {
+        let nap = SleepRecord(date: at(9, 12), duration: 0, kind: .dayNap, isOngoing: true)
+        let future = SleepRecord(date: at(9, 20), duration: 0, kind: .nightSleep, isOngoing: true)
+        let forecast = HomePlanForecast(bedtime: .init(time: future.date, source: .routine))
+        XCTAssertEqual(plan(at: at(9, 13), records: [nap, future], wakes: [wake(on: 9)],
+                            forecast: forecast).usesNightAppearance, false)
+        let protectedPlan = HomePlanPresentation(evidence: .init(sleeps: [], wakes: [], storageIsReadable: false),
+                                                 evaluation: .init(now: at(9, 20), calendar: calendar), selectedDay: nil)
+        XCTAssertNil(protectedPlan.usesNightAppearance)
+    }
+
+    func testNightAppearanceTemporarilyOverridesAllThreePreferences() {
+        for preference in ["system", "dark", "light"] {
+            XCTAssertEqual(AppAppearance.colorScheme(for: preference, duringNightSleep: true), .dark)
+        }
+        XCTAssertNil(AppAppearance.colorScheme(for: "system", duringNightSleep: false))
+        XCTAssertEqual(AppAppearance.colorScheme(for: "dark", duringNightSleep: false), .dark)
+        XCTAssertEqual(AppAppearance.colorScheme(for: "light", duringNightSleep: false), .light)
     }
 }

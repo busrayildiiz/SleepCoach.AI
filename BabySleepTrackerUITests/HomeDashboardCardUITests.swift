@@ -163,14 +163,29 @@ final class HomeDashboardCardUITests: XCTestCase {
         XCTAssertTrue(open.hittableOrWait())
         XCTAssertFalse(app.staticTexts["home.update.status"].exists)
     }
+    func testRevealWaitsInPlaceWhenAddBreakIsVisibleBeforeHitTestingIsReady() {
+        // Frames from the iPhone SE Home screen, with the fixed tab bar excluded.
+        let viewport = CGRect(x: 2, y: 48, width: 371, height: 543)
+        let button = CGRect(x: 191.5, y: 119, width: 154.5, height: 46)
+        let clipped = button.offsetBy(dx: 0, dy: 430)
+        XCTAssertEqual(TestScrollViewport.revealAction(for: button, in: viewport, isHittable: false), .waitForHit)
+        XCTAssertEqual(TestScrollViewport.revealAction(for: button, in: viewport, isHittable: true), .ready)
+        XCTAssertEqual(TestScrollViewport.revealAction(for: clipped, in: viewport, isHittable: true), .scroll)
+        XCTAssertEqual(TestScrollViewport.revealAction(for: clipped, in: viewport, minimumTapSize: 44,
+                                                       isHittable: true), .scroll)
+        XCTAssertEqual(TestScrollViewport.revealAction(for: clipped.offsetBy(dx: 0, dy: -2), in: viewport,
+                                                       minimumTapSize: 44, isHittable: true), .ready)
+    }
+
     func testConfirmedNapPreservesAddBreakNavigation() {
         let app = launch("confirmed-nap")
         let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
         XCTAssertTrue(summary.existsOrWait(timeout: 5))
         XCTAssertTrue(summary.label.contains("Sleeping now"))
         screenshot("confirmed-ongoing", app: app)
-        let addBreak = app.buttons["home.plan.addBreak"]
-        guard let viewport = TestScrollViewport.home(app).reveal(addBreak) else { return }
+        let home = TestScrollViewport.home(app)
+        let addBreak = home.scroll.buttons["home.plan.addBreak"]
+        guard let viewport = home.reveal(addBreak) else { return }
         let frame = addBreak.frame
         XCTAssertTrue(viewport.contains(frame))
         XCTAssertGreaterThanOrEqual(min(frame.width, frame.height) + TestScrollViewport.coordinateTolerance, 44)

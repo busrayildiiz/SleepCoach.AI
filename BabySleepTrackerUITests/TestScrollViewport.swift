@@ -120,6 +120,24 @@ struct TestScrollViewport {
                       file: file, line: line)?.viewport
     }
 
+    enum RevealAction: Equatable { case scroll, waitForHit, ready }
+
+    static func revealAction(for frame: CGRect, in viewport: CGRect, minimumTapSize: CGFloat? = nil,
+                             isHittable: @autoclosure () -> Bool) -> RevealAction {
+        guard !frame.isEmpty, !viewport.isEmpty else { return .scroll }
+        let fits = frame.width <= viewport.width && frame.height <= viewport.height
+        let inPlace = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
+        if let minimumTapSize {
+            let visible = viewport.intersection(frame)
+            if visible.width + coordinateTolerance >= minimumTapSize,
+               visible.height + coordinateTolerance >= minimumTapSize, isHittable() { return .ready }
+        } else if inPlace && isHittable() {
+            return .ready
+        }
+        // Scrolling cannot improve the hit test for a control already in position.
+        return inPlace ? .waitForHit : .scroll
+    }
+
     private func visibleTarget(_ target: XCUIElement, minimumTapSize: CGFloat?, waitForStableHit: Bool = false,
                                file: StaticString, line: UInt) -> (viewport: CGRect, frame: CGRect)? {
         guard scroll.existsOrWait(timeout: 5) else {
@@ -130,8 +148,7 @@ struct TestScrollViewport {
         var viewport = CGRect.null
         var previousY: CGFloat?
         var stalledMoves = 0
-        var retriedDetails = false
-        var waitedForTransition = false
+        var hitDeadline: ContinuousClock.Instant?
         let maximumMoves = 18
 
         var move = 0
@@ -151,10 +168,10 @@ struct TestScrollViewport {
                 .insetBy(dx: 2, dy: 4)
             let frame = target.exists ? target.frame : .null
             // There is no reliable scroll direction until both frames are known.
-            if waitForStableHit && (viewport.isEmpty || frame.isEmpty) {
-                let deadline = layoutDeadline ?? ContinuousClock.now.advanced(by: .seconds(5))
+            if (waitForStableHit || hitDeadline != nil) && (viewport.isEmpty || frame.isEmpty) {
+                let deadline = hitDeadline ?? layoutDeadline ?? ContinuousClock.now.advanced(by: .seconds(5))
                 layoutDeadline = deadline
-                guard ContinuousClock.now < deadline else { return nil }
+                guard ContinuousClock.now < deadline else { break }
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
                 continue
             }
@@ -168,37 +185,28 @@ struct TestScrollViewport {
                 guard !settled.isEmpty, viewport.contains(settled) else { return nil }
                 return (viewport, settled)
             }
+            switch Self.revealAction(for: frame, in: viewport, minimumTapSize: minimumTapSize,
+                                     isHittable: target.isHittable) {
+            case .ready:
+                return (viewport, frame)
+            case .waitForHit:
+                // Re-read both frames on each pass. Only resume scrolling if layout moves the target.
+                let deadline = hitDeadline ?? ContinuousClock.now.advanced(by: .seconds(15))
+                hitDeadline = deadline
+                guard ContinuousClock.now < deadline else {
+                    XCTFail("Visible target \(target) at \(frame) remained unreachable inside \(viewport).\n\(app.debugDescription)",
+                            file: file, line: line)
+                    return nil
+                }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                continue
+            case .scroll:
+                hitDeadline = nil
+            }
             if !frame.isEmpty {
-                let visible: Bool
-                if let minimumTapSize {
-                    let intersection = viewport.intersection(frame)
-                    visible = intersection.width + Self.coordinateTolerance >= minimumTapSize
-                        && intersection.height + Self.coordinateTolerance >= minimumTapSize
-                } else {
-                    visible = fits ? viewport.contains(frame) : viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
-                }
-                if visible && target.isHittable { return (viewport, frame) }
-                // A sheet or tab transition can temporarily block an already visible control.
-                // Allow it to finish before attempting a drag, then read the geometry again.
-                if visible && !waitedForTransition {
-                    waitedForTransition = true
-                    _ = target.hittableOrWait(timeout: 2)
-                    continue
-                }
-
                 if let previousY, abs(previousY - frame.midY) < 2 { stalledMoves += 1 }
                 else { stalledMoves = 0 }
                 previousY = frame.midY
-            }
-            // At the Home scroll limit another upward drag cannot reposition Details.
-            // Back away once, then approach it again using fresh geometry and hit testing.
-            let backOff = stalledMoves >= 2 && !retriedDetails && move < maximumMoves
-                && settleDeadline == nil && viewport.contains(frame) && !frame.isEmpty
-                && target.identifier == "home.overview.details"
-            if backOff {
-                retriedDetails = true
-                previousY = nil
-                stalledMoves = 0
             }
             // After a drag, accessibility can report the same frame before hit testing
             // catches up. Recheck the viewport and target without sending another drag.
@@ -211,9 +219,7 @@ struct TestScrollViewport {
             }
 
             let distance: CGFloat
-            if backOff {
-                distance = -min(120, viewport.height * 0.25)
-            } else if frame.isEmpty {
+            if frame.isEmpty {
                 distance = viewport.height
             } else if fits && frame.maxY > viewport.maxY {
                 // Bring the clipped edge into view without flinging tall AX
@@ -246,29 +252,42 @@ struct TestScrollViewport {
         button.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: visible.midX - frame.minX, dy: visible.midY - frame.minY)).tap()
     }
-}
 
-@MainActor
-func enableOngoingNight(in app: XCUIApplication, title: String,
-                        file: StaticString = #filePath, line: UInt = #line) {
-    let row = app.switches["recording.ongoing"]
-    let save = app.buttons["recording.save"]
-    let form = TestScrollViewport.recording(app, title: title)
-    guard save.existsOrWait(timeout: 5), !save.frame.isEmpty,
-          let viewport = form.reveal(row, file: file, line: line) else {
-        XCTFail("Cannot locate Still Sleeping above Save.", file: file, line: line)
-        return
+    /// After a sheet closes or a scroll settles, wait in place once the whole button is visible.
+    func tapToOpen(_ identifier: String, expecting title: String,
+                   file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let buttons = scroll.buttons.matching(identifier: identifier)
+        let button = buttons.firstMatch
+        func fail(_ reason: String) -> Bool {
+            XCTContext.runActivity(named: "Opening \(title) from \(identifier)") { activity in
+                activity.add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
+            }
+            XCTFail("\(reason) App: \(app.state), matches: \(buttons.count).\n\(app.debugDescription)",
+                    file: file, line: line)
+            return false
+        }
+
+        guard app.wait(for: .runningForeground, timeout: 5),
+              button.existsOrWait(timeout: 5), buttons.count == 1 else {
+            return fail("Expected one \(identifier) button in the foreground scroll view.")
+        }
+        let window = app.windows.firstMatch
+        let screen = window.frame
+        guard let (_, frame) = visibleTarget(button, minimumTapSize: nil, waitForStableHit: true,
+                                             file: file, line: line),
+              frame.width + Self.coordinateTolerance >= 44,
+              frame.height + Self.coordinateTolerance >= 44 else {
+            return fail("Could not confirm a stable, hittable 44-point target for \(identifier).")
+        }
+        // Anchor the gesture to the window so XCTest doesn't re-query the button during synthesis.
+        window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - screen.minX, dy: frame.midY - screen.minY))
+            .press(forDuration: 0.2)
+        guard app.navigationBars[title].existsOrWait(timeout: 10) else {
+            return fail("\(title) did not appear after one press on \(identifier) at \(frame).")
+        }
+        return true
     }
-    let control = row.switches.firstMatch
-    guard control.waitForStableHitTarget(in: row, clippedTo: viewport), viewport.contains(control.frame),
-          row.isHittable, row.isEnabled, control.isEnabled, row.value as? String == "0" else {
-        XCTFail("Expected a reachable, off Still Sleeping switch.\n\(app.debugDescription)", file: file, line: line)
-        return
-    }
-    control.tap()
-    let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: row)
-    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed,
-                   "Still Sleeping did not turn on.", file: file, line: line)
 }
 
 /// SwiftUI exposes both a labelled row and a smaller native switch.

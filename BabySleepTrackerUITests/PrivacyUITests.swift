@@ -23,12 +23,16 @@ final class PrivacyUITests: XCTestCase {
         XCTAssertTrue(addSleep.isHittable || addSleep.wait(for: \.isHittable, toEqual: true, timeout: 10),
                       "Add Sleep appeared but did not become hittable after launch. App state: \(app.state)")
         XCTAssertFalse(app.otherElements["protectedDataUnavailable"].exists)
+        XCTAssertFalse(app.buttons["introduction.next"].exists)
     }
 
-    private func launchFixture() -> XCUIApplication {
+    private func launchFixture(contentSize: UIContentSizeCategory? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = makeTestApplication()
         app.launchEnvironment["RECORDING_UI_TESTS"] = "1"
+        if let contentSize {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize.rawValue]
+        }
         app.launch()
         XCTAssertTrue(app.buttons["recording.addSleep"].hittableOrWait(timeout: 10), app.debugDescription)
         return app
@@ -374,11 +378,78 @@ final class PrivacyUITests: XCTestCase {
             .existsOrWait(timeout: 5))
     }
 
+    func testOnlyANewProfileGetsTheSkippableDayIntroduction() throws {
+        // Larger text uses manual pacing. Skip stays available even on slow simulators.
+        let app = launchFixture(contentSize: .extraLarge)
+        openDeletion(in: app)
+        app.buttons["privacy.delete.confirm"].tap()
+
+        func captureSetup(_ step: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "ONBOARDING-" + step
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.hittableOrWait(timeout: 10), "Cannot tap \(id)", file: file, line: line)
+            button.tap()
+        }
+
+        func enter(_ name: String, field: String) {
+            let input = app.textFields[field]
+            XCTAssertTrue(input.hittableOrWait(timeout: 10), "Cannot reach \(field)")
+            input.tap()
+            input.typeText(name + "\n")
+            tap("Continue")
+        }
+        tap("profile.create")
+        enter("Alex", field: "Your Name")
+        enter("Sam", field: "Baby Name")
+        XCTAssertTrue(app.staticTexts["A typical day"].existsOrWait(timeout: 5))
+        XCTAssertTrue(app.datePickers["profile.usualWake"].existsOrWait(timeout: 5))
+        XCTAssertTrue(app.datePickers["profile.usualBedtime"].existsOrWait(timeout: 5))
+        XCTAssertFalse(app.buttons["Create Profile"].exists)
+        captureSetup("usual-times")
+
+        tap("Back")
+        let baby = app.textFields["Baby Name"]
+        XCTAssertTrue(baby.hittableOrWait())
+        XCTAssertEqual(baby.value as? String, "Sam")
+        tap("Continue")
+        XCTAssertTrue(app.staticTexts["A typical day"].existsOrWait(timeout: 5))
+        tap("Continue")
+        tap("Create Profile")
+
+        let skip = app.buttons["introduction.skip"]
+        XCTAssertTrue(skip.hittableOrWait(timeout: 10))
+        XCTAssertFalse(app.buttons["recording.addSleep"].exists)
+        captureSetup("one-day")
+        skip.tap()
+        XCTAssertTrue(skip.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["home.tour.open"].hittableOrWait(timeout: 10))
+        captureSetup("first-home-tour")
+        tap("home.tour.skip")
+        XCTAssertTrue(app.buttons["recording.addSleep"].hittableOrWait(timeout: 10))
+        try app.terminateAndWait()
+        app.launchEnvironment.removeValue(forKey: "RECORDING_UI_TESTS")
+        app.launch()
+        XCTAssertTrue(app.buttons["recording.addSleep"].hittableOrWait(timeout: 10))
+        let greeting = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "home.greeting", "Alex"
+        )).firstMatch
+        XCTAssertTrue(greeting.existsOrWait(timeout: 5), "Home did not restore the saved parent name.")
+        XCTAssertFalse(app.buttons["introduction.next"].exists)
+        XCTAssertFalse(app.buttons["home.tour.skip"].exists)
+        XCTAssertFalse(app.buttons["home.tour.open"].exists)
+    }
+
     func testDeletionReturnsToLocalSetupAndRemainsDeletedAfterRelaunch() throws {
         let app = launchFixture()
         openDeletion(in: app)
         app.buttons["privacy.delete.confirm"].tap()
-        XCTAssertTrue(app.buttons["profile.create"].existsOrWait(timeout: 5))
+        XCTAssertTrue(app.buttons["profile.create"].hittableOrWait(timeout: 10))
         XCTAssertFalse(app.buttons["recording.addSleep"].exists)
 
         try app.terminateAndWait()
@@ -386,7 +457,7 @@ final class PrivacyUITests: XCTestCase {
         // Legacy routing flags alone must never reopen a deleted/absent profile.
         app.launchArguments += ["-authComplete", "YES", "-onboardingComplete", "YES"]
         app.launch()
-        XCTAssertTrue(app.buttons["profile.create"].existsOrWait(timeout: 5))
+        XCTAssertTrue(app.buttons["profile.create"].hittableOrWait(timeout: 10))
         XCTAssertFalse(app.buttons["recording.addSleep"].exists)
         XCTAssertFalse(app.buttons["Continue with Apple"].exists)
         XCTAssertFalse(app.buttons["Continue with Google"].exists)

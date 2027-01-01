@@ -57,6 +57,65 @@ extension XCTestCase {
         return .null
     }
 
+    func setOngoing(_ enabled: Bool, in app: XCUIApplication, title: String? = nil,
+                    file: StaticString = #filePath, line: UInt = #line) {
+        let toggle = app.switches["recording.ongoing"]
+        let control = toggle.switches.firstMatch
+        let save = app.buttons["recording.save"]
+        let end = app.buttons["recording.end.edit"]
+        let notice = app.descendants(matching: .any)["recording.ongoingNotice"].firstMatch
+        let form = TestScrollViewport(app: app, scroll: app.scrollViews["recording.scroll"],
+                                      navigation: title.map { app.navigationBars[$0] }, footer: save)
+        func fail(_ message: String) {
+            let value = control.exists ? String(describing: control.value) : "missing"
+            let saveTitle = save.exists ? save.label : "missing"
+            recordingDiagnostics("ongoing-value-failure", element: toggle, app: app)
+            XCTFail("\(message) Native switch: \(value), end field: \(end.exists), ongoing notice: \(notice.exists), save: \(saveTitle)",
+                    file: file, line: line)
+        }
+        guard save.existsOrWait(timeout: 5), !save.frame.isEmpty else {
+            fail("Could not measure the fixed recording Save area.")
+            return
+        }
+        guard let viewport = form.reveal(toggle, file: file, line: line) else { return }
+        let wasOngoing = !enabled
+        guard toggle.value as? String == (wasOngoing ? "1" : "0"),
+              end.exists == !wasOngoing, notice.exists == wasOngoing else {
+            fail("The test must exercise a real Still Sleeping transition.")
+            return
+        }
+
+        let window = app.windows.firstMatch
+        let screen = window.frame
+        guard control.waitForStableHitTarget(in: toggle, clippedTo: viewport),
+              toggle.isHittable, toggle.isEnabled, viewport.contains(toggle.frame),
+              let target = try? control.snapshot(), target.isEnabled,
+              !target.frame.isEmpty, viewport.contains(target.frame) else {
+            fail("Still Sleeping is not fully accessible above Save.")
+            return
+        }
+        // A coordinate anchored to the nested SwiftUI switch resolves it repeatedly
+        // during event synthesis. Use its measured center for one press in the scroll view.
+        let center = CGPoint(x: target.frame.midX, y: target.frame.midY)
+        let point = window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: center.x - screen.minX, dy: center.y - screen.minY))
+        point.press(forDuration: 0.2)
+
+        let expected = enabled ? "1" : "0"
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: toggle)
+        let endUpdated = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == %@", NSNumber(value: !enabled)), object: end
+        )
+        let noticeUpdated = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == %@", NSNumber(value: enabled)), object: notice
+        )
+        guard XCTWaiter.wait(for: [changed, endUpdated, noticeUpdated], timeout: 10) == .completed,
+              toggle.value as? String == expected, end.exists == !enabled, notice.exists == enabled else {
+            fail("Still Sleeping did not settle to \(expected) after one press at \(center).")
+            return
+        }
+    }
+
     fileprivate func recordingDiagnostics(_ reason: String, element: XCUIElement, app: XCUIApplication) {
         let save = app.buttons["recording.save"]
         capture("recording-\(reason)", app: app)
@@ -477,50 +536,6 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Add Nap"].exists)
     }
 
-    private func setOngoing(_ enabled: Bool, in app: XCUIApplication) {
-        let toggle = app.switches["recording.ongoing"]
-        let save = app.buttons["recording.save"]
-        let end = app.buttons["recording.end.edit"]
-        let form = TestScrollViewport(app: app, scroll: app.scrollViews["recording.scroll"], footer: save)
-        guard save.existsOrWait(timeout: 5), !save.frame.isEmpty else {
-            recordingDiagnostics("missing-save-viewport", element: toggle, app: app)
-            XCTFail("Could not measure the fixed recording Save area.")
-            return
-        }
-        guard let viewport = form.reveal(toggle) else { return }
-
-        // Resolve the native switch after scrolling. Changing the end field can move the row.
-        let control = toggle.switches.firstMatch
-        func fail(_ message: String) {
-            let value = control.exists ? String(describing: control.value) : "missing"
-            let title = save.exists ? save.label : "missing"
-            recordingDiagnostics("ongoing-value-failure", element: toggle, app: app)
-            XCTFail("\(message) Switch: \(value), end field: \(end.exists), save: \(title)")
-        }
-        guard control.waitForStableHitTarget(in: toggle, clippedTo: viewport),
-              viewport.contains(toggle.frame), viewport.contains(control.frame),
-              toggle.isHittable, toggle.isEnabled, control.isEnabled else {
-            fail("Still Sleeping is not fully accessible above Save.")
-            return
-        }
-        guard toggle.value as? String == (enabled ? "0" : "1") else {
-            fail("The test must exercise a real Still Sleeping transition.")
-            return
-        }
-        control.tap()
-        let changed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", enabled ? "1" : "0"), object: toggle
-        )
-        let endUpdated = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == %@", NSNumber(value: !enabled)), object: end
-        )
-        guard XCTWaiter.wait(for: [changed, endUpdated], timeout: 10) == .completed,
-              toggle.value as? String == (enabled ? "1" : "0"), end.exists == !enabled else {
-            fail("Still Sleeping and the end-time editor did not reflect the requested state.")
-            return
-        }
-    }
-
     func testEndEditorCanReturnToAnOngoingNapWithoutSavingAnEnd() throws {
         let app = launch()
         app.buttons["recording.addSleep"].tap()
@@ -544,11 +559,22 @@ final class RecordingNavigationTests: XCTestCase {
         XCTAssertEqual(end.value as? String, previousEnd)
     }
 
+    private func openAddNap(in app: XCUIApplication) {
+        let window = app.windows.firstMatch
+        let add = app.buttons["recording.addSleep"]
+        guard window.existsOrWait(timeout: 10), add.existsOrWait(timeout: 10),
+              add.waitForStableHitTarget(in: window, clippedTo: window.frame), add.isEnabled else {
+            XCTFail("Add Sleep did not become reachable.\n\(app.debugDescription)")
+            return
+        }
+        add.tap()
+        XCTAssertTrue(app.navigationBars["Add Nap"].existsOrWait(timeout: 15))
+        XCTAssertTrue(app.buttons["recording.start.edit"].existsOrWait(timeout: 5))
+    }
+
     func testAddNapStillSleepingSavesAnActiveNapAndOffersFinish() throws {
         let app = launch()
-        app.buttons["recording.addSleep"].tap()
-        let editor = app.navigationBars["Add Nap"]
-        XCTAssertTrue(editor.existsOrWait(timeout: 5))
+        openAddNap(in: app)
         let start = app.buttons["recording.start.edit"]
         let original = try XCTUnwrap(start.value as? String)
         let caption = app.staticTexts["recording.duration.caption"]
@@ -564,9 +590,9 @@ final class RecordingNavigationTests: XCTestCase {
         let save = app.buttons["recording.save"]
         XCTAssertTrue(save.isEnabled)
         save.tap()
-        waitForDismissal(of: editor)
         let finish = app.buttons["home.plan.finishNap"]
-        XCTAssertTrue(finish.existsOrWait(timeout: 5))
+        XCTAssertTrue(finish.existsOrWait(timeout: 15))
+        waitForDismissal(of: app.navigationBars["Add Nap"])
         TestScrollViewport.home(app).tap(finish)
         XCTAssertTrue(app.navigationBars["Finish Nap"].existsOrWait(timeout: 5))
         XCTAssertTrue(app.staticTexts["home.nap.start"].exists)
@@ -576,8 +602,10 @@ final class RecordingNavigationTests: XCTestCase {
         // The default nap ends seconds after the minute-aligned start of the
         // new night. Use the completed historical fixture for a clean live interval.
         let app = launch(accessibilitySize: true, referenceCapture: true)
-        app.buttons["recording.addSleep"].tap()
-        app.buttons["recording.kind.night"].tap()
+        openAddNap(in: app)
+        let nightKind = app.buttons["recording.kind.night"]
+        XCTAssertTrue(nightKind.hittableOrWait())
+        nightKind.tap()
         XCTAssertTrue(app.navigationBars["Add Night Sleep"].existsOrWait(timeout: 5))
         setOngoing(true, in: app)
         XCTAssertFalse(app.buttons["recording.end.edit"].exists)
@@ -590,13 +618,39 @@ final class RecordingNavigationTests: XCTestCase {
         reveal(save, in: app)
         XCTAssertTrue(save.isEnabled)
         save.tap()
+        // Wait for Home to reflect the save before checking the outgoing sheet.
+        XCTAssertTrue(app.buttons["home.plan.endSleep"].existsOrWait(timeout: 15))
         waitForDismissal(of: app.navigationBars["Add Night Sleep"])
         let summary = app.descendants(matching: .any).matching(identifier: "home.plan.status").firstMatch
         XCTAssertTrue(summary.existsOrWait(timeout: 5))
         XCTAssertTrue(summary.label.contains("Sleeping now · Night sleep"), summary.label)
-        XCTAssertTrue(app.buttons["home.plan.endSleep"].exists)
-        // Night actions open Day Detail, where the parent record owns Add Awake Break.
+        // The overnight summary links to the owning sleep day and its break editor.
         TestScrollViewport.home(app).tap(app.buttons["home.plan.details"])
+        let night = app.scrollViews["home.plan.night.scroll"]
+        let closeNight = app.buttons["home.plan.night.done"]
+        let window = app.windows.firstMatch
+        XCTAssertTrue(night.existsOrWait(timeout: 5))
+        XCTAssertTrue(closeNight.waitForStableHitTarget(in: window, clippedTo: window.frame))
+        let dayDetails = night.buttons["home.plan.night.dayDetails"]
+        XCTAssertTrue(dayDetails.existsOrWait(timeout: 5))
+        // This is the last row. Swipe only inside the sheet when it is clipped.
+        // A slow press-drag across Add earlier wake can open the break editor.
+        let viewport = night.frame.intersection(window.frame)
+        for _ in 0..<3 {
+            guard night.exists, dayDetails.exists, dayDetails.frame.maxY > viewport.maxY else { break }
+            night.swipeUp(velocity: .fast)
+        }
+        XCTAssertTrue(dayDetails.waitForStableHitTarget(in: night, clippedTo: viewport))
+        let frame = dayDetails.frame
+        let visible = viewport.intersection(frame)
+        guard dayDetails.isEnabled, frame.maxY <= closeNight.frame.minY,
+              visible.height + TestScrollViewport.coordinateTolerance >= 44,
+              visible.width + TestScrollViewport.coordinateTolerance >= 44 else {
+            XCTFail("View day details did not become reachable.\n\(app.debugDescription)")
+            return
+        }
+        dayDetails.tap()
+        waitForDismissal(of: night)
         let detail = app.navigationBars["Day detail"]
         XCTAssertTrue(detail.existsOrWait(timeout: 5))
         let addBreak = app.buttons.matching(NSPredicate(

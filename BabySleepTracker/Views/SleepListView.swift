@@ -32,7 +32,10 @@ struct SleepListView: View {
     @Environment(\.isTabActive) private var isTabActive
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    @Environment(\.homeTourStep) private var homeTourStep
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @SecureStorage("parentName") private var parentName: String = ""
+    @SecureStorage("babyName") private var babyName: String = ""
 
     struct SelectedDay: Identifiable {
         let id = UUID()
@@ -104,6 +107,15 @@ struct SleepListView: View {
     @Binding private var update: HomePlanUpdate?
     private let refreshRequest: UUID?
     @State private var pending: PendingUpdate?
+    @State private var sleepUndo: HomeSleepUndo?
+    @State private var savedNap: String?
+    @Binding private var wakeTimer: HomeWakeTimer?
+    private struct ClockKey: Equatable {
+        let active: Bool
+        let wakeStart: Date?
+    }
+    @State private var editingWakeStart = false
+    @State private var nightMessage: String?
     @Binding var sleepConfirmation: StillSleepingConfirmation?
 
     private let sleepPersistence = SleepRecordPersistence()
@@ -119,86 +131,143 @@ struct SleepListView: View {
         let revision: String
     }
 
-    init(sleepConfirmation: Binding<StillSleepingConfirmation?>, update: Binding<HomePlanUpdate?>, refreshRequest: UUID?) {
+    init(sleepConfirmation: Binding<StillSleepingConfirmation?>, update: Binding<HomePlanUpdate?>,
+         refreshRequest: UUID?, wakeTimer: Binding<HomeWakeTimer?>) {
         _sleepConfirmation = sleepConfirmation
         _update = update
         self.refreshRequest = refreshRequest
+        _wakeTimer = wakeTimer
     }
 
-    var body: some View {
+    private var dashboard: some View {
         GeometryReader { geometry in
             let compact = geometry.size.width <= 370
             let now = referenceNow(max(clock, Date()))
             let forecast = forecastsPending ? HomePlanForecast() : currentForecast(at: now)
             let plan = makePlan(evidence, at: now, calendar: calendar, day: selectedDay, forecast: forecast)
             let selected = plan.selection(selectionDay == plan.day ? selection : nil)
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: compact ? 11 : 12) {
-                    #if DEBUG && targetEnvironment(simulator)
-                    if TodayPlanUITestFixture.showsTestBanner || HeroUITestFixture.enabled || HomeCardTestFixture.enabled {
-                        Text("TEST FIXTURE — NOT A PREDICTION").font(.caption2).foregroundStyle(HomeColor.muted)
+            let undo = validUndo(for: plan)
+            let night = HomeNightSession(plan: plan, records: evidence.sleeps.map(\.record),
+                                         timer: wakeTimer, undo: undo, babyName: babyName)
+            ScrollViewReader { scroll in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: compact ? 11 : 12) {
+                        #if DEBUG && targetEnvironment(simulator)
+                        if TodayPlanUITestFixture.showsTestBanner || HeroUITestFixture.enabled || HomeCardTestFixture.enabled {
+                            Text("TEST FIXTURE — NOT A PREDICTION").font(.caption2).foregroundStyle(HomeColor.muted)
+                        }
+                        #endif
+                        greeting.padding(.horizontal, 6).padding(.bottom, 2)
+                        if night == nil, !plan.isHistorical, plan.readable, let timer = wakeTimer,
+                           let parent = evidence.sleeps.first(where: { timer.matches($0.record) })?.record {
+                            pendingWake(timer, record: parent, plan: plan)
+                        }
+                        TodayPlanCard(plan: plan, selection: selected, compact: compact,
+                                      explanation: forecastsPending ? nil : orchestrator.planExplanation,
+                                      onSelect: {
+                                          selection = $0
+                                          selectionDay = plan.day
+                                      },
+                                      onAction: { perform($0, in: plan) },
+                                      onDate: { datePicker = .init(day: plan.day, today: plan.today, now: now, calendar: calendar) },
+                                      onToday: { select(day: nil) },
+                                      onCoach: { openCoach(plan, selection: selected) },
+                                      night: night,
+                                      onNight: { action in
+                                          if let night { performNight(action, record: night.record, plan: plan) }
+                                      },
+                                      onUndoFinish: undoFinishAction(undo),
+                                      savedNap: plan.isHistorical ? nil : savedNap,
+                                      restoreCoachFocus: restoreCoachFocus)
+                        HomeSleepOverviewCard(plan: plan, compact: compact, pausedAt: night?.wakeStart,
+                                              pausedNightMinutes: night?.netMinutes) {
+                            openDetail(plan.day, calendar: plan.calendar)
+                        }
                     }
-                    #endif
-                    greeting.padding(.horizontal, 6).padding(.bottom, 2)
-                    TodayPlanCard(plan: plan, selection: selected, compact: compact,
-                                  explanation: forecastsPending ? nil : orchestrator.planExplanation,
-                                  onSelect: {
-                                      selection = $0
-                                      selectionDay = plan.day
-                                  },
-                                  onAction: { perform($0, in: plan) },
-                                  onDate: { datePicker = .init(day: plan.day, today: plan.today, now: now, calendar: calendar) },
-                                  onToday: { select(day: nil) },
-                                  onCoach: { openCoach(plan, selection: selected) },
-                                  restoreCoachFocus: restoreCoachFocus)
-                    HomeSleepOverviewCard(plan: plan, compact: compact) { openDetail(plan.day, calendar: plan.calendar) }
+                    .padding(.horizontal, compact ? 8 : 13)
+                    .padding(.top, compact ? 16 : 20)
+                    .padding(.bottom, 14)
+                    .accessibilityElement(children: .contain)
                 }
-                .padding(.horizontal, compact ? 8 : 13)
-                .padding(.top, compact ? 16 : 20)
-                .padding(.bottom, 14)
-                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("home.scroll")
+                .preference(key: NightSleepAppearanceKey.self, value: plan.usesNightAppearance)
+                .accessibilityHidden(!isTabActive)
+                .task(id: homeTourStep) { @MainActor in
+                    guard let step = homeTourStep, step != .tab else { return }
+                    await Task.yield()
+                    if !Task.isCancelled { scroll.scrollTo(step) }
+                }
             }
-            .accessibilityIdentifier("home.scroll")
-            .accessibilityHidden(!isTabActive)
         }
-        .background(HomeColor.stage.ignoresSafeArea())
-        .sheet(item: presentationSheet(recording: false), content: sheetContent)
-        .fullScreenCover(item: presentationSheet(recording: true), content: sheetContent)
-        .sheet(item: $datePicker) { destination in
-            HomeDatePicker(destination: destination, onSelect: select)
-                .environment(\.calendar, destination.calendar)
-                .environment(\.timeZone, destination.calendar.timeZone)
-        }
-        .homeCoachSheet(item: $coach, orchestrator: orchestrator, onDismiss: { restoreCoachFocus += 1 }) { key in
-            refreshCoach(key)
-        }
-        .alert("Record unavailable", isPresented: $unavailable) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("This record or its linked wake changed. Review the current records in Day Detail and try again.")
-        }
-        .onAppear(perform: loadOnAppear)
-        .onChange(of: refreshRequest) { _ in retryRefresh() }
-        .onReceive(observationChanges) { _ in refreshObservations() }
-        .onReceive(clockChanges) { change in
-            clock = Date()
-            if change.name == .babyProfileDidChange { awakeObservation = nil }
-            let localCalendar = DaytimeReviewWindow.capture(.autoupdatingCurrent)
-            if localCalendar != calendar {
-                calendar = localCalendar
-                select(day: nil)
+    }
+
+    var body: some View {
+        dashboard
+            .background(HomeColor.stage.ignoresSafeArea())
+            .task(id: savedNap) { @MainActor in
+                guard savedNap != nil else { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                savedNap = nil
             }
-            refreshObservations(force: true)
-        }
-        .task(id: isTabActive && scenePhase == .active) { @MainActor in
-            guard isTabActive && scenePhase == .active else { return }
-            clock = Date()
-            while !Task.isCancelled {
-                let remaining = 60 - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
-                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            .task(id: sleepUndo?.expires) { @MainActor in
+                guard let expires = sleepUndo?.expires else { return }
+                do { try await Task.sleep(for: .seconds(max(0, expires.timeIntervalSinceNow))) } catch { return }
+                if sleepUndo?.expires == expires { sleepUndo = nil }
+            }
+            .sheet(isPresented: $editingWakeStart) {
+                if let timer = wakeTimer {
+                    HomeNightWakeEditor(timer: timer, now: referenceNow(Date())) { start in
+                        guard var current = wakeTimer, current.parent == timer.parent,
+                              current.move(to: start, records: evidence.sleeps.map(\.record), now: referenceNow(Date()))
+                        else { return false }
+                        wakeTimer = current
+                        return true
+                    }
+                }
+            }
+            .alert("Check the awake break", isPresented: Binding(
+                get: { nightMessage != nil }, set: { if !$0 { nightMessage = nil } }
+            )) { Button("OK", role: .cancel) { } } message: {
+                Text(nightMessage ?? "")
+            }
+            .sheet(item: presentationSheet(recording: false), content: sheetContent)
+            .fullScreenCover(item: presentationSheet(recording: true), content: sheetContent)
+            .sheet(item: $datePicker) { destination in
+                HomeDatePicker(destination: destination, onSelect: select)
+                    .environment(\.calendar, destination.calendar)
+                    .environment(\.timeZone, destination.calendar.timeZone)
+            }
+            .homeCoachSheet(item: $coach, orchestrator: orchestrator, onDismiss: { restoreCoachFocus += 1 }) { key in
+                refreshCoach(key)
+            }
+            .alert("Record unavailable", isPresented: $unavailable) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("This record or its linked wake changed. Review the current records in Day Detail and try again.")
+            }
+            .onAppear(perform: loadOnAppear)
+            .onChange(of: refreshRequest) { _ in retryRefresh() }
+            .onReceive(observationChanges) { _ in refreshObservations() }
+            .onReceive(clockChanges) { change in
                 clock = Date()
+                if change.name == .babyProfileDidChange { awakeObservation = nil }
+                let localCalendar = DaytimeReviewWindow.capture(.autoupdatingCurrent)
+                if localCalendar != calendar {
+                    calendar = localCalendar
+                    select(day: nil)
+                }
+                refreshObservations(force: true)
             }
-        }
+            .task(id: ClockKey(active: isTabActive && scenePhase == .active, wakeStart: wakeTimer?.start)) { @MainActor in
+                guard isTabActive && scenePhase == .active else { return }
+                clock = Date()
+                while !Task.isCancelled {
+                    let elapsed = Date().timeIntervalSince(wakeTimer?.start ?? Date(timeIntervalSince1970: 0))
+                    let remaining = 60 - elapsed.truncatingRemainder(dividingBy: 60)
+                    do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+                    clock = Date()
+                }
+            }
     }
 
     private var greeting: some View {
@@ -209,6 +278,7 @@ struct SleepListView: View {
             Text(text)
                 .homeFont(16, weight: .medium, relativeTo: .headline)
                 .foregroundStyle(HomeColor.ink)
+                .padding(.trailing, homeTourStep != nil && homeTourStep != .tab ? 98 : 0)
                 .accessibilityIdentifier("home.greeting")
             Text("A little more in tune, every day.")
                 .homeFont(12, relativeTo: .footnote)
@@ -273,6 +343,7 @@ struct SleepListView: View {
         selectionDay = nil
         update = nil
         coach = nil
+        savedNap = nil
     }
 
     private func presentationSheet(recording fullScreen: Bool) -> Binding<ActiveSheet?> {
@@ -325,6 +396,10 @@ struct SleepListView: View {
             selection = nil
             clock = Date()
         case .confirmWake:
+            if let timer = wakeTimer, plan.assessment.reminderNight?.id == timer.parent.id {
+                nightMessage = "If this was the morning wake, tap Undo wake first. If your baby went back to sleep, tap Back asleep."
+                return
+            }
             let association = plan.assessment.reminderNight.map {
                 AssociatedHomeWake(night: $0, morning: plan.day, calendar: plan.calendar)
             }
@@ -343,10 +418,127 @@ struct SleepListView: View {
         case .finishNap(let id):
             withRecord(id, in: plan) { .finishNap(parent: $0) }
         case .endNight(let id, let review):
+            guard wakeTimer?.parent.id != id else {
+                nightMessage = "Resolve the waking on today’s plan before ending this night."
+                return
+            }
             withRecord(id, in: plan) {
                 if !$0.isOngoing { return .addSleep(editing: $0, defaultDate: $0.date) }
                 return .endSleep(parent: $0, review: review || plan.assessment.active?.elapsed == nil)
             }
+        }
+    }
+
+    private func validUndo(for plan: HomePlanPresentation) -> HomeSleepUndo? {
+        guard let undo = sleepUndo, !plan.isHistorical, wakeTimer == nil,
+              undo.isCurrent(in: evidence, at: Date()) else { return nil }
+        return undo
+    }
+
+    private func undoFinishAction(_ undo: HomeSleepUndo?) -> (() -> Void)? {
+        guard let undo, !undo.isBreak else { return nil }
+        return { applyUndo(undo) }
+    }
+
+    private func applyUndo(_ undo: HomeSleepUndo) {
+        guard sleepUndo?.recordID == undo.recordID, undo.apply(at: Date(), persistence: sleepPersistence) else {
+            sleepUndo = nil
+            unavailable = true
+            refreshObservations(force: true)
+            return
+        }
+        if let start = undo.breakStart, let night = sleepPersistence.load()?.first(where: { $0.id == undo.parentID }) {
+            wakeTimer = HomeWakeTimer(parent: night, start: start)
+        }
+        savedNap = nil
+        sleepUndo = nil
+        returnToCurrentSleep()
+    }
+
+    // The changed arc and inline Undo replace the blocking save panel for quick actions.
+    private func returnToCurrentSleep() {
+        selection = nil
+        selectionDay = nil
+        selectedDay = nil
+        update = nil
+        pending = nil
+        clock = Date()
+        refreshObservations(force: true)
+    }
+
+    /// The morning reminder may replace the live arc before this wake has been resolved.
+    private func pendingWake(_ timer: HomeWakeTimer, record: SleepRecord, plan: HomePlanPresentation) -> some View {
+        let time = HomeDateFormat(calendar: plan.calendar, locale: locale).dashboardTime(timer.start)
+        let controls = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 8) {
+            Button { performNight(.editWake, record: record, plan: plan) } label: {
+                Label("Awake since \(time)", systemImage: "pencil")
+                    .homeFont(15, weight: .semibold).foregroundStyle(HomeColor.heading).frame(minHeight: 44)
+            }
+            Text("If this was the morning wake, undo the timer and record the wake time below.")
+                .homeFont(13).foregroundStyle(HomeColor.muted)
+            controls {
+                Button("Undo wake") { performNight(.discard, record: record, plan: plan) }
+                    .buttonStyle(HomeActionStyle())
+                    .accessibilityIdentifier("home.plan.undoWake")
+                Button("Back asleep") { performNight(.backAsleep, record: record, plan: plan) }
+                    .buttonStyle(HomeActionStyle(primary: true))
+                    .disabled(plan.now.timeIntervalSince(timer.start) < 60)
+                    .accessibilityIdentifier("home.plan.backAsleep")
+            }
+        }
+        .padding(14)
+        .modifier(HomeCardSurface())
+    }
+
+    private func performNight(_ action: HomeNightAction, record: SleepRecord, plan: HomePlanPresentation) {
+        let now = referenceNow(Date())
+        guard let current = sleepPersistence.load()?.first(where: { $0.id == record.id }),
+              SleepRecordVersion(record).matches(current), current.isOngoing else {
+            unavailable = true
+            refreshObservations(force: true)
+            return
+        }
+        switch action {
+        case .begin:
+            guard wakeTimer == nil, current.date <= now else { return }
+            sleepUndo = nil
+            wakeTimer = HomeWakeTimer(parent: current, start: now)
+            clock = now
+        case .editWake:
+            if wakeTimer?.awaitingRetry == true {
+                nightMessage = "Retry saving this wake or undo it before changing the time."
+            } else { editingWakeStart = wakeTimer != nil }
+        case .discard:
+            guard wakeTimer?.discard(using: sleepPersistence) == true else {
+                nightMessage = "This waking may already be saved. Tap Back asleep to finish saving, then use Undo."
+                return
+            }
+            wakeTimer = nil
+            clock = now
+        case .backAsleep:
+            guard var timer = wakeTimer, timer.matches(current) else { return }
+            switch timer.finish(at: now, using: sleepPersistence) {
+            case .success(let pause):
+                wakeTimer = nil
+                sleepUndo = HomeSleepUndo.capture(pause, previous: current, now: now, persistence: sleepPersistence)
+                returnToCurrentSleep()
+            case .failure(let error):
+                wakeTimer = timer
+                nightMessage = error.localizedDescription
+            }
+        case .undoBreak:
+            if let undo = validUndo(for: plan), undo.isBreak { applyUndo(undo) }
+        case .addEarlier:
+            perform(.addBreak(record.id), in: plan)
+        case .endSleep:
+            guard wakeTimer == nil else {
+                nightMessage = "If this was the morning wake, tap Undo wake and then End Sleep. If your baby fell asleep again, tap Back asleep."
+                return
+            }
+            perform(.endNight(record.id, review: false), in: plan)
+        case .details:
+            openDetail(plan.day, calendar: plan.calendar)
         }
     }
 
@@ -393,6 +585,18 @@ struct SleepListView: View {
 
     // Keep the existing editors, their acknowledgement rules and their write paths.
     private func upsert(_ record: SleepRecord, from sheet: ActiveSheet) -> Bool {
+        if let timer = wakeTimer, record.kind == .break, record.parentNapID == timer.parent.id,
+           (record.observedEnd ?? .distantFuture) > timer.start { return false }
+        if case .finishNap(let parent) = sheet {
+            let now = Date()
+            guard sleepPersistence.saveRecording(record, now: now) else { return false }
+            sleepUndo = HomeSleepUndo.capture(record, previous: parent, now: now, persistence: sleepPersistence)
+            let number = makePlan(evidence, at: referenceNow(now), calendar: calendar, day: parent.date, forecast: .init())
+                .naps.first { $0.recordID == parent.id }?.number
+            savedNap = number.map { "Nap \($0) saved" } ?? "Nap saved"
+            returnToCurrentSleep()
+            return true
+        }
         let parentDate = record.parentNapID.flatMap { id in evidence.sleeps.first { $0.record.id == id }?.record.date }
         return saveChange(.sleep(record.kind), on: parentDate ?? record.date, accepted: { $0 }) {
             if case .addNapInWindow(let window) = sheet {
@@ -510,6 +714,8 @@ struct SleepListView: View {
         let revision = ScopedSleepGuidance.Request.revision(latest)
         let currentProfile = ScopedSleepGuidance.Profile(SecureDataStore.shared)
         let changedScope = profile != nil && profile != currentProfile
+        // A settling-only edit invalidates Undo without changing the planner revision.
+        if let undo = sleepUndo, !undo.isCurrent(in: latest, at: Date()) { sleepUndo = nil }
         guard force || changedScope || revision != evidenceRevision else {
             if !forecastsPending { finishRefresh() }
             return
@@ -517,7 +723,14 @@ struct SleepListView: View {
         if changedScope {
             pending = nil
             awakeObservation = nil
+            wakeTimer = nil
+            sleepUndo = nil
             select(day: nil)
+        }
+        if let timer = wakeTimer, latest.storageIsReadable,
+           !latest.sleeps.contains(where: { timer.matches($0.record) }) {
+            wakeTimer = nil
+            editingWakeStart = false
         }
         if let observation = awakeObservation {
             let evaluation = sleepEvaluation(at: referenceNow(Date()), calendar: calendar)
@@ -592,6 +805,46 @@ struct SleepListView: View {
         update.result = .complete(changes, guidanceNeedsRefresh: true)
         self.update = update
         self.pending = nil
+    }
+}
+
+private struct HomeNightWakeEditor: View {
+    let timer: HomeWakeTimer
+    let now: Date
+    let save: (Date) -> Bool
+    @State private var start: Date
+    @State private var invalid = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(timer: HomeWakeTimer, now: Date, save: @escaping (Date) -> Bool) {
+        self.timer = timer
+        self.now = max(now, timer.start)
+        self.save = save
+        _start = State(initialValue: timer.start)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    DatePicker("Woke up", selection: $start, in: timer.nightStart...now)
+                        .datePickerStyle(.wheel)
+                        .accessibilityIdentifier("home.plan.wakeStart")
+                    if invalid {
+                        Text("Choose a time after the last awake break and within this night.")
+                            .homeFont(14).foregroundStyle(HomeColor.warm)
+                    }
+                    Button("Save wake time") {
+                        if save(start) { dismiss() } else { invalid = true }
+                    }.buttonStyle(HomeActionStyle(primary: true, minHeight: 46))
+                }.padding(20)
+            }
+            .background(HomeColor.stage.ignoresSafeArea())
+            .navigationTitle("Awake since").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }.tint(HomeColor.accent).presentationDetents([.height(434), .large])
     }
 }
 

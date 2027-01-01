@@ -122,6 +122,12 @@ The [eligibility model](BabySleepTracker/Models/LearningEligibility.swift) and [
 
 - **Smart home dashboard** — See the next nap, bedtime window, daily rhythm, wake-up status, and sleep summary. Open the guidance for a specific sleep to see the assumptions behind it.
 
+- **Home tour and sleep arc** — New local profiles can skip the four-step guide or tap anywhere to advance each explanation. A pale sun or moon means the actual time is still missing. Tap a forecast for its basis or the awake heading to switch to elapsed time.
+
+- **Quick sleep actions** — During night sleep, tap Woke up and then Back asleep to log a waking of at least one minute. A running timer can resume after unlocking the phone while the app stays in memory. After a full restart, add the earlier waking from View details. Undo is available for up to 30 minutes after a nap ends and five minutes after a waking ends. Locking the app or changing the records clears Undo.
+
+- **Night appearance** — An active night switches the app to dark mode. Morning confirmation restores the selected System, Dark or Light preference. Forecasts and naps leave appearance unchanged.
+
 - **Ongoing sleep support** — Keep a nap or night active until its end is recorded. Follow the live nap from Home or History. An eligible morning wake can close the corresponding night.
 
 - **AI Coach** — Switch between **Coach** and **Reasoning** to inspect the recommendation, its source, recording coverage, and decision flow.
@@ -331,6 +337,7 @@ Personal profiles, sleep records, observation metadata, recovery information, an
 - Cloud prompts omit direct identifiers such as names, exact birth dates, and photos. The remaining sleep information is still personal data.
 - Settings provides a confirmed local-data deletion flow and an explanation of actual data use.
 - Onboarding creates a local profile. A separate [migration preview](https://github.com/busrayildiiz/SleepCoach.AI/blob/540fdab640be7600f02a2871dc6db21cfadb854f/docs/BULUT_GECISI.md) can check records locally without uploading them. Consent to cloud coaching grants no permission to back up records.
+- In **Create a Profile**, choose usual wake and bedtime before selecting preferences. These times are saved with the profile as routine hints, never as observed sleep. A short day walkthrough follows the first save. Skip it or follow the steps at your own pace. Returning profiles go straight to Home.
 
 **Family sharing is experimental.** The [Debug demo](https://github.com/busrayildiiz/SleepCoach.AI/blob/540fdab640be7600f02a2871dc6db21cfadb854f/BabySleepTracker/Services/FamilyDemo.swift) under **Settings → Family sharing** uses sample accounts in memory and has no access to the local vault. The [PostgreSQL prototype](https://github.com/busrayildiiz/SleepCoach.AI/blob/540fdab640be7600f02a2871dc6db21cfadb854f/backend/family/README.md) tests invitations and access revocation with synthetic data. Production sign-in and synchronization of family records are still planned.
 
@@ -481,6 +488,10 @@ Regression coverage includes accounting across midnight, awake intervals, unreso
 
 Recording UI tests wait for controls to accept taps after tab changes and sheet dismissals. They also check that History stays in the weekly view when you return from Home. When reviewing yesterday’s naps, the tests wait for the Home date button to settle and verify the selected date before opening Day detail.
 
+The ongoing nap and night sleep tests wait for Home to show the saved session. At larger text sizes, the night test scrolls within Night details to reach the link to the sleep day.
+
+Once a control is fully visible, the shared UI test helper stops scrolling while it waits for the control to accept a tap. The Add Break regression covers the iPhone SE layout and the 44-point tap target.
+
 ### Preparing a pull request
 
 Before opening a PR, including a draft, compare each branch with its intended base and add the branch’s contribution to the relevant sections of this README. Preserve existing content and explain any changes to usage, setup, or limitations. For internal changes, describe their impact on development or testing. Recheck the additions if the branch or its base changes before merging.
@@ -490,6 +501,12 @@ Before opening a PR, including a draft, compare each branch with its intended ba
 The following diagram describes the [parallel validation workflow](https://github.com/busrayildiiz/SleepCoach.AI/blob/b7e4f3b598b6b76f1ffa5594abd229887e187a1e/.github/workflows/ios-ci.yml). For a particular checkout, see its [workflow definition](.github/workflows/ios-ci.yml) and [native test runner](.github/workflows/ios-test.yml).
 
 **Drafts** run app-hosted XCTest on the standard simulator. An optional [UI checkpoint](.github/workflows/ios-ui-checkpoint.yml) can collect screenshots and results for a specific draft revision. Both provide early feedback. Only full validation can satisfy the merge checks.
+
+For a focused check of the four-step guide, enter `HomeTourUITests` in the UI checkpoint’s `ui_suite` field. Full validation includes this suite in `remaining` on both simulators.
+
+These tests leave the day introduction through Skip, follow the guide on an empty profile and check that it stays closed after relaunch. They also verify that a profile with recorded sleep goes straight from the introduction to Home.
+
+The new profile test in `PrivacyUITests` captures the usual times, day introduction and first Home tour step. It also checks that reopening the app restores the saved profile and skips both guides.
 
 **Ready pull requests** run the complete scheme on both simulators with coverage enabled. In the [shared build workflow](https://github.com/busrayildiiz/SleepCoach.AI/blob/b7e4f3b598b6b76f1ffa5594abd229887e187a1e/.github/workflows/ios-test.yml), each architecture runs `build-for-testing` once. As soon as its build finishes, four independent jobs can restore the matching products and run `test-without-building`. The two devices can progress independently.
 

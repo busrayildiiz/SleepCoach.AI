@@ -278,7 +278,7 @@ struct HomePlanPresentation {
         }
         guard event.id == bedtime.id else { return nil }
         if isEmptyDay { return .recordNight }
-        guard event.state == .missing, actions(for: .event(event.id)).contains(.recordNight) else { return nil }
+        guard event.recordID == nil, actions(for: .event(event.id)).contains(.recordNight) else { return nil }
         return .recordNight
     }
 
@@ -366,6 +366,7 @@ struct HomePlanArcLayout {
     let domain: ClosedRange<Date>?
     let usesEventOrder: Bool
     let markers: [Marker]
+    let predictionPosition: Double?
 
     init(plan: HomePlanPresentation) {
         let events = (plan.naps + plan.otherNights).sorted {
@@ -378,12 +379,16 @@ struct HomePlanArcLayout {
             return start...end
         }
         // If a boundary can't contain the observed naps, showing them in order keeps all observations visible.
-        let scale: ClosedRange<Date>? = plan.domain.flatMap { bounds in
+        // Only observed endpoints establish a scale. An estimate never fills the moon.
+        let scale: ClosedRange<Date>? = plan.bedtime.recordID == nil ? nil : plan.domain.flatMap { bounds in
             intervals.compactMap { $0 }.allSatisfy { bounds.contains($0.lowerBound) && bounds.contains($0.upperBound) }
                 ? bounds : nil
         }
         domain = scale
         usesEventOrder = scale == nil && (!events.isEmpty || plan.needsNightRecord)
+        let hasPrediction = plan.nextNap != nil && plan.assessment.active == nil && !plan.needsNightRecord
+        let slots = events.count + (hasPrediction ? 1 : 0)
+        predictionPosition = hasPrediction ? Self.orderedPosition(index: events.count, count: slots).center : nil
         markers = zip(events, intervals).enumerated().map { index, item in
             let (event, interval) = item
             if let scale {
@@ -395,7 +400,7 @@ struct HomePlanArcLayout {
                 return Marker(event: event, center: center, segment: segment)
             }
 
-            let position = Self.orderedPosition(index: index, count: events.count)
+            let position = Self.orderedPosition(index: index, count: slots)
             return Marker(event: event, center: position.center, segment: interval.map { _ in position.segment })
         }
     }
@@ -646,5 +651,13 @@ extension SleepPlanningSource {
         case .recorded: return String(localized: "Recorded")
         case .currentActivity: return String(localized: "Current sleep")
         }
+    }
+}
+
+extension HomePlanPresentation {
+    /// Follow the current night across date selections, including its morning confirmation.
+    var usesNightAppearance: Bool? {
+        guard readable else { return nil }
+        return assessment.active?.record.kind == .nightSleep || assessment.reminderNight != nil
     }
 }
