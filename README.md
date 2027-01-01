@@ -490,6 +490,8 @@ Recording UI tests wait for controls to accept taps after tab changes and sheet 
 
 The ongoing nap and night sleep tests wait for Home to show the saved session. At larger text sizes, the night test scrolls within Night details to reach the link to the sleep day.
 
+Once a control is fully visible, the shared UI test helper stops scrolling while it waits for the control to accept a tap. The Add Break regression covers the iPhone SE layout and the 44-point tap target.
+
 ### Preparing a pull request
 
 Before opening a PR, including a draft, compare each branch with its intended base and add the branch’s contribution to the relevant sections of this README. Preserve existing content and explain any changes to usage, setup, or limitations. For internal changes, describe their impact on development or testing. Recheck the additions if the branch or its base changes before merging.
