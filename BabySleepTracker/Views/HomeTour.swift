@@ -32,19 +32,10 @@ private struct TourStepKey: EnvironmentKey {
     static let defaultValue: HomeTourStep? = nil
 }
 
-private struct TourCoachKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     var homeTourStep: HomeTourStep? {
         get { self[TourStepKey.self] }
         set { self[TourStepKey.self] = newValue }
-    }
-
-    var homeTourCoachAwake: Bool {
-        get { self[TourCoachKey.self] }
-        set { self[TourCoachKey.self] = newValue }
     }
 }
 
@@ -67,13 +58,12 @@ extension View {
 struct HomeTourPresenter: ViewModifier {
     @Binding var step: HomeTourStep?
     @State private var explaining = false
-    @State private var coachAwake = false
+    @Environment(\.coachIsListening) private var coachIsListening
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .environment(\.homeTourStep, step)
-            .environment(\.homeTourCoachAwake, coachAwake)
             .allowsHitTesting(step == nil)
             .accessibilityHidden(step != nil)
             .overlayPreferenceValue(TourTargets.self) { targets in
@@ -100,7 +90,9 @@ struct HomeTourPresenter: ViewModifier {
         } else {
             explaining = true
             if step == .coach {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { coachAwake = true }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) {
+                    coachIsListening.wrappedValue = true
+                }
             }
         }
     }

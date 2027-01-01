@@ -24,11 +24,13 @@
 		B20000000000000000000012 /* TrustedObservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000011; };
 		B23000000000000000000002 /* DaytimeCoverageReviewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B23000000000000000000001; };
 		B23000000000000000000004 /* DaytimeCoverageReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B23000000000000000000003; };
+		B14748000000000000000004 /* LearningProgressView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14748000000000000000003; };
 		B23000000000000000000006 /* DaytimeCoverageReviewUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B23000000000000000000005; };
 		B20000000000000000000002 /* ObservationProvenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001; };
 		B10000000000000000000006 /* LearningEligibilityEvaluatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000005 /* LearningEligibilityEvaluatorTests.swift */; };
 		B10000000000000000000004 /* LearningEligibilityEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* LearningEligibilityEvaluator.swift */; };
 		B10000000000000000000002 /* LearningEligibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* LearningEligibility.swift */; };
+		B14748000000000000000002 /* LearningReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14748000000000000000001 /* LearningReport.swift */; };
 		AF3000000000000000000002 /* TodayPlanUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF3000000000000000000001; };
 		17CBD7BB3C424EAA8137FBA2 /* HomeTourUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D13C96EFE5744E4FBF233363; };
 		AF3000000000000000000004 /* TestScrollViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF3000000000000000000003; };
@@ -194,11 +196,13 @@
 		B20000000000000000000011 /* TrustedObservationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedObservationTests.swift; sourceTree = "<group>"; };
 		B23000000000000000000001 /* DaytimeCoverageReviewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaytimeCoverageReviewModel.swift; sourceTree = "<group>"; };
 		B23000000000000000000003 /* DaytimeCoverageReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaytimeCoverageReviewView.swift; sourceTree = "<group>"; };
+		B14748000000000000000003 /* LearningProgressView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningProgressView.swift; sourceTree = "<group>"; };
 		B23000000000000000000005 /* DaytimeCoverageReviewUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaytimeCoverageReviewUITests.swift; sourceTree = "<group>"; };
 		B20000000000000000000001 /* ObservationProvenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObservationProvenance.swift; sourceTree = "<group>"; };
 		B10000000000000000000005 /* LearningEligibilityEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningEligibilityEvaluatorTests.swift; sourceTree = "<group>"; };
 		B10000000000000000000003 /* LearningEligibilityEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningEligibilityEvaluator.swift; sourceTree = "<group>"; };
 		B10000000000000000000001 /* LearningEligibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningEligibility.swift; sourceTree = "<group>"; };
+		B14748000000000000000001 /* LearningReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningReport.swift; sourceTree = "<group>"; };
 		AF3000000000000000000001 /* TodayPlanUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPlanUITests.swift; sourceTree = "<group>"; };
 		D13C96EFE5744E4FBF233363 /* HomeTourUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeTourUITests.swift; sourceTree = "<group>"; };
 		AF3000000000000000000003 /* TestScrollViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestScrollViewport.swift; sourceTree = "<group>"; };
@@ -520,6 +524,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000000000000000000001 /* LearningEligibility.swift */,
+				B14748000000000000000001 /* LearningReport.swift */,
 				AE7100000000000000000001 /* HomePlanPresentation.swift */,
 				EA6243EEE1F0411CAC053DEB /* HomeNightSession.swift */,
 				B070791DB83C45DFBC753127 /* HomeSleepUndo.swift */,
@@ -568,6 +573,7 @@
 				FAEF106D2F53066D00E76FD4 /* AddBreakView.swift */,
 				FAEF10562F4E20BC00E76FD4 /* DayDetailView.swift */,
 				B23000000000000000000003 /* DaytimeCoverageReviewView.swift */,
+				B14748000000000000000003 /* LearningProgressView.swift */,
 				FAEF10582F4E20D600E76FD4 /* AddRecordView.swift */,
 				FAE100012FF9000100ABCDEF /* Components/CurrentSleepSessionCard.swift */,
                 AF2000000000000000000001,
@@ -817,6 +823,7 @@
 				C746E9A5695B45EA89BA17BC /* CloudAIPrivacy.swift in Sources */,
 				B10000000000000000000004 /* LearningEligibilityEvaluator.swift in Sources */,
 				B10000000000000000000002 /* LearningEligibility.swift in Sources */,
+				B14748000000000000000002 /* LearningReport.swift in Sources */,
 				AF1000000000000000000002 /* TodayPlanPresentation.swift in Sources */,
 				AE7200000000000000000001 /* HomePlanPresentation.swift in Sources */,
 				174374BDA8584CAD8CADE53C /* HomeNightSession.swift in Sources */,
@@ -859,6 +866,7 @@
 				FA9DB0A92FD49ED4000B9211 /* CreateAccountView.swift in Sources */,
 				FAEF10572F4E20BC00E76FD4 /* DayDetailView.swift in Sources */,
 				B23000000000000000000004 /* DaytimeCoverageReviewView.swift in Sources */,
+				B14748000000000000000004 /* LearningProgressView.swift in Sources */,
 				FAEF104D2F4E208000E76FD4 /* SleepStore.swift in Sources */,
 				FAEF10742F530D3100E76FD4 /* SleepTimelineCalculator.swift in Sources */,
 				FAEF10762F530D3100E76FD4 /* SleepRecordPersistence.swift in Sources */,

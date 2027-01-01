@@ -48,13 +48,48 @@ enum HomeArt: String {
     case coach = "HomeAICoach"
     case overview = "HomeSummary"
 
-    func image(size: CGFloat) -> some View {
-        Image(rawValue)
-            .renderingMode(.original)
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+    @ViewBuilder func image(size: CGFloat) -> some View {
+        if self == .coach {
+            CoachSun(size: size)
+        } else {
+            Image(rawValue)
+                .renderingMode(.original)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct CoachListeningKey: EnvironmentKey {
+    static let defaultValue: Binding<Bool> = .constant(false)
+}
+
+extension EnvironmentValues {
+    var coachIsListening: Binding<Bool> {
+        get { self[CoachListeningKey.self] }
+        set { self[CoachListeningKey.self] = newValue }
+    }
+}
+
+/// One shared expression across the app's coach surfaces for this session.
+private struct CoachSun: View {
+    let size: CGFloat
+    @Environment(\.coachIsListening) private var listening
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let awake = listening.wrappedValue
+        ZStack {
+            Image("CoachSunResting").resizable().scaledToFit().opacity(awake ? 0 : 1)
+            Image("CoachSunListening").resizable().scaledToFit().opacity(awake ? 1 : 0)
+        }
+        .frame(width: size, height: size)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.34).delay(0.18), value: awake)
+        .offset(y: awake || reduceMotion ? 0 : size * 0.035)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.82), value: awake)
+        .accessibilityHidden(true)
     }
 }
 
@@ -112,9 +147,13 @@ struct HomeCoachInvitation: View {
     let subtitle: String
     var enabled = true
     let action: () -> Void
+    @Environment(\.coachIsListening) private var listening
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            listening.wrappedValue = true
+            action()
+        } label: {
             HStack(spacing: 10) {
                 Color.clear.frame(width: 32, height: 32)
                     .overlay { HomeArt.coach.image(size: 42) }

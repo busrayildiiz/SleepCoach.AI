@@ -101,6 +101,81 @@ final class LearningEligibilityEvaluatorTests: XCTestCase {
             kind: .nightSleep, ongoing: ongoing, duration: duration)
     }
 
+    func testLearningReportRequiresRecencyEvenWithSevenCountedDays() throws {
+        let old = fixture(Array(8...14))
+        let progress = try XCTUnwrap(LearningReport(evidence: old, birth: birth, now: now, calendar: calendar()))
+        XCTAssertEqual(progress.count, 7)
+        XCTAssertEqual(progress.recentCount, 0)
+        XCTAssertNil(progress.letter)
+        var missing = fixture(Array(1...7))
+        missing.daytime.removeLast()
+        let incomplete = try XCTUnwrap(LearningReport(evidence: missing, birth: birth, now: now, calendar: calendar()))
+        XCTAssertEqual(incomplete.count, 6)
+        XCTAssertNil(incomplete.letter)
+        XCTAssertEqual(incomplete.logs.first { $0.id == label(7) }?.note, "Review daytime")
+        missing.storageIsReadable = false
+        XCTAssertNil(LearningReport(evidence: missing, birth: birth, now: now, calendar: calendar()))
+    }
+
+    func testLearningReportDoesNotPromiseOneMoreDayWhenAllSixAreOld() throws {
+        let report = try XCTUnwrap(LearningReport(evidence: fixture(Array(8...13)),
+                                                  birth: birth, now: now, calendar: calendar()))
+        XCTAssertEqual(report.heading, "6 of 7 days")
+        XCTAssertEqual(report.recentCount, 0)
+        XCTAssertNil(report.letter)
+        XCTAssertTrue(report.message.contains("3 in the last 7"))
+        XCTAssertTrue(report.message.contains("one in the last 3"))
+    }
+
+    func testLearningReportOmitsAmbiguousTimesAcrossDays() throws {
+        let cal = calendar()
+        var input = fixture([1, 2])
+        let nap = try XCTUnwrap(input.sleeps.firstIndex { $0.record.id == id(3020) })
+        input.sleeps[nap] = sleep(3010, time(9, label(2), cal: cal), time(10, label(2), cal: cal))
+        let morning = try XCTUnwrap(input.wakes.firstIndex { $0.record.id == id(1002) })
+        input.wakes[morning] = .init(record: .init(id: id(1001), day: label(2),
+            wakeTime: time(7, label(2), cal: cal)), source: .verifiedObservation)
+        let report = try XCTUnwrap(LearningReport(evidence: input, birth: birth, now: now, calendar: cal))
+        XCTAssertEqual(report.logs.map(\.id), [label(1), label(2)])
+        for day in report.logs {
+            XCTAssertEqual(day.note, "Check records")
+            XCTAssertNil(day.morning)
+            XCTAssertTrue(day.naps.isEmpty)
+            XCTAssertEqual(day.sleeps.count, 1)
+        }
+        XCTAssertEqual(report.logs.first?.following, time(7, label(0), cal: cal))
+        XCTAssertNil(report.logs.last?.following)
+    }
+
+    func testLetterUsesLatestSevenVerifiedCyclesAndExcludesExplicitBreaks() throws {
+        let cal = calendar()
+        var input = fixture([1, 2, 4, 6, 8, 12, 15, 18])
+        let night = try XCTUnwrap(input.sleeps.first { $0.record.id == id(2001) })
+        let start = time(22, label(1), cal: cal)
+        input.sleeps.append(sleep(9001, start, start.addingTimeInterval(35 * 60),
+                                  kind: .break, parent: night.record.id))
+        let report = try XCTUnwrap(LearningReport(evidence: input, birth: birth, now: now, calendar: cal))
+        let letter = try XCTUnwrap(report.letter)
+        XCTAssertEqual(report.count, 8)
+        XCTAssertEqual(letter.days.map(\.id), [15, 12, 8, 6, 4, 2, 1].map { label($0) })
+        XCTAssertEqual(letter.napAverage, 60)
+        XCTAssertEqual(letter.nightAverage, 595)
+        XCTAssertEqual(letter.totalAverage, 655)
+        XCTAssertEqual(letter.firstNaps.count, 7)
+        XCTAssertEqual(letter.band, 540...540)
+        XCTAssertEqual(letter.observation, "On 7 of 7 days, the first nap started at 9:00 AM.")
+    }
+
+    func testLetterIncludesConfirmedNoNapDaysWithoutMakingUpTimes() throws {
+        let input = fixture(Array(1...7), naps: 0)
+        let report = try XCTUnwrap(LearningReport(evidence: input, birth: birth, now: now, calendar: calendar()))
+        let letter = try XCTUnwrap(report.letter)
+        XCTAssertEqual(letter.napAverage, 0)
+        XCTAssertEqual(letter.totalAverage, 600)
+        XCTAssertTrue(letter.firstNaps.isEmpty)
+        XCTAssertNil(letter.band)
+    }
+
     func testZeroValidDays() {
         let result = evaluate(fixture([]))
         XCTAssertEqual(result.status, .unavailable)

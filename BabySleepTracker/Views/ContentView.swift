@@ -16,6 +16,7 @@ struct ContentView: View {
     @Binding var homeTourStep: HomeTourStep?
 
     @State private var selectedTab: Tab = .home
+    @State private var coachIsListening = false
     @State private var showAddSheet = false
     @State private var sleepConfirmation: StillSleepingConfirmation?
     @State private var homePlanUpdate: HomePlanUpdate?
@@ -46,6 +47,7 @@ struct ContentView: View {
         .modifier(HomeTourPresenter(step: $homeTourStep))
         .homePlanUpdate(selectedTab == .home && homePlanUpdate?.surface == .home ? homePlanUpdate : nil,
                         onDismiss: { homePlanUpdate = nil }, onRetry: { refreshRequest = UUID() })
+        .environment(\.coachIsListening, $coachIsListening)
         .onReceive(NotificationCenter.default.publisher(for: .sleepStillSleepingConfirmed)) { event in
             if let confirmation = event.userInfo?["confirmation"] as? StillSleepingConfirmation {
                 sleepConfirmation = confirmation
@@ -60,6 +62,7 @@ struct ContentView: View {
         }
         .onChange(of: selectedTab) { tab in
             if tab == .insights {
+                coachIsListening = true
                 SleepCoachOrchestrator.shared.generate(confirmation: sleepConfirmation, requestCoaching: false)
             }
         }
